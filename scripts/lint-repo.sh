@@ -30,5 +30,14 @@ done
 
 python3 -m py_compile scripts/seqdiag/*.py 2>/dev/null || fail "scripts/seqdiag/*.py: Python の構文エラー"
 
+# クラス図(PlantUML)の構文。jar が無ければ大きく警告して飛ばす(描画は make gen-classdiag)
+PLANTUML_JAR="${PLANTUML_JAR:-$HOME/.local/share/plantuml/plantuml.jar}"
+if [ -f "$PLANTUML_JAR" ]; then
+  java -Djava.awt.headless=true -jar "$PLANTUML_JAR" -checkonly -charset UTF-8 docs/design-docs/classdiag/*.puml >/dev/null 2>&1 \
+    || fail "docs/design-docs/classdiag/*.puml: PlantUML の構文エラー(java -jar $PLANTUML_JAR -checkonly で確認)"
+else
+  echo "WARNING: PlantUML が無いのでクラス図の構文を検査しない(docs/design-docs/classdiag/README.md)" >&2
+fi
+
 [ "$status" -eq 0 ] && echo "[lint] リポジトリ全体: 問題なし"
 exit "$status"

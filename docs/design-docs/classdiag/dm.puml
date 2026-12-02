@@ -1,0 +1,420 @@
+@startuml dm
+' DM レイヤ(データ管理 = infra のリポジトリ)。2026-12-03 の詳細クラス図 PNG から写した。
+' 「- ○○文を実行する()」はシーケンス図の自己呼び出しの写し。実装では sqlx の呼び出しに溶ける。
+title DM レイヤ(31 クラス)
+skinparam classAttributeIconSize 0
+hide circle
+hide empty fields
+left to right direction
+
+package "アカウント" {
+  class "アイデンティティDM" as IdentityDM {
+    + アイデンティティを取得する(アイデンティティID : String) : void
+    - SELECT文を実行する() : void
+    + アイデンティティを登録する(アイデンティティID : String, メールアドレス : String) : void
+    - INSERT文を実行する() : void
+  }
+  class "ユーザーDM" as UserDM {
+    + ユーザーの利用状態を取得する(ユーザーID : int) : void
+    - SELECT文を実行する() : void
+    + 最新の世代のアカウントを取得する(アイデンティティID : String) : void
+    + アカウントを登録する(アイデンティティID : String, 世代番号 : int, 学籍番号 : String) : void
+    - INSERT文を実行する() : void
+    + アカウントを元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + 新しい世代のアカウントを登録する(アイデンティティID : String, 世代番号 : int, 学籍番号 : String) : void
+    + ユーザーを取得する(ユーザーID : int) : void
+    + 公開範囲を更新する() : void
+    + アカウントを論理削除する() : void
+    + 停止済みアカウントの件数を取得する() : void
+    + 通報されたアカウントを取得する() : void
+    + アカウントを停止中にする(停止理由 : String) : void
+    + ユーザーを検索する(キーワード : String) : void
+    + 停止中のアカウントを取得する() : void
+    + アカウントを利用中にする() : void
+  }
+  class "ログイン情報DM" as LoginInfoDM {
+    + ログイン情報を取得する() : void
+    - SELECT文を実行する() : void
+    + ログイン情報を削除する() : void
+    - DELETE文を実行する() : void
+    + ログイン情報を登録する(ユーザーID : int) : void
+    - INSERT文を実行する() : void
+  }
+  class "プロフィールDM" as ProfileDM {
+    + プロフィールを作成する(氏名 : String) : void
+    - INSERT文を実行する() : void
+    + 相手のフォロー数・フォロワー数を増やす(ユーザーID一覧 : int[]) : void
+    - UPDATE文を実行する() : void
+    + プロフィールを元に戻す(削除日時 : Date) : void
+    + ユーザーを検索する(キーワード : String) : void
+    - SELECT文を実行する() : void
+    + プロフィールを取得する() : void
+    + プロフィールを更新する(名前 : String, クラス : String, 自己紹介 : String, 画像アドレス : String) : void
+    + ユーザーの情報を取得する(ユーザーID : int, ユーザーID一覧 : int[]) : void
+    + まだフォローしていない人を取得する(絞り込み条件 : String) : void
+    + 名前でユーザーを探す() : void
+    + フォロー数・フォロワー数を更新する(自分ID : int, 相手ID : int, 増減 : int) : void
+    + 相手のフォロー数・フォロワー数を減らす(ユーザーID一覧 : int[]) : void
+    + プロフィールを論理削除する() : void
+  }
+  class "クラスDM" as KlassDM {
+    + クラスを取得する() : void
+    - SELECT文を実行する() : void
+    + 選べるクラスを取得する() : void
+  }
+  class "通知設定DM" as NotifSettingDM {
+    + 通知設定を元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + 通知設定を取得する() : void
+    - SELECT文を実行する() : void
+    + 通知設定を更新する() : void
+    + 通知設定を論理削除する() : void
+  }
+  class "操作履歴ログDM" as UserLogDM {
+    + 自動ログインを記録する() : void
+    - INSERT文を実行する() : void
+    + ログインを記録する() : void
+    + 登録を記録する() : void
+    + 復活・新しい登録を記録する() : void
+    + 投稿の作成を記録する() : void
+    + コメントの作成を記録する() : void
+    + 通報を記録する() : void
+    + イベントへのいいね・取り消しを記録する() : void
+    + イベントの共有・取り消しを記録する() : void
+    + 参加申請を記録する() : void
+    + 参加希望を記録する() : void
+    + 参加申請の取り消しを記録する() : void
+    + イベントの投稿・編集を記録する() : void
+    + 予定の削除を記録する() : void
+    + 予定の追加・編集を記録する() : void
+    + 混雑状況の選択を記録する() : void
+    + 施設使用状況の投稿を記録する() : void
+    + メッセージの送信を記録する() : void
+    + 投稿の編集を記録する() : void
+    + プロフィールの編集を記録する() : void
+    + フォロー・解除を記録する() : void
+    + 通知のオン・オフを記録する() : void
+    + ログアウトを記録する() : void
+    + アカウントの削除を記録する() : void
+    + ユーザーの操作履歴を新しい順に取得する() : void
+    - SELECT文を実行する() : void
+    + ユーザーの操作履歴を取得する() : void
+    + いいねを記録する() : void
+    + 共有・取り消しを記録する() : void
+    + アンケートへの投票を記録する() : void
+    + イベントの削除を記録する() : void
+    + 投稿の削除を記録する() : void
+  }
+  class "検索履歴DM" as SearchHistoryDM {
+    + 最近の検索を取得する() : void
+    - SELECT文を実行する() : void
+    + 検索したキーワードを登録する() : void
+    - INSERT文を実行する() : void
+  }
+}
+
+package "交流" {
+  class "フォローDM" as FollowDM {
+    + フォロー・フォロワーの関係を元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + フォロー中のユーザーを取得する() : void
+    - SELECT文を実行する() : void
+    + ユーザーの件数を数える(条件 : String) : void
+    + フォロー中・フォロワーを取得する() : void
+    + フォローを登録する() : void
+    - INSERT文を実行する() : void
+    + フォローを解除する() : void
+    - DELETE文を実行する() : void
+    + 自分がフォローしているかを取得する() : void
+    + フォロー・フォロワーの関係を論理削除する() : void
+  }
+  class "ユーザー通知設定DM" as UserNotifSettingDM {
+    + 自分の通知をオンにしているユーザーを取得する(公開範囲 : String) : void
+    - SELECT文を実行する() : void
+    + このユーザーの通知をオンにしているかを取得する(ユーザーID : int) : void
+    + ユーザー通知設定を登録する(ユーザーID : int) : void
+    - INSERT文を実行する() : void
+    + ユーザー通知設定を解除する(ユーザーID : int) : void
+    - DELETE文を実行する() : void
+  }
+  class "メッセージルームDM" as RoomDM {
+    + 自分のメッセージルームを取得する() : void
+    - SELECT文を実行する() : void
+    + メッセージルームを作成する() : void
+    - INSERT文を実行する() : void
+  }
+  class "メッセージDM" as MessageDM {
+    + メッセージを元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + 未読の件数を取得する() : void
+    - SELECT文を実行する() : void
+    + メッセージを取得する(メッセージルームID : int) : void
+    + 相手のメッセージを既読にする() : void
+    + メッセージを登録する() : void
+    - INSERT文を実行する() : void
+    + 自分のメッセージを論理削除する() : void
+  }
+  class "通知DM" as NotificationDM {
+    + 新しい投稿を通知する(ユーザーID一覧 : int[], 投稿ID : int) : void
+    - INSERT文を実行する() : void
+    + 投稿者に返信を通知する() : void
+    + 主催者に参加を通知する() : void
+    + 主催者に参加の取り消しを通知する() : void
+    + 主催者にイベントチャットの新着を通知する() : void
+    + 自分あての通知を取得する() : void
+    - SELECT文を実行する() : void
+    + 取得した通知を既読にする() : void
+    - UPDATE文を実行する() : void
+    + 相手に通知する() : void
+    + 投稿者に通知する() : void
+    + 参加者にイベントの中止を通知する() : void
+  }
+}
+
+package "投稿" {
+  class "投稿DM" as PostDM {
+    + アカウント削除で消した投稿・コメントを元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + いいね数・共有数を増やす(投稿ID一覧 : int[]) : void
+    + 投稿を取得する(絞り込み条件 : String, 閲覧者ID : int, 投稿ID : int) : void
+    - 公開範囲内の投稿だけを取り出すSELECT文を実行する() : void
+    + フォロー中のユーザーの投稿を取得する(閲覧者ID : int) : void
+    + 非公開の投稿を取得する() : void
+    - SELECT文を実行する() : void
+    + 下書きを公開する(投稿ID : int, 入力内容 : String) : void
+    + 投稿を登録する(入力内容 : String, 公開フラグ : boolean) : void
+    - INSERT文を実行する() : void
+    + コメントの投稿を取得する(投稿ID : int, 閲覧者ID : int) : void
+    + コメントを投稿として登録する(返信先の投稿ID : int, 本文 : String) : void
+    + 投稿の件数を数える(条件 : String, 閲覧者ID : int) : void
+    + 学内で話題のキーワードを集計する(閲覧者ID : int) : void
+    + その授業に関する質問・資料の投稿を数える(授業名 : String, 閲覧者ID : int) : void
+    + 投稿を検索する(キーワード : String, 並び順 : String, 閲覧者ID : int) : void
+    + 自分の投稿を取得する() : void
+    + 投稿を更新する() : void
+    + 固定の状態を更新する() : void
+    + そのユーザーの投稿を取得する(閲覧者ID : int) : void
+    + 自分の投稿・コメントを論理削除する() : void
+    + いいね数・共有数を減らす(投稿ID一覧 : int[]) : void
+    + 通報された投稿を取得する() : void
+    + すべての投稿を新しい順に取得する() : void
+    + いいね数を更新する(投稿ID : int, 増減 : int) : void
+    + 共有数を更新する(投稿ID : int, 増減 : int) : void
+    + 削除できるか確認する(投稿ID : int) : void
+    + コメントの投稿を論理削除する() : void
+    + 投稿を論理削除する() : void
+  }
+  class "アンケート選択肢DM" as PollOptionDM {
+    + 下書きの選択肢を取得する(投稿ID一覧 : int[]) : void
+    - SELECT文を実行する() : void
+    + 選択肢を置き換える(投稿ID : int, 選択肢一覧 : String) : void
+    - DELETE文を実行する() : void
+    - INSERT文を実行する() : void
+    + 選択肢を登録する(投稿ID : int, 選択肢一覧 : String) : void
+  }
+  class "投票DM" as VoteDM {
+    + 投票を元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + 自分の投票を論理削除する() : void
+    + 投票を登録する(投稿ID : int, 表示順 : int) : void
+    - INSERT文を実行する() : void
+    + 投票結果を集計する(投稿ID : int) : void
+    - SELECT文を実行する() : void
+  }
+  class "写真・動画DM" as MediaDM {
+    + 写真・動画を登録する(投稿ID : int, ファイルアドレス一覧 : String[], 表示順 : int) : void
+    - INSERT文を実行する() : void
+    + 画像を登録する(メッセージID : int, 画像アドレス : String) : void
+  }
+  class "いいねDM" as LikeDM {
+    + いいねを元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + いいねを登録する() : void
+    - INSERT文を実行する() : void
+    + いいねを取り消す() : void
+    - DELETE文を実行する() : void
+    + 自分のいいねを論理削除する() : void
+    + いいねを論理削除する() : void
+  }
+  class "共有DM" as ShareDM {
+    + 共有を元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + 共有を登録する(共有日時 : Date) : void
+    - INSERT文を実行する() : void
+    + 共有を取り消す() : void
+    - DELETE文を実行する() : void
+    + 自分が共有した投稿を取得する() : void
+    - SELECT文を実行する() : void
+    + 自分の共有を論理削除する() : void
+    + 共有を論理削除する() : void
+  }
+}
+
+package "イベント" {
+  class "イベントDM" as EventDM {
+    + いいね数・共有数を増やす(イベントID一覧 : int[]) : void
+    - UPDATE文を実行する() : void
+    + 主催していたイベントを元に戻す(削除日時 : Date) : void
+    + イベントを取得する(イベントID : int, 絞り込み条件 : String, 並び順 : String, イベントID一覧 : int[], 期間 : Date, 検索条件 : String, 状態 : int) : void
+    - SELECT文を実行する() : void
+    + いいね数を更新する(イベントID : int, 増減 : int) : void
+    + 共有数を更新する(イベントID : int, 増減 : int) : void
+    + イベントを排他ロックして取得する(イベントID : int) : void
+    - SELECT FOR UPDATE文を実行する() : void
+    + 確定してロックを解除する() : void
+    - COMMIT文を実行する() : void
+    + イベントを登録する() : void
+    - INSERT文を実行する() : void
+    + イベントを更新する() : void
+    + イベントの件数を数える(条件 : String) : void
+    + 学内のイベントを取得する(期間 : Date, 年月 : Date) : void
+    + その階のイベントを取得する() : void
+    + 参加するイベントと自分が投稿したイベントを取得する() : void
+    + 参加するイベントと投稿したイベントを取得する() : void
+    + いいね数・共有数を減らす(イベントID一覧 : int[]) : void
+    + 自分が主催するイベントを論理削除する() : void
+    + 通報されたイベントを取得する() : void
+    + 削除できるか確認する(イベントID : int) : void
+    + イベントを論理削除する() : void
+  }
+  class "参加申請DM" as ParticipationDM {
+    + 参加申請を元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + イベントの参加人数を取得する(イベントID一覧 : int[]) : void
+    - SELECT文を実行する() : void
+    + 自分の参加申請を取得する() : void
+    + 参加人数と自分の参加状況を取得する(イベントID : int) : void
+    + 参加人数と自分の申請状況を取得する(イベントID : int) : void
+    + 参加申請を登録する(状態 : int) : void
+    - INSERT文を実行する() : void
+    + 参加申請を取り消す() : void
+    + 現在の参加人数を取得する() : void
+    + 参加予定・参加希望のイベントを取得する() : void
+    + 自分の参加申請と自分のイベントへの参加申請を論理削除する() : void
+    + 参加者を取得する() : void
+    + 参加申請を論理削除する() : void
+  }
+  class "イベントチャットDM" as EventChatDM {
+    + イベントチャットを元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + イベントチャットを取得する(イベントID : int) : void
+    - SELECT文を実行する() : void
+    + イベントチャットを登録する() : void
+    - INSERT文を実行する() : void
+    + 自分のイベントチャットと自分のイベントのチャットを論理削除する() : void
+    + イベントチャットを論理削除する() : void
+  }
+  class "予定DM" as ScheduleDM {
+    + 予定を元に戻す(削除日時 : Date) : void
+    - UPDATE文を実行する() : void
+    + 自分で追加した予定を取得する(期間 : Date) : void
+    - SELECT文を実行する() : void
+    + 予定を取得する(期間 : Date) : void
+    + 予定を削除する() : void
+    - DELETE文を実行する() : void
+    + 予定を登録する() : void
+    - INSERT文を実行する() : void
+    + 予定を更新する() : void
+    + 自分で追加した授業の予定から次の授業を取得する() : void
+    + 予定を論理削除する() : void
+  }
+}
+
+package "施設" {
+  class "施設DM" as FacilityDM {
+    + 施設一覧を取得する() : void
+    - SELECT文を実行する() : void
+    + 建物と位置を取得する() : void
+    + 階と共有施設を取得する(建物ID : int) : void
+    + 建物・階を取得する() : void
+    + 建物の階を取得する() : void
+    + 施設を取得する(キーワード : String) : void
+    + 共有施設を取得する() : void
+  }
+  class "混雑状況DM" as CongestionDM {
+    + 直近15分の選択を集計する() : void
+    - SELECT文を実行する() : void
+    + 自分の選択を上書きする(施設ID : int, 混雑度 : String) : void
+    - なければINSERT・あればUPDATE文を実行する() : void
+    + 施設の混雑状況を取得する(施設ID : int) : void
+    + 混雑状況の投稿を論理削除する() : void
+    - UPDATE文を実行する() : void
+    + 直近15分の選択を集計し直す() : void
+  }
+  class "施設使用状況DM" as FacilityUseDM {
+    + その階の施設使用状況を取得する() : void
+    - SELECT文を実行する() : void
+    + 施設使用状況を登録する() : void
+    - INSERT文を実行する() : void
+    + 施設使用状況と直近1時間の投稿数を取得する() : void
+    + 施設使用状況の投稿を論理削除する() : void
+    - UPDATE文を実行する() : void
+    + 直近1時間の投稿数を数え直す() : void
+  }
+}
+
+package "管理" {
+  class "通報DM" as ReportDM {
+    + 通報を登録する() : void
+    - INSERT文を実行する() : void
+    + 未対応の通報を取得する() : void
+    - SELECT文を実行する() : void
+    + 通報を取得する() : void
+    + 通報の状態を更新する() : void
+    - UPDATE文を実行する() : void
+    + 通報を対応済みにする(対応 : String) : void
+    + イベントの通報件数を取得する() : void
+    + イベントの通報の有無を取得する() : void
+  }
+  class "権限申請DM" as PermRequestDM {
+    + 承認待ちの権限申請の件数を取得する() : void
+    - SELECT文を実行する() : void
+    + 停止申請中の管理者を取得する() : void
+    + 権限申請を登録する(対象操作 : String, 追加する内容 : String) : void
+    - INSERT文を実行する() : void
+    + 自分以外の管理者の申請を取得する() : void
+    + 自分の申請を取得する() : void
+    + 申請者と承認状況を確認する(申請ID : int) : void
+    + 申請を承認済みにする() : void
+    - UPDATE文を実行する() : void
+  }
+  class "承認DM" as ApprovalDM {
+    + 自分の承認状況を取得する() : void
+    - SELECT文を実行する() : void
+    + 承認を登録する() : void
+    - INSERT文を実行する() : void
+    + 承認数を数える(申請ID : int) : void
+  }
+  class "管理者DM" as AdminDM {
+    + 管理者を取得する(アイデンティティID : String) : void
+    - SELECT文を実行する() : void
+    + 追加済みでまだ紐づいていない管理者を取得する(メールアドレス : String) : void
+    + アイデンティティを紐づける(管理者ID : int, アイデンティティID : String) : void
+    - UPDATE文を実行する() : void
+    + 登録済みのメールアドレスか確認する(メールアドレス : String) : void
+    + 管理者アカウントを登録する(名前 : String, メールアドレス : String, 権限 : String) : void
+    - INSERT文を実行する() : void
+    + 管理者アカウントを停止中にする(管理者ID : int) : void
+    + 管理者情報を取得する() : void
+    + プロフィール画像を更新する(画像アドレス : String) : void
+  }
+  class "ログDM" as AdminLogDM {
+    + ログインを記録する() : void
+    - INSERT文を実行する() : void
+    + アカウントの停止を記録する() : void
+    + 通報の対応を記録する() : void
+    + 管理者の操作ログを取得する() : void
+    - SELECT文を実行する() : void
+    + 停止申請を記録する() : void
+    + 管理者の追加申請を記録する() : void
+    + 停止解除を記録する() : void
+    + 申請の承認と操作の実行を記録する() : void
+    + ログアウトを記録する() : void
+    + プロフィールの編集を記録する() : void
+    + 施設状況の投稿の削除を記録する() : void
+    + イベントの削除を記録する() : void
+    + 投稿の削除を記録する() : void
+  }
+}
+@enduml

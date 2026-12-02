@@ -1,0 +1,214 @@
+@startuml boundary-user
+' バウンダリレイヤ(利用者向け = android/ の画面、sd01〜23 + 共通の表示部品)。2026-12-03 の詳細クラス図 PNG から写した。
+' 「〜を押す()」= イベントハンドラ。各画面は同名の ctl(ctl-user.puml)を呼ぶ。
+title バウンダリレイヤ(利用者向け 23 画面 + 共通部品 2 + 外部 1)
+skinparam classAttributeIconSize 0
+hide circle
+hide empty fields
+hide <<external>> circle
+left to right direction
+
+class "Google認証" as Google <<external>> {
+  + Googleアカウントで認証する() : void
+}
+class "ログイン画面" as Login {
+  + ログイン画面を開く() : void
+  + Googleでログインボタンを押す() : void
+  + アカウント新規登録を押す() : void
+}
+class "アカウント新規登録画面" as Register {
+  + アカウント新規登録画面を開く() : void
+  + Googleで登録ボタンを押す() : void
+  + 復活する・新しく登録するを選ぶ() : void
+  + ログイン画面に戻るを押す() : void
+}
+class "タイムライン画面" as Timeline {
+  + タイムラインを開く() : void
+  + フォロー中タブを押す() : void
+  + 投稿を押す(投稿ID : int) : void
+  + 絞り込みを押す() : void
+  + 投稿ボタンを押す() : void
+}
+class "投稿作成画面" as PostCreate {
+  + 投稿作成画面を開く() : void
+  + 写真・動画を選択する() : void
+  + 公開範囲・場所・アンケートを設定する() : void
+  + 下書きを押す() : void
+  + 下書きを選ぶ(投稿ID : int) : void
+  + 本文を入力して投稿ボタンを押す() : void
+  - 入力内容を確認する() : void
+  - 下書き一覧から投稿した下書きを消す() : void
+  + 閉じるボタンを押す() : void
+  + 保存する・保存しないを選ぶ() : void
+}
+class "投稿詳細画面" as PostDetail {
+  + 投稿を選択する(投稿ID : int) : void
+  + コメントを入力して送信ボタンを押す() : void
+  + 名前を押す(ユーザーID : int) : void
+}
+class "通報画面" as Report {
+  + 通報ボタンを押す(投稿ID : int, イベントID : int, ユーザーID : int) : void
+  + 通報する理由を選ぶ() : void
+  + 詳細を入力して通報するボタンを押す() : void
+  - 入力内容を確認する() : void
+}
+class "イベント一覧画面" as EventList {
+  + イベント一覧を開く() : void
+  + 開催が近い順・人気順を選ぶ() : void
+  + 参加中を押す() : void
+  + クラスを押す() : void
+  + 絞り込みの×を押す() : void
+  + いいねを押す(イベントID : int) : void
+  + 共有を押す(イベントID : int) : void
+  + イベントを押す(イベントID : int) : void
+  + …を押して編集を選ぶ(イベントID : int) : void
+  + イベントを投稿ボタンを押す() : void
+}
+class "イベント詳細画面" as EventDetail {
+  + イベントを選択する(イベントID : int) : void
+  + 参加を申請するボタンを押す() : void
+  + 参加希望ボタンを押す() : void
+  + 取り消しボタンを押す() : void
+  + 取り消すを押す() : void
+  + メッセージを入力して送信ボタンを押す() : void
+  + …を押して通報を選ぶ() : void
+  + …を押して編集を選ぶ() : void
+}
+class "イベント投稿・編集画面" as EventEdit {
+  + イベント投稿・編集画面を開く(イベントID : int) : void
+  + 人数制限のあり・なしを選ぶ() : void
+  + イベント名・日時・施設・説明・人数制限・定員を入力して投稿するを押す() : void
+  - 入力内容を確認する() : void
+}
+class "絞り込み画面" as Filter {
+  + 絞り込みを開く(呼び出し元 : String, 現在の条件 : String) : void
+  + 表示する投稿・クラスを選ぶ() : void
+  + リセットを押す() : void
+  + ○件の投稿を表示ボタンを押す() : void
+}
+class "カレンダー画面" as Calendar {
+  + カレンダーを開く() : void
+  + プルダウンで全体カレンダーを選ぶ() : void
+  + 月・週のタブを押す() : void
+  + 前・次・今日を押す() : void
+  + 日付を押す() : void
+  + 授業・サークル・イベント・遊び・その他を押す() : void
+  + 予定を押す(予定ID : int, イベントID : int) : void
+  + 編集を押す(予定ID : int) : void
+  + 削除を押す(予定ID : int) : void
+  + 予定を追加ボタンを押す() : void
+}
+class "予定の追加・編集画面" as ScheduleEdit {
+  + 予定の追加・編集画面を開く(予定ID : int, 日付 : Date) : void
+  + カテゴリを選ぶ() : void
+  + 終日のトグルを切り替える() : void
+  + タイトル・開始・終了・場所・メモを入力して追加する・保存するを押す() : void
+  - 入力内容を確認する() : void
+}
+class "学内マップ画面" as Map {
+  + 学内マップを開く() : void
+  + ピン・主要施設のボタンを押す(建物ID : int) : void
+  + 空いている・やや混雑・混雑を選ぶ(共有施設ID : int) : void
+  + 階を押す(階 : String) : void
+  + イベントを押す(イベントID : int) : void
+  + 自分のイベントを長押しする(イベントID : int) : void
+  + このイベントを編集を押す() : void
+  + ○Fの利用を投稿・投稿するを押す() : void
+  + 閉じるを押す() : void
+}
+class "施設の投稿画面" as FacilityPost {
+  + 施設の投稿画面を開く(建物 : String, 階 : String) : void
+  + 建物の中・屋外を選ぶ() : void
+  + 建物を選ぶ(建物ID : int) : void
+  + 部屋・日付・利用時間・ひとことを入力して投稿するを押す() : void
+  - 入力内容を確認する() : void
+}
+class "検索画面" as Search {
+  + 検索を開く() : void
+  + キーワードを入力する・候補や話題を押す() : void
+  + タブを押す() : void
+  + 絞り込みを押す() : void
+  + ユーザーを押す(ユーザーID : int) : void
+}
+class "通知画面" as Notification {
+  + 通知を開く() : void
+  + 通知を押す(投稿ID : int, ユーザーID : int, イベントID : int) : void
+}
+class "DM一覧画面" as DmList {
+  + DMを開く() : void
+  + メッセージルームを押す(メッセージルームID : int) : void
+}
+class "DMトーク画面" as DmTalk {
+  + メッセージルームを開く(メッセージルームID : int, 相手のユーザーID : int) : void
+  + 画像を添付ボタンを押して画像を選ぶ() : void
+  + メッセージを入力して送信ボタンを押す() : void
+}
+class "プロフィール画面" as Profile {
+  + プロフィールを開く() : void
+  + イベントタブを押す() : void
+  + 共有タブを押す() : void
+  + …を押して編集を選ぶ(投稿ID : int, イベントID : int) : void
+  + 本文を直して保存を押す() : void
+  + …を押して固定・固定解除を選ぶ(投稿ID : int) : void
+  + フォロー数・フォロワー数を押す() : void
+  + プロフィールを編集を押す() : void
+  + プロフィールを共有ボタンを押す() : void
+  + 設定ボタンを押す() : void
+}
+class "プロフィール編集画面" as ProfileEdit {
+  + プロフィール編集画面を開く() : void
+  + ヘッダー・アイコンを変更を押して画像を選ぶ() : void
+  + クラスを選ぶ() : void
+  + 名前・自己紹介を入力して保存を押す() : void
+  - 入力内容を確認する() : void
+}
+class "フォロー一覧画面" as FollowList {
+  + フォロー一覧を開く(ユーザーID : int, タブ : String) : void
+  + タブを押す() : void
+  + 名前を入力する() : void
+  + クラスで絞り込むを押す() : void
+  + フォローする・フォロー中を押す(ユーザーID : int) : void
+  + ユーザーを押す(ユーザーID : int) : void
+}
+class "ユーザープロフィール画面" as UserProfile {
+  + ユーザーを選択する(ユーザーID : int) : void
+  + イベントタブを押す() : void
+  + フォローする・フォロー中を押す() : void
+  + 通知ボタンを押す() : void
+  + DMを送るを押す() : void
+  + 通報ボタンを押す() : void
+  + フォロー数・フォロワー数を押す() : void
+}
+class "設定画面" as Settings {
+  + 設定を開く() : void
+  + 通知のスイッチを切り替える() : void
+  + タイムラインの絞り込みを押す() : void
+  + 公開範囲を選ぶ() : void
+  + お問い合わせ・利用規約を押す() : void
+  + ログアウトを押す() : void
+  + ログアウトするを押す() : void
+  + キャンセルを押す() : void
+  + アカウントを削除を押す() : void
+  + アカウントを削除するを押す() : void
+}
+class "投稿表示UI" as PostUi {
+  + いいねを押す(投稿ID : int) : void
+  + 共有を押す(投稿ID : int) : void
+  + 選択肢を押す(投稿ID : int, 表示順 : int) : void
+  + コメントを押す(投稿ID : int) : void
+  + 通報ボタンを押す(投稿ID : int) : void
+  + 削除を押す(投稿ID : int) : void
+}
+class "イベント表示UI" as EventUi {
+  + 削除を押す(イベントID : int) : void
+}
+
+Login ..> Google
+Register ..> Google
+Timeline ..> PostUi
+PostDetail ..> PostUi
+EventList ..> EventUi
+EventDetail ..> EventUi
+Profile ..> PostUi
+UserProfile ..> PostUi
+@enduml

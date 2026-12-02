@@ -1,0 +1,97 @@
+@startuml boundary-admin
+' バウンダリレイヤ(管理者向け = admin-web/ の画面、sd24〜38)。2026-12-03 の詳細クラス図 PNG から写した。
+title バウンダリレイヤ(管理者向け 15 画面)
+skinparam classAttributeIconSize 0
+hide circle
+hide empty fields
+hide <<external>> circle
+left to right direction
+
+class "Google認証" as Google <<external>> {
+  + Googleアカウントで認証する() : void
+}
+class "管理者ログイン画面" as AdminLogin {
+  + 管理者ログイン画面を開く() : void
+  + Googleでログインボタンを押す() : void
+}
+class "通報対象閲覧画面" as ReportList {
+  + 通報対象閲覧を開く() : void
+  + 詳細を押す(通報ID : int) : void
+}
+class "通報詳細画面" as ReportDetail {
+  + 通報を選択する(通報ID : int) : void
+  + 削除の完了を確認する() : void
+  + アカウントを停止を押す() : void
+  + 問題なしとして閉じるを押す() : void
+  + 一覧に戻るを押す() : void
+}
+class "検索画面(管理者)" as AdminSearch {
+  + 検索を開く() : void
+  + キーワードを入力し、ユーザー・投稿を選んで検索を押す() : void
+  + 詳細を押す(アカウントID : int, 投稿ID : int) : void
+}
+class "タイムライン画面(管理者)" as AdminTimeline {
+  + タイムラインを開く() : void
+}
+class "ログ閲覧画面" as LogView {
+  + ログ閲覧を開く() : void
+  + タブを押す() : void
+}
+class "管理者一覧画面" as AdminList {
+  + 管理者一覧を開く() : void
+  + 停止申請を押す(管理者ID : int) : void
+  + 申請理由を入力して申請するを押す() : void
+  - 入力内容を確認する() : void
+  + キャンセルを押す() : void
+  + 詳細を押す(管理者ID : int) : void
+  + 管理者を追加を押す() : void
+}
+class "管理者アカウント追加画面" as AdminAdd {
+  + 管理者アカウント追加画面を開く() : void
+  + 名前・メールアドレス・権限・申請理由を入力して追加を申請するを押す() : void
+  - 入力内容を確認する() : void
+}
+class "停止済みアカウント画面" as Suspended {
+  + 停止済みアカウントを開く() : void
+  + 停止解除を押す(ユーザーID : int) : void
+}
+class "権限申請閲覧画面" as PermRequest {
+  + 権限申請閲覧を開く() : void
+  + 自分の申請タブを押す() : void
+  + ステータスを選ぶ() : void
+  + 承認するを押す(申請ID : int) : void
+}
+class "管理者プロフィール画面" as AdminProfile {
+  + 管理者プロフィールを開く() : void
+  + プロフィールを編集を押す() : void
+  + ログアウトを押す() : void
+  + キャンセルを押す() : void
+}
+class "管理者プロフィール編集画面" as AdminProfileEdit {
+  + 管理者プロフィール編集画面を開く() : void
+  + 画像を選ぶを押して画像を選ぶ() : void
+  - 画像の形式とサイズを確認する() : void
+  + 画像を削除を押す() : void
+  + 保存を押す() : void
+  + キャンセルを押す() : void
+}
+class "イベント画面(管理者)" as AdminEvent {
+  + イベントを開く() : void
+  + イベント名・主催者を入力する・すべて／開催前／終了／通報ありを選ぶ() : void
+  + 詳細を押す(イベントID : int) : void
+}
+class "学内マップ(施設状況)画面" as AdminMap {
+  + 学内マップ(施設状況)を開く() : void
+  + 建物を押す(建物ID : int) : void
+  + 種類を選ぶ() : void
+  + 削除を押す(投稿ID : int, 種類 : String) : void
+}
+class "イベントカレンダー画面(管理者)" as AdminCalendar {
+  + イベントカレンダーを開く() : void
+  + 前の月・次の月・今日を押す() : void
+  + 日付を押す() : void
+  + 詳細を押す(イベントID : int) : void
+}
+
+AdminLogin ..> Google
+@enduml

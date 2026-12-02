@@ -4,6 +4,7 @@
 |---|---|
 | [core-beliefs.md](core-beliefs.md) | 判断に迷ったときの基準。迷ったらここ |
 | [adr/](adr/) | 設計判断の記録。1 判断 1 ファイル、番号順 |
+| [classdiag/](classdiag/README.md) | 詳細クラス図の PlantUML(**正**)。エンティティ 39・DM 31・ctl 40・画面 42。描画は `make gen-classdiag` → `docs/generated/classdiag/` |
 | [classdiag-review-2026-12-03.md](classdiag-review-2026-12-03.md) | 詳細クラス図(4 層・36 エンティティ)のレビュー。DM の戻り値・引数の欠落、重複メソッド、主キーの欠落、シーケンス図との食い違いと実装への対応表 |
 | [seqdiag-review-2026-12-03.md](seqdiag-review-2026-12-03.md) | シーケンス図(修正版15)のレビュー。約束にすべき決め(A)、図の直し方(B)、11/28 修正一覧との照合(C)、未決の質問(D) |
 | [../../ARCHITECTURE.md](../../ARCHITECTURE.md) | 全体の地図(設計文書の親) |

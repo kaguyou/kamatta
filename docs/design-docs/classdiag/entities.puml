@@ -1,0 +1,310 @@
+@startuml entities
+' エンティティレイヤ(DB のテーブルに対応)。2026-12-03 の詳細クラス図 PNG から写した。
+' 関連の多重度とロール名は PNG の線が束になっていて追えないため、端の表記から復元した(要確認の箇所に ' ? を付けた)。
+' パッケージ枠は付けない(ユーザーを中心に 20 本以上の関連が集まるので、枠で区切ると線が読めなくなる)。領域は dm.puml の package と同じ 6 つ
+title エンティティレイヤ(39 クラス)
+skinparam classAttributeIconSize 0
+skinparam nodesep 30
+skinparam ranksep 50
+skinparam packageStyle rectangle
+hide circle
+hide empty methods
+
+  abstract class "アカウント" as Account {
+    - 状態 : int
+    - 登録日時 : Date
+  }
+  class "ユーザー" as User {
+    - ユーザーID : int
+    - 世代番号 : int
+    - 学籍番号 : String
+    - 公開範囲 : int
+    - 停止理由 : String
+    - 停止日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "管理者" as Admin {
+    - 管理者ID : int
+    - メールアドレス : String
+    - 名前 : String
+    - 権限 : int
+    - 画像アドレス : String
+    - 最終ログイン日時 : Date
+  }
+  class "アイデンティティ" as Identity {
+    - アイデンティティID : String
+    - メールアドレス : String
+  }
+  class "ログイン情報" as LoginInfo {
+    - トークン : String
+    - ログイン日時 : Date
+  }
+  class "プロフィール" as Profile {
+    - 表示名 : String
+    - サークル : String
+    - 部活 : String
+    - 自己紹介 : String
+    - アイコン画像アドレス : String
+    - ヘッダー画像アドレス : String
+    - フォロー数 : int
+    - フォロワー数 : int
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "クラス" as Klass {
+    - クラスID : int
+    - カレッジ : String
+    - 学科 : String
+    - 学年 : int
+    - クラス名 : String
+  }
+  class "通知設定" as NotifSetting {
+    - 通知オン : boolean
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "操作履歴ログ" as UserLog {
+    - 日時 : Date
+    - 操作種別 : int
+    - 内容 : String
+  }
+  class "検索履歴" as SearchHistory {
+    - キーワード : String
+    - 検索日時 : Date
+  }
+
+  class "フォロー" as Follow {
+    - フォロー日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "ユーザー通知設定" as UserNotifSetting {
+    - 登録日時 : Date
+  }
+  class "メッセージルーム" as Room {
+    - メッセージルームID : int
+    - 作成日時 : Date
+    - 最新メッセージ日時 : Date
+  }
+  class "メッセージ" as Message {
+    - 本文 : String
+    - 送信日時 : Date
+    - 既読 : boolean
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "通知" as Notification {
+    - 種類 : int
+    - 内容 : String
+    - 既読 : boolean
+    - 発生日時 : Date
+  }
+
+  abstract class "投稿物" as Postable {
+    - 投稿日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "投稿" as Post {
+    - 投稿ID : int
+    - 本文 : String
+    - 更新日時 : Date
+    - いいね数 : int
+    - 共有数 : int
+    - 公開範囲 : int
+    - 公開フラグ : boolean
+    - 固定フラグ : boolean
+    - 場所 : String
+  }
+  class "アンケート選択肢" as PollOption {
+    - 選択肢 : String
+    - 表示順 : int
+  }
+  class "投票" as Vote {
+    - 投票日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "写真・動画" as Media {
+    - ファイルアドレス : String
+    - 表示順 : int
+  }
+  abstract class "リアクション" as Reaction {
+    - 日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "いいね" as Like
+  class "共有" as Share
+
+  class "イベント" as Event {
+    - イベントID : int
+    - 名称 : String
+    - 日時 : Date
+    - 概要 : String
+    - カテゴリ : int
+    - 人数制限 : boolean
+    - 定員 : int
+    - いいね数 : int
+    - 共有数 : int
+  }
+  class "参加申請" as Participation {
+    - 状態 : int
+    - 申請日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "イベントチャット" as EventChat {
+    - 本文 : String
+    - 送信日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "予定" as Schedule {
+    - 予定ID : int
+    - タイトル : String
+    - カテゴリ : int
+    - 開始日時 : Date
+    - 終了日時 : Date
+    - 終日 : boolean
+    - 場所 : String
+    - メモ : String
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+
+  class "建物" as Building {
+    - 名称 : String
+    - マップ上の位置 : String
+  }
+  class "階" as Floor {
+    - 階数 : int
+  }
+  class "施設" as Facility {
+    - 施設ID : int
+    - 名称 : String
+    - 種類 : int
+  }
+  class "混雑状況" as Congestion {
+    - 混雑度 : int
+    - 選択日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "施設使用状況" as FacilityUse {
+    - 部屋 : String
+    - 利用日 : Date
+    - 利用時間 : String
+    - ひとこと : String
+  }
+
+  abstract class "通報" as Report {
+    - 通報ID : int
+    - 通報理由 : int
+    - 詳細 : String
+    - 通報日時 : Date
+    - 処理状況 : int
+    - 対応内容 : String
+  }
+  class "投稿通報" as PostReport
+  class "イベント通報" as EventReport
+  class "ユーザー通報" as UserReport
+  class "権限申請" as PermRequest {
+    - 申請ID : int
+    - 操作種別 : int
+    - 対象の内容 : String
+    - 申請理由 : String
+    - 申請日時 : Date
+    - ステータス : int
+    - 承認数 : int
+  }
+  class "承認" as Approval {
+    - 判定 : boolean
+    - 日時 : Date
+  }
+  class "ログ" as AdminLog {
+    - 日時 : Date
+    - 操作種別 : int
+    - 対象 : String
+    - 内容 : String
+  }
+
+' ---- 継承 ----
+Account <|-- User
+Account <|-- Admin
+Postable <|-- Post
+Postable <|-- Event
+Postable <|-- FacilityUse
+' ? 投稿物の 3 本目の矢印の先は PNG で追えない。削除フラグを持たない 施設使用状況 と見た
+Reaction <|-- Like
+Reaction <|-- Share
+Report <|-- PostReport
+Report <|-- EventReport
+Report <|-- UserReport
+
+' ---- アカウント ----
+Identity "1" -- "1..*" User : 世代 >
+Identity "1" -- "0..1" Admin
+User "1" -- "0..*" LoginInfo
+User "1" -- "1" Profile
+Profile "0..*" -- "0..1" Klass
+User "1" -- "1" NotifSetting : 設定した人 <
+User "1" -- "0..*" UserLog
+User "1" -- "0..*" SearchHistory
+
+' ---- 交流 ----
+User "1" -- "0..*" Follow : フォローする人 <
+User "1" -- "0..*" Follow : フォローされる人 <
+User "1" -- "0..*" UserNotifSetting : 設定した人 <
+User "1" -- "0..*" UserNotifSetting : 通知対象 <
+User "2" -- "0..*" Room : 参加者 <
+Room "1" *-- "0..*" Message
+User "1" -- "0..*" Message : 送信者 <
+Message "1" -- "0..*" Media
+User "1" -- "0..*" Notification : 通知対象 <
+Notification "0..*" -- "0..1" Post
+Notification "0..*" -- "0..1" Event
+
+' ---- 投稿 ----
+User "1" -- "0..*" Post : 投稿者 <
+Post "0..1" -- "0..*" Post : 返信先 / コメント
+Post "1" *-- "0,2..4" PollOption
+Post "1" *-- "0..*" Media
+PollOption "1" -- "0..*" Vote
+User "1" -- "0..*" Vote
+User "1" -- "0..*" Like
+User "1" -- "0..*" Share
+Like "0..*" -- "0..1" Post
+Like "0..*" -- "0..1" Event
+Share "0..*" -- "0..1" Post
+Share "0..*" -- "0..1" Event
+
+' ---- イベント ----
+User "1" -- "0..*" Event : 主催者 <
+Event "1" -- "0..*" Participation
+User "1" -- "0..*" Participation : 参加者 <
+Event "1" -- "0..*" EventChat
+User "1" -- "0..*" EventChat
+User "1" -- "0..*" Schedule
+Event "0..*" -- "1" Facility : 場所 >
+
+' ---- 施設 ----
+Building "1" *-- "1..*" Floor
+Floor "1" *-- "0..*" Facility
+Facility "1" -- "0..*" Congestion
+User "1" -- "0..*" Congestion
+Facility "1" -- "0..*" FacilityUse
+User "1" -- "0..*" FacilityUse
+
+' ---- 管理 ----
+User "1" -- "0..*" Report : 通報者 <
+User "1" -- "0..*" UserReport : 通報されたユーザー <
+Post "1" -- "0..*" PostReport
+Event "1" -- "0..*" EventReport
+Admin "1" -- "0..*" PermRequest : 申請者 <
+Admin "0..1" -- "0..*" PermRequest : 対象 <
+PermRequest "1" -- "0..*" Approval
+Admin "1" -- "0..*" Approval : 承認者 <
+Admin "1" -- "0..*" AdminLog
+@enduml

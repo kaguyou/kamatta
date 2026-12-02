@@ -1,11 +1,13 @@
 # AGENTS.md §6 と一致させる。完了の判定は `make check` 1 本(ADR-0002)。
 # 3 つのサブプロジェクト(ADR-0004): backend(Rust) / admin-web(TypeScript) / android(Kotlin)
-.PHONY: setup check lint deps test gen-docs gen-seqdiag run-backend run-admin-web run-android \
+.PHONY: setup check lint deps test gen-docs gen-seqdiag gen-classdiag run-backend run-admin-web run-android \
         lint-repo lint-backend lint-admin-web lint-android test-backend test-admin-web test-android \
         db-up db-down container-socket container-build container-run
 
 # シーケンス図の元 PDF。図を直したら `make gen-seqdiag SEQDIAG_PDF=<新しい PDF>` で写しを作り直す
 SEQDIAG_PDF ?= $(HOME)/Downloads/シーケンス図_画面ごと_全41枚_修正版15.pdf
+# クラス図(docs/design-docs/classdiag/*.puml)を描く PlantUML。無ければ gen-classdiag は大きく警告して飛ばす
+PLANTUML_JAR ?= $(HOME)/.local/share/plantuml/plantuml.jar
 
 # コンテナの道具。Docker のデーモンに触れなければ Podman を使う(どちらも compose.yaml を読める)
 CONTAINER := $(shell docker info >/dev/null 2>&1 && echo docker || echo podman)
@@ -84,13 +86,19 @@ container-run: container-build
 	$(CONTAINER) run --rm -e PORT=8080 -p 8080:8080 kamatta-backend
 
 # --- 生成物 ---------------------------------------------------------------------
-gen-docs: gen-seqdiag
+gen-docs: gen-seqdiag gen-classdiag
 	@{ echo "<!-- 自動生成。手で編集しない。再生成: make gen-docs -->"; echo "# DB スキーマ"; echo; \
 	   if ls backend/migrations/*.sql >/dev/null 2>&1; then \
 	     for f in backend/migrations/*.sql; do echo "## $$(basename $$f)"; echo; echo '```sql'; cat "$$f"; echo '```'; echo; done; \
 	   else echo "まだマイグレーションがない(backend/migrations/*.sql を置くとここに写される)"; fi; \
 	 } > docs/generated/db-schema.md
 	@echo "docs/generated/db-schema.md を再生成した"
+
+gen-classdiag:
+	@if [ -f "$(PLANTUML_JAR)" ]; then \
+	   java -Djava.awt.headless=true -jar "$(PLANTUML_JAR)" -tsvg -charset UTF-8 -o ../../generated/classdiag docs/design-docs/classdiag/*.puml \
+	   && echo "docs/generated/classdiag/*.svg を再生成した"; \
+	 else echo "WARNING: PLANTUML_JAR=$(PLANTUML_JAR) が無いのでクラス図を描かない。docs/design-docs/classdiag/README.md を見て入れる" >&2; fi
 
 gen-seqdiag:
 	@[ -f "$(SEQDIAG_PDF)" ] || { echo "SEQDIAG_PDF=$(SEQDIAG_PDF) が無い。make gen-seqdiag SEQDIAG_PDF=<PDF>" >&2; exit 1; }

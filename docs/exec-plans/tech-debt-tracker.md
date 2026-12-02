@@ -21,6 +21,7 @@
 | 2026-12-02 | scripts/check-deps.sh | `use` 行だけを見る。関数の中の `crate::infra::X` は見逃す | 層をまたぐ違反が実際に起きたら cargo-modules 等で機械化する | S |
 | 2026-12-02 | admin-web/package.json | eslint 9 系(npm が非推奨と警告)。10 系は typescript-eslint の対応を確認してから | dependabot の PR が来たら上げる | S |
 | 2026-12-02 | .claude/hooks/post-edit.sh | Kotlin の整形(ktlint)が入っていないので `.kt` は整形されない | ktlint を入れるか、Android Studio の整形に任せると決める | S |
+| 2026-12-03 | docs/design-docs/classdiag/entities.puml | 関連線と継承の 3 本目は PNG から追えず推測で復元した(`' ?` の箇所)。CI には PlantUML が無く構文検査が飛ぶ | 図の作者に確認して直す。CI に jar 取得を 1 行足す | M |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |

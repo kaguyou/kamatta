@@ -23,11 +23,11 @@
 | `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
 | `android/` | Kotlin のスマホアプリ(Jetpack Compose)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
-| `docs/design-docs/` | 設計文書、信条、ADR | ADR は追記のみ(過去を書き換えない) |
+| `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`) | ADR は追記のみ(過去を書き換えない) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
 | `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態) | 仕様変更時 |
 | `docs/references/` | 要件定義書の写し、シーケンス図 41 枚の写し(`seqdiag/`、**機械生成**) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
-| `docs/generated/` | 自動生成物(DB スキーマ等) | **手で触らない**。`make gen-docs` |
+| `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
 | `.claude/` | 権限・フック・スキル・エージェント・コマンド | 手順を繰り返したら skill 化 |
@@ -59,7 +59,7 @@ make setup          # 初期セットアップ(cargo fetch / npm ci / Android SD
 make test           # テスト(test-backend / test-admin-web / test-android を個別にも呼べる)
 make lint           # lint + 型検査(lint-repo / lint-backend / lint-admin-web / lint-android)
 make deps           # 依存の向き(scripts/check-deps.sh、backend/src の 4 層)
-make gen-docs       # docs/generated/ と docs/references/seqdiag/ を再生成
+make gen-docs       # docs/generated/(DB スキーマ、クラス図 SVG)と docs/references/seqdiag/ を再生成
 make gen-seqdiag SEQDIAG_PDF=<PDF>   # シーケンス図の写しだけ作り直す
 make run-backend    # API を :8080 で起動。run-admin-web(Vite :5173)、run-android(installDebug)もある
 make db-up          # ローカル PostgreSQL(compose.yaml)。db-down で停止。本番は Supabase
@@ -77,7 +77,7 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 
 ## 8. 困ったら
 - 判断に迷う → `docs/design-docs/core-beliefs.md`
-- 仕様が不明 → `docs/references/seqdiag/`(正)と `docs/product-specs/`。要件定義書は古いので根拠にしない。なければ **質問して止まる**
+- 仕様が不明 → `docs/references/seqdiag/`(挙動の正)と `docs/design-docs/classdiag/`(データと API の正)、`docs/product-specs/`。要件定義書は古いので根拠にしない。なければ **質問して止まる**
 - ツールの使い方 → `.claude/skills/` と `docs/references/`
 
 ## 9. 過去の失敗(ミスのたびに 1 行)
