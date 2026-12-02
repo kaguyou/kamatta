@@ -1,0 +1,10 @@
+---
+description: ADR を新規作成して索引に追記する
+argument-hint: <決めたこと>
+---
+
+1. `docs/design-docs/adr/` の最大番号 +1 を採番する
+2. `0000-テンプレート.md` を元に `NNNN-$ARGUMENTS.md` を作る。状態は「提案」、日付は今日
+3. 背景・決めたこと・選択肢・影響を、今の会話の文脈から埋める
+4. `docs/design-docs/index.md` の ADR 一覧の先頭に 1 行足す
+5. 作ったファイルのパスだけ報告する

@@ -1,0 +1,31 @@
+@AGENTS.md
+
+# Claude Code 専用の指示
+
+AGENTS.md がすべてのツール共通の目次。ここには **Claude Code にだけ** 関係することを書く。
+
+## 権限とフック
+- `.claude/settings.json` に権限がある。`docs/generated/` への Edit/Write は deny 済み。
+  拒否されたら回避せず、生成コマンド(`make gen-docs`)を回す
+- 編集後フックが lint/format を自動で回す。失敗したら出力を読んで直す
+
+## スキル・エージェント・コマンド
+| 種類 | 場所 | 使うとき |
+|---|---|---|
+| スキル | `.claude/skills/*/SKILL.md` | 3 回以上繰り返した手順。新しい手順も skill 化を提案する |
+| エージェント | `.claude/agents/*.md` | `code-simplifier`(実装後の整理)、`verify-app`(起動して確かめる) |
+| コマンド | `.claude/commands/*.md` | `/plan` `/adr` `/verify` など |
+
+## 作業の進め方
+- 大きめの変更は **計画ファイルを先に書いて** から実装(AGENTS.md §4)
+- 実装が終わったら `verify-app` → `code-simplifier` の順で回す
+- 判断したことは ADR に。「後でやる」は tech-debt-tracker に。チャットの中だけで決めない
+- 一度に触るのは 1 計画分。別件を見つけたら tracker に書いて戻る
+
+## 書き方
+- コミットメッセージ・ドキュメント・コメントは日本語。識別子は英語
+- 要約や報告は結論から。手順の逐次報告は不要
+
+## 禁止
+- `docs/generated/` の手編集、`.env` のコミット、ADR の過去改変
+- 指示された範囲の外のコード(テストの期待値など)に触ること

@@ -1,0 +1,19 @@
+---
+name: update-docs
+description: 実装が終わったあとに AGENTS.md / ARCHITECTURE.md / ADR / exec-plans / generated を点検して更新する手順。「文書を更新」「ドキュメント直して」「出荷後の記録」で起動。
+---
+
+# 文書更新の手順
+
+実装が一区切りついたら、次を上から順に確かめる。該当なしなら飛ばす。
+
+1. **計画**: `docs/exec-plans/active/` の該当ファイルに「振り返り」を書き、`completed/` へ `git mv`
+2. **負債**: 計画の「残した負債」を `docs/exec-plans/tech-debt-tracker.md` に転記
+3. **判断**: 新しい設計判断があれば `docs/design-docs/adr/` に追加し、`index.md` の一覧に 1 行
+4. **地図**: フォルダや依存の向きが変わったら `ARCHITECTURE.md` §3 の表を更新
+5. **目次**: 置き場所やコマンドが変わったら `AGENTS.md` §3・§6 を更新。100 行を超えたら削る
+6. **生成物**: スキーマ・API が変わったら `make gen-docs` を回す(手編集しない)
+7. **サブフォルダ**: 触った `src/*/AGENTS.md` の記述が古くなっていないか見る
+8. **点数**: リリースなら `docs/QUALITY_SCORE.md` を更新
+
+最後に `git status` で、コードの変更に文書の変更が伴っているか確認する。
