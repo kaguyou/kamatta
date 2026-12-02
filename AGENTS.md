@@ -4,54 +4,66 @@
 > 本文は書かない。**どこに何があるか**と**守るべき最小ルール**だけ。100 行以内に保つ。
 
 ## 1. このリポジトリは何か
-- 目的: kamatta — (1 行で。何を、誰のために)
-- 現在の段階: 設計中 / 開発中 / 運用中 のいずれか
-- 全体像: [ARCHITECTURE.md](ARCHITECTURE.md)
+- 目的: kamatta — 学内限定の交流 SNS。本学の学生が他学部・他学年と知り合い、投稿・イベント・施設状況を共有するためのもの
+- 現在の段階: 開発中(骨組みと検査が揃った状態。業務機能はこれから。シーケンス図は修正中)
+- 全体像: [ARCHITECTURE.md](ARCHITECTURE.md)。スタックは ADR-0003(Rust / Kotlin / TypeScript)、置き場所は ADR-0005(Cloud Run + Supabase)
 
 ## 2. 最初に読む順番
 1. この AGENTS.md
 2. [ARCHITECTURE.md](ARCHITECTURE.md) — 地図と依存の向き
 3. [docs/design-docs/core-beliefs.md](docs/design-docs/core-beliefs.md) — 判断の基準
-4. 触るサブフォルダの `AGENTS.md`(あれば)
-5. 作業に関係する `docs/exec-plans/active/` の計画
+4. 触るサブフォルダの `AGENTS.md`(`backend/` `android/` `admin-web/`)
+5. 作業に関係する `docs/exec-plans/active/` の計画と、画面のシーケンス図 `docs/references/seqdiag/`
 
 ## 3. 置き場所の地図
 | 置き場所 | 中身 | 書き換えてよいか |
 |---|---|---|
 | `AGENTS.md` / `CLAUDE.md` | 目次と AI 向け指示 | 構造が変わったときのみ |
 | `ARCHITECTURE.md` | 全体の地図・依存の向き | 境界が変わったときのみ |
+| `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
+| `android/` | Kotlin のスマホアプリ(Jetpack Compose)。利用者向け 23 画面 | 通常の作業 |
+| `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
 | `docs/design-docs/` | 設計文書、信条、ADR | ADR は追記のみ(過去を書き換えない) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
-| `docs/product-specs/` | 何を作るかの仕様(ユーザー視点) | 仕様変更時 |
-| `docs/references/` | 外部ライブラリ・API の資料の写し | 追加のみ |
-| `docs/generated/` | 自動生成物(DB スキーマ等) | **手で触らない**。生成コマンドを回す |
+| `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態) | 仕様変更時 |
+| `docs/references/` | 要件定義書の写し、シーケンス図 41 枚の写し(`seqdiag/`、**機械生成**) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
+| `docs/generated/` | 自動生成物(DB スキーマ等) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
 | `.claude/` | 権限・フック・スキル・エージェント・コマンド | 手順を繰り返したら skill 化 |
-| `src/` ほか | コード。各サブフォルダに `AGENTS.md` | 通常の作業 |
+| `.github/` | CI(`make check`)、CD(`deploy.yml` → Cloud Run)、PR テンプレ、@claude 連携、週 1 の文書点検 | 検査を足したとき |
+| `backend/Dockerfile` `compose.yaml` | 本番コンテナ(Cloud Run)とローカル DB(PostgreSQL 17)。本番 DB は Supabase(ADR-0005) | 構成が変わったとき |
+| `scripts/` | 検査・生成のスクリプト(`check-deps.sh` = 依存の向き、`seqdiag/` = 図の変換) | 機械で防ぐ検査を足すとき |
 
 ## 4. 作業の基本ループ
 1. **計画を書く**: `docs/exec-plans/active/YYYY-MM-DD-<題名>.md`(テンプレは `docs/exec-plans/README.md`)
-2. **実装する**: 計画の「完了条件」を満たすまで。範囲外は触らない
-3. **確かめる**: テスト・lint・型検査を回す(コマンドは §6)
+2. **実装する**: 計画の「完了条件」を満たすまで。範囲外は触らない。画面の挙動は `docs/references/seqdiag/sdNN-*.md` に従う
+3. **確かめる**: `make check` を回し、**全部通るまで直す**。テストを消したり、通るように書き換えたりしない。
+   終えるときは実行結果を見せる(停止時フックも `make check` を回し、落ちていれば差し戻す)
 4. **記録する**: 判断は ADR、負債は `tech-debt-tracker.md`、計画は `completed/` へ移動
 5. **目次を直す**: 構造が変わったら AGENTS.md / ARCHITECTURE.md を更新
 
 ## 5. 守ること(最小)
-- `docs/generated/` は編集禁止。生成元を直して再生成する
+- `docs/generated/` と `docs/references/seqdiag/` は編集禁止。生成元(マイグレーション / PDF)を直して再生成する
 - 設計判断は ADR に残す。チャットの中だけで決めない
 - 既存の挙動を変える変更は、計画ファイルに理由を書いてから
-- 秘密情報(鍵・トークン・個人情報)はコミットしない。`.env` はテンプレ(`.env.example`)のみ
+- 秘密情報(鍵・トークン・個人情報)はコミットしない。`.env` はテンプレ(`.env.example`)のみ。Supabase の service role 鍵はアプリに埋め込まない
 - 依存の向きは [ARCHITECTURE.md](ARCHITECTURE.md) §依存の向き に従う。逆流させない
 - 指示された範囲の外のコード(テストの期待値など)は触らない
+- シーケンス図は**草案**。図と矛盾する実装が必要なら、実装を曲げずに図の修正点を計画ファイルに書く
 
-## 6. コマンド(プロジェクトに合わせて書き換える)
+## 6. コマンド
 ```bash
-make setup     # 初期セットアップ
-make test      # テスト
-make lint      # lint + 型検査
-make gen-docs  # docs/generated/ を再生成
-make run       # ローカル起動
+make check          # 完了の判定はこれ 1 本(lint → 依存の向き → テスト。3 サブプロジェクト全部)
+make setup          # 初期セットアップ(cargo fetch / npm ci / Android SDK の場所)
+make test           # テスト(test-backend / test-admin-web / test-android を個別にも呼べる)
+make lint           # lint + 型検査(lint-repo / lint-backend / lint-admin-web / lint-android)
+make deps           # 依存の向き(scripts/check-deps.sh、backend/src の 4 層)
+make gen-docs       # docs/generated/ と docs/references/seqdiag/ を再生成
+make gen-seqdiag SEQDIAG_PDF=<PDF>   # シーケンス図の写しだけ作り直す
+make run-backend    # API を :8080 で起動。run-admin-web(Vite :5173)、run-android(installDebug)もある
+make db-up          # ローカル PostgreSQL(compose.yaml)。db-down で停止。本番は Supabase
+make container-build  # 本番と同じコンテナを作る。デプロイは main への push(deploy.yml)
 ```
 
 ## 7. 用語
@@ -60,8 +72,19 @@ make run       # ローカル起動
 | ADR | Architecture Decision Record。1 判断 1 ファイル |
 | exec-plan | 1 作業単位の実行計画。完了条件つき |
 | 負債 | 意図して後回しにしたもの。必ず tracker に書く |
+| sdNN | シーケンス図の番号(画面 1 枚 = 1 図)。sd01〜23 利用者、sd24〜38 管理者、sd39〜41 共通 |
+| DM | 図の中の「データ管理」オブジェクト(○○DM)。実装では infra のリポジトリに対応する |
 
 ## 8. 困ったら
 - 判断に迷う → `docs/design-docs/core-beliefs.md`
-- 仕様が不明 → `docs/product-specs/`。なければ **質問して止まる**
+- 仕様が不明 → `docs/product-specs/` と `docs/references/seqdiag/`。なければ **質問して止まる**
 - ツールの使い方 → `.claude/skills/` と `docs/references/`
+
+## 9. 過去の失敗(ミスのたびに 1 行)
+- 書き方: 「何をしてしまった → 代わりにどうする」を 1 行。毎回読まれるので別ファイルに逃がさない
+- 同じミスが 2 回起きたら、lint・テスト・`scripts/` の検査に変えて機械で防ぎ、この行は消す
+- 特定の分野だけの話は、その置き場所へ移す(外部 API の癖 → `docs/references/`、設計の失敗 → ADR)
+- 10 行を超えたら、機械化できるものを洗い出す
+
+- `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた(2026-12-02)→ `pkill -x kamatta-backend` のようにプロセス名で止める
+- Dockerfile の依存キャッシュで仮の `fn main() {}` が本番イメージに残った(2026-12-02)→ COPY 後に `touch` と成果物削除を入れる(backend/Dockerfile のコメント参照)。コンテナは必ず `/health` を叩いて確かめる

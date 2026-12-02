@@ -1,51 +1,71 @@
 # ARCHITECTURE.md — 全体の地図と依存の向き
 
 > 変える前に読む。境界を動かすときは ADR を書いてからこのファイルを更新する。
+> 技術スタックは ADR-0003、リポジトリ構成は ADR-0004。
 
 ## 1. 一枚絵
 ```
-利用者
-  │
-  ▼
-[入口 (CLI / API / UI)]            src/entry/
-  │  依存は下向きのみ
-  ▼
-[用途 (ユースケース)]              src/app/
-  │
-  ▼
-[領域 (ドメインの型とルール)]      src/domain/     ← 何にも依存しない
-  ▲
-  │  実装は interface を通して差し込む
-[外部 (DB / 外部 API / ファイル)]  src/infra/
+ 学生                                     管理者
+  │                                        │
+  ▼                                        ▼
+[android/]  Kotlin + Compose          [admin-web/]  TypeScript + React
+  │  HTTPS(JSON)                          │  HTTPS(JSON)
+  └──────────────┬─────────────────────────┘
+                 ▼
+         [backend/]  Rust + axum   (本番: Cloud Run のコンテナ、ADR-0005)
+           src/entry/   ルータ・配線・設定読み込み
+             │  依存は下向きのみ
+           src/app/     ユースケース(図の「○○画面ctl」に対応)
+             │
+           src/domain/  型・不変条件・リポジトリの trait(図の「○○」エンティティ)  ← 何にも依存しない
+             ▲
+           src/infra/   trait の実装(図の「○○DM」): PostgreSQL / Google 認証 / Supabase ストレージ
+                 │
+   ┌─────────────┼──────────────┐
+   ▼             ▼              ▼
+PostgreSQL   Google 認証   Supabase ストレージ(写真・動画)
+(本番: Supabase、Session pooler 経由 / ローカル: compose.yaml)
 ```
 
 ## 2. 依存の向き(これだけは守る)
-- `domain` は他の層を import しない。標準ライブラリのみ
-- `app` は `domain` のみに依存。外部の具体(DB クライアント等)は interface で受け取る
-- `infra` は `domain` の interface を実装する。`app` を知らない
-- `entry` はすべてを組み立てる(配線はここだけ)
+- `domain` は他の層を import しない。標準ライブラリと serde(型の表現)のみ
+- `app` は `domain` のみに依存。外部の具体(DB クライアント等)は `domain` の trait で受け取る
+- `infra` は `domain` の trait を実装する。`app` を知らない
+- `entry` はすべてを組み立てる(配線はここだけ)。環境変数もここで 1 回だけ読む
+- `android/` と `admin-web/` は backend の**ソースを一切 import しない**。HTTP の API 経由だけ。
+  型は JSON の形で合わせる(`domain/health.rs` ↔ `android/.../data/HealthApi.kt` ↔ `admin-web/src/api/health.ts` が見本)
 - **逆流(domain → infra 等)を見つけたら即 ADR か issue**
+- この向きは `scripts/check-deps.sh`(`make deps`、`make check` に含まれる)で機械的に確かめる。
+  層を足したり名前を変えたりしたら、スクリプトの `forbidden_for` も同時に直す
 
 ## 3. フォルダと責務
 | フォルダ | 責務 | 持ってはいけないもの |
 |---|---|---|
-| `src/entry/` | 起動、引数解釈、配線 | 業務ルール |
-| `src/app/` | ユースケース 1 つ = 1 関数/クラス | DB の SQL、HTTP の詳細 |
-| `src/domain/` | 型、不変条件、純粋な計算 | I/O 全般 |
-| `src/infra/` | DB、外部 API、ファイルの実装 | 業務判断 |
-| `tests/` | 単体 / 統合。構成は `src/` を鏡写し | — |
-| `scripts/` | 生成・運用スクリプト | アプリのロジック |
+| `backend/src/entry/` | 起動、ルータ、認証ミドルウェア、設定、配線 | 業務ルール |
+| `backend/src/app/` | ユースケース 1 つ = 1 関数(図の ctl → DM の呼び出し順) | SQL、HTTP の詳細 |
+| `backend/src/domain/` | 型、不変条件、純粋な計算、リポジトリ trait | I/O 全般 |
+| `backend/src/infra/` | PostgreSQL(sqlx)、Google 認証、Supabase の実装 | 業務判断 |
+| `backend/tests/` | 入口から通す統合テスト。単体は各モジュールの `#[cfg(test)]` | — |
+| `backend/migrations/` | DB スキーマ(sqlx のマイグレーション)。`make gen-docs` の生成元 | — |
+| `android/app/src/main/java/jp/kamatta/app/` | 画面(`ui/`)、状態(`ViewModel`)、API 呼び出し(`data/`) | 業務ルール(サーバに置く) |
+| `admin-web/src/` | 画面(`pages/`)、API 呼び出し(`api/`) | 業務ルール(サーバに置く) |
+| `scripts/` | 検査・生成スクリプト(`seqdiag/` は図 → markdown) | アプリのロジック |
 
 ## 4. データの流れ(主要な 1 本)
-1. 入口が入力を受け取り、`domain` の型に変換する(ここで検証)
-2. `app` のユースケースが `domain` のルールで処理し、interface 経由で `infra` を呼ぶ
-3. 結果を入口が出力形式に戻す
+1. アプリ / 管理 Web が入力を JSON で送る。`entry` が受け取り、`domain` の型に変換する(ここで検証)
+2. `app` のユースケースが `domain` のルールで処理し、trait 経由で `infra` を呼ぶ(図の「ctl → DM → SELECT/INSERT」)
+3. 結果を `entry` が JSON に戻す。画面は受け取って表示する(図の「画面 → ユーザー: 表示する()」)
+
+シーケンス図との対応: 「○○画面」= android / admin-web、「○○画面ctl」= app のユースケース、
+「○○DM」= infra のリポジトリ実装、「○○」= domain のエンティティ、「ユーザー操作ログDM」= 横断の監査ログ。
 
 ## 5. 横断の約束
-- エラー: 回復不能は上に投げる、回復可能は `domain` の Result 型で返す
-- ログ: `infra` の境界と `entry` のみ。`domain` には書かない
-- 設定: 環境変数 → `entry` で 1 回だけ読む → 下へ値として渡す
+- エラー: 回復不能は上に投げる、回復可能は `domain` の `Result` 型で返す。HTTP の状態コードへの変換は `entry` だけ
+- ログ: `infra` の境界と `entry` のみ。`domain` には書かない。監査ログ(ユーザー操作ログ / 管理者操作ログ)は app から trait 経由で記録する
+- 設定: 環境変数(`.env.example` が一覧)→ `entry` で 1 回だけ読む → 下へ値として渡す
 - 時刻・乱数: 直接呼ばず、注入する(テストのため)
+- 認証: Google の ID トークンを `entry` のミドルウェアで検証し、ユーザー ID だけを下へ渡す
+- 削除: 業務データは論理削除(削除フラグ)。物理削除はしない(図の「論理削除する()」)
 
 ## 6. 変えるときの手順
 1. `docs/design-docs/adr/` に提案を書く(状態: 提案)

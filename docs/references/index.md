@@ -1,14 +1,14 @@
-# 外部資料の写し(references)
+# 参照資料(references)
 
-外部ライブラリ・API・規格の資料で、作業中に何度も参照するものを **要点だけ** 写す。
-URL だけでは AI は読めない(ネット不可の環境がある)ので、必要な部分を本文に写す。
+外部の資料・上流文書の写し。**追加のみ**。元が更新されたら新しい写しを足すか、生成し直す。
 
-## 一覧
-| ファイル | 対象 | 版 | 取得日 |
-|---|---|---|---|
-| | | | |
+| 資料 | 中身 | 更新方法 |
+|---|---|---|
+| [requirements.md](requirements.md) | 要件定義書(2026-10-06 版)の写し | 元 PDF が変わったら手で写し直す |
+| [deploy-cloud-run.md](deploy-cloud-run.md) | GCP 側の準備手順(Artifact Registry、WIF、Secret Manager、OAuth クライアント) | 手順が変わったら直す |
+| [supabase.md](supabase.md) | Supabase の接続の癖(pooler の選び方)、ストレージ、無料枠 | 癖を見つけたら追記 |
+| [seqdiag/index.md](seqdiag/index.md) | 画面ごとのシーケンス図 41 枚を markdown 化したもの(**草案、修正中**) | `make gen-seqdiag SEQDIAG_PDF=<PDF>` |
 
-## ルール
-- 出典 URL と版・取得日を先頭に書く
-- 全文コピーはしない。使う API と落とし穴だけ
-- ライセンスに注意(再配布禁止のものは要点を自分の言葉で)
+## 読み方
+- 画面の挙動を実装するときは、まず `seqdiag/sdNN-<画面名>.md` を開く。「ctl → DM」の呼び出しが API、「DM ↺ SELECT/INSERT/UPDATE」が DB 操作に対応する
+- 参加者の `○○DM` はデータ管理(リポジトリ)、`○○`(DM なし)はエンティティ。エンティティの一覧は [seqdiag/entities.md](seqdiag/entities.md)

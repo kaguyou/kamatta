@@ -11,7 +11,14 @@
       "Edit",
       "Write",
       "Glob",
-      "Grep"
+      "Grep",
+      "Bash(cargo:*)",
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(./gradlew:*)",
+      "Bash(python3 -P scripts/seqdiag/*)",
+      "Bash(gh pr:*)",
+      "Bash(gh issue:*)"
     ],
     "deny": [
       "Edit(docs/generated/**)",
@@ -20,7 +27,10 @@
       "Write(.env)",
       "Read(.env)",
       "Bash(git push --force:*)",
-      "Bash(rm -rf:*)"
+      "Bash(rm -rf:*)",
+      "Edit(docs/references/seqdiag/**)",
+      "Write(docs/references/seqdiag/**)",
+      "Read(android/local.properties)"
     ]
   },
   "hooks": {

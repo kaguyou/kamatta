@@ -1,4 +1,4 @@
 <!-- 自動生成。手で編集しない。再生成: make gen-docs -->
 # DB スキーマ
 
-(まだ生成されていない。`make gen-docs` を実装して置き換える)
+まだマイグレーションがない(backend/migrations/*.sql を置くとここに写される)

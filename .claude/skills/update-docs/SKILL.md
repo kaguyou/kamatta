@@ -13,7 +13,8 @@ description: 実装が終わったあとに AGENTS.md / ARCHITECTURE.md / ADR / 
 4. **地図**: フォルダや依存の向きが変わったら `ARCHITECTURE.md` §3 の表を更新
 5. **目次**: 置き場所やコマンドが変わったら `AGENTS.md` §3・§6 を更新。100 行を超えたら削る
 6. **生成物**: スキーマ・API が変わったら `make gen-docs` を回す(手編集しない)
-7. **サブフォルダ**: 触った `src/*/AGENTS.md` の記述が古くなっていないか見る
+7. **サブフォルダ**: 触った `backend/` `android/` `admin-web/` 配下の `AGENTS.md` の記述が古くなっていないか見る
 8. **点数**: リリースなら `docs/QUALITY_SCORE.md` を更新
+9. **失敗**: 作業中に指摘されたミスを `AGENTS.md` §9 に 1 行。2 回目のものは lint・テスト・`scripts/` の検査にする
 
 最後に `git status` で、コードの変更に文書の変更が伴っているか確認する。

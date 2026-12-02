@@ -1,0 +1,40 @@
+# PR・Issue のコメントで @claude と書くと、Claude が応答して作業する。
+# 使う前に: Claude Code で /install-github-app を実行し、GitHub App と
+# リポジトリの Secrets(ANTHROPIC_API_KEY)を設定する。
+# 書き込み権限を持つ人のコメントでしか動かない(アクションの既定)。
+name: claude
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  issues:
+    types: [opened, assigned]
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  claude:
+    if: |
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read # CI の結果を読むため
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # PR のレビューで分かったことは AGENTS.md §9 に反映させる
+          # 例: 「@claude この指摘を AGENTS.md の過去の失敗に 1 行足して」

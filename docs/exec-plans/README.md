@@ -17,7 +17,7 @@
 
 ## 完了条件(チェックできる形で)
 - [ ] 
-- [ ] テストが通る: `make test`
+- [ ] 検査が全部通る: `make check`
 - [ ] 文書更新: AGENTS.md / ARCHITECTURE.md / generated
 
 ## やらないこと(範囲外)

@@ -1,15 +1,45 @@
 #!/usr/bin/env bash
-# 編集後フック: 変更されたファイルに合わせて整形・lint を回す。
-# stdin に JSON(tool_input.file_path)が来る。失敗しても作業は止めず、出力で知らせる。
+# 編集後フック(PostToolUse): 変更されたファイルに合わせて整形・lint を回す。
+# stdin に JSON(tool_input.file_path)が来る。
+#
+# Claude Code のフックは、終了コード 0 のときの標準出力を Claude に渡さない(画面のログに出るだけ)。
+# 問題を Claude に直させるには、標準エラーに書いて終了コード 2 で終える必要がある。
+# ツールが入っていない言語は何もしない。
 set -u
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 file=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_input",{}).get("file_path",""))' 2>/dev/null)
 [ -z "$file" ] && exit 0
+[ -f "$file" ] || exit 0
+
+out=""
+rc=0
 case "$file" in
-  *.py)   command -v ruff >/dev/null && ruff format "$file" && ruff check --fix "$file" ;;
-  *.ts|*.tsx|*.js|*.jsx|*.json|*.md)
-          [ -f node_modules/.bin/prettier ] && node_modules/.bin/prettier --write "$file" >/dev/null ;;
-  *.go)   command -v gofmt >/dev/null && gofmt -w "$file" ;;
-  *.rs)   command -v rustfmt >/dev/null && rustfmt "$file" ;;
+  *.py)
+    if command -v ruff >/dev/null; then
+      # 先に自動修正(未使用 import の削除など)、そのあと整形
+      out=$(ruff check --fix "$file" 2>&1) || rc=$?
+      out="$out
+$(ruff format "$file" 2>&1)" || rc=$?
+    fi ;;
+  *admin-web/*.ts|*admin-web/*.tsx|*admin-web/*.js|*admin-web/*.json)
+    if [ -x admin-web/node_modules/.bin/prettier ]; then
+      out=$(admin-web/node_modules/.bin/prettier --write "$file" 2>&1) || rc=$?
+    fi ;;
+  *.kt|*.kts)
+    if command -v ktlint >/dev/null; then
+      out=$(ktlint -F "$file" 2>&1) || rc=$?
+    fi ;;
+  *.rs)
+    if command -v rustfmt >/dev/null; then
+      out=$(rustfmt --edition 2024 "$file" 2>&1) || rc=$?
+    fi ;;
 esac
+
+if [ "$rc" -ne 0 ]; then
+  {
+    echo "[post-edit] $file の整形・lint で問題が出た。下の出力を読んで直す:"
+    printf '%s\n' "$out" | tail -n 40
+  } >&2
+  exit 2
+fi
 exit 0

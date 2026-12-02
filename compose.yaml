@@ -1,0 +1,22 @@
+# ローカル開発用の PostgreSQL(ADR-0005: 本番は Supabase。メジャー版 17 を揃える)。
+# 起動: make db-up   停止: make db-down(データは volume に残る)
+# 接続文字列は .env.example の DATABASE_URL と一致させる。
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: kamatta
+      POSTGRES_PASSWORD: kamatta
+      POSTGRES_DB: kamatta
+    ports:
+      - "5432:5432"
+    volumes:
+      - kamatta-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kamatta -d kamatta"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  kamatta-db:

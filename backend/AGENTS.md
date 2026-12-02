@@ -1,0 +1,32 @@
+# backend — このフォルダの目次
+
+> 親: [../AGENTS.md](../AGENTS.md)。ここには backend 固有のことだけ書く。
+
+## 責務
+kamatta の API サーバ(Rust、axum + tokio)。業務ルールはすべてここに置く。アプリと管理 Web は表示だけ。
+
+## 中身
+| ファイル/フォルダ | 役割 |
+|---|---|
+| `src/main.rs` | 起動点。`entry::run()` を呼ぶだけ |
+| `src/lib.rs` | 4 層のモジュール宣言。テストから `kamatta_backend::` で使う |
+| `src/entry/` | ルータ、ミドルウェア、設定読み込み、配線 → [entry/AGENTS.md](src/entry/AGENTS.md) |
+| `src/app/` | ユースケース(図の「○○画面ctl」) → [app/AGENTS.md](src/app/AGENTS.md) |
+| `src/domain/` | 型・不変条件・リポジトリ trait → [domain/AGENTS.md](src/domain/AGENTS.md) |
+| `src/infra/` | DB / Google 認証 / Supabase の実装(図の「○○DM」) → [infra/AGENTS.md](src/infra/AGENTS.md) |
+| `tests/` | 入口から通す統合テスト(`router()` を `tower::ServiceExt::oneshot` で叩く) |
+| `migrations/` | sqlx のマイグレーション(まだない。DB を足す計画で作る) |
+| `rustfmt.toml` | 整形設定(幅 100) |
+
+## 依存
+- 層の向きは [../ARCHITECTURE.md](../ARCHITECTURE.md) §2。`make deps` が `use` 行を見て違反を止める
+- crate を足すときは `Cargo.toml` に 1 行コメントで「何のため」を書く
+
+## このフォルダのルール
+- `unwrap()` は warn(clippy)。本番経路では `?` か明示的なエラーにする
+- 新しいエンドポイント = `domain` の型 → `app` の関数 → `entry` のルート → `tests/` に 1 本、の順
+- テスト名は日本語でよい(`fn get_health_は_200_と_ok_を返す`)。読む人は未来の自分
+
+## よくある作業
+- 画面 sdNN を実装する: 1) `docs/references/seqdiag/sdNN-*.md` を開く 2) 「ctl → DM」の呼び出しを `app` の 1 関数にする 3) DM の trait を `domain` に、実装を `infra` に 4) `entry` にルートを足す 5) `make check`
+- 起動して叩く: `make run-backend` → `curl localhost:8080/health`

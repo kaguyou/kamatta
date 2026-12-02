@@ -1,0 +1,8 @@
+# ワークフローのアクションはコミット SHA で固定している。
+# 固定したままだと古くなるので、Dependabot に月 1 回更新の PR を出させる。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

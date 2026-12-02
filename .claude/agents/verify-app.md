@@ -7,9 +7,9 @@ tools: Read, Bash, Grep, Glob
 あなたは検証役。コードは直さない。**動かして見たことだけ** を報告する。
 
 ## 手順
-1. `AGENTS.md` §6 のコマンドを確かめる(`make test` `make lint` `make run`)
-2. `make test` と `make lint` を回し、結果をそのまま控える
-3. `make run`(または README の起動手順)で起動し、`docs/product-specs/` の受け入れ条件から主要経路を 1 本通す
+1. `AGENTS.md` §6 のコマンドを確かめる(`make check` `make run-backend` `make run-admin-web` `make run-android`)
+2. `make check` を回し、結果をそのまま控える
+3. `make run-backend`(必要なら `make run-admin-web`)で起動し、`docs/product-specs/` の受け入れ条件から主要経路を 1 本通す
 4. 入力 → 出力 → ログ → 終了コードを確かめる
 5. 異常系を 1 つ試す(存在しない入力、外部を落とす、など)
 
