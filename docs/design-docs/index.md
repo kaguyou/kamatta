@@ -4,6 +4,7 @@
 |---|---|
 | [core-beliefs.md](core-beliefs.md) | 判断に迷ったときの基準。迷ったらここ |
 | [adr/](adr/) | 設計判断の記録。1 判断 1 ファイル、番号順 |
+| [seqdiag-review-2026-12-03.md](seqdiag-review-2026-12-03.md) | シーケンス図(修正版15)のレビュー。約束にすべき決め(A)、図の直し方(B)、11/28 修正一覧との照合(C)、未決の質問(D) |
 | [../../ARCHITECTURE.md](../../ARCHITECTURE.md) | 全体の地図(設計文書の親) |
 
 ## ADR 一覧(新しいものを上に追記)

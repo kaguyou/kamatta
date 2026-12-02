@@ -77,7 +77,7 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 
 ## 8. 困ったら
 - 判断に迷う → `docs/design-docs/core-beliefs.md`
-- 仕様が不明 → `docs/product-specs/` と `docs/references/seqdiag/`。なければ **質問して止まる**
+- 仕様が不明 → `docs/references/seqdiag/`(正)と `docs/product-specs/`。要件定義書は古いので根拠にしない。なければ **質問して止まる**
 - ツールの使い方 → `.claude/skills/` と `docs/references/`
 
 ## 9. 過去の失敗(ミスのたびに 1 行)
