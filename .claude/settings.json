@@ -21,8 +21,10 @@
       "Bash(gh issue:*)"
     ],
     "deny": [
-      "Edit(docs/generated/**)",
-      "Write(docs/generated/**)",
+      "Edit(docs/generated/db-schema.md)",
+      "Write(docs/generated/db-schema.md)",
+      "Edit(docs/generated/classdiag/**)",
+      "Write(docs/generated/classdiag/**)",
       "Edit(.env)",
       "Write(.env)",
       "Read(.env)",
