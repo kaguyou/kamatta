@@ -43,6 +43,11 @@ def mermaid_text(s):
     )
 
 
+def mermaid_guard(e):
+    # ガードは PDF 上で [ ] 付き。Mermaid も [ ] を付けて描くので外す
+    return mermaid_text(e.get("guard", "")).removeprefix("[").removesuffix("]")
+
+
 def render_mermaid(m):
     """GitHub で図として表示するための Mermaid。番号は PDF の番号をそのまま付ける。"""
     out = ["```mermaid", "sequenceDiagram"]
@@ -55,13 +60,13 @@ def render_mermaid(m):
         ind = "    " * (depth + 1)
         num = f"{e['num']}. " if e.get("num") else ""
         if t == "frag":
-            out.append(f"{ind}{e['op']} {mermaid_text(e.get('guard', ''))}".rstrip())
+            out.append(f"{ind}{e['op']} {mermaid_guard(e)}".rstrip())
             depth += 1
         elif t == "else":
             if depth == 0:
                 continue
             out.append(
-                f"{'    ' * depth}else {mermaid_text(e.get('guard', ''))}".rstrip()
+                f"{'    ' * depth}else {mermaid_guard(e)}".rstrip()
             )
         elif t == "end":
             if depth == 0:
