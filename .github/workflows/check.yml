@@ -43,6 +43,14 @@ jobs:
             backend/target
           key: cargo-${{ runner.os }}-${{ hashFiles('backend/Cargo.lock') }}
 
+      # クラス図(docs/design-docs/classdiag/*.puml)の構文検査に使う。版とハッシュを固定する(手元と同じ 1.2026.10)
+      - name: PlantUML を入れる
+        run: |
+          mkdir -p "$HOME/.local/share/plantuml"
+          curl -sSL --fail -o "$HOME/.local/share/plantuml/plantuml.jar" \
+            https://github.com/plantuml/plantuml/releases/download/v1.2026.10/plantuml-1.2026.10.jar
+          echo "e9bc9e6b2eb715e8c0c929f3dcb5fc1923be13f37599b09c293c66d354e88686  $HOME/.local/share/plantuml/plantuml.jar" | sha256sum -c -
+
       - name: セットアップ
         run: make setup
 

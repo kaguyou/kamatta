@@ -1,8 +1,33 @@
-# ワークフローのアクションはコミット SHA で固定している。
-# 固定したままだと古くなるので、Dependabot に月 1 回更新の PR を出させる。
+# 依存を古いままにしないよう、Dependabot に月 1 回更新の PR を出させる。
+# PR が増えすぎないよう、言語ごとに minor / patch は 1 本にまとめる(major は 1 つずつ来る)。
+# ワークフローのアクションは SHA 固定とタグ指定が混ざっている(tech-debt-tracker)。どちらも更新の対象になる。
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+
+  - package-ecosystem: cargo
+    directory: /backend
+    schedule:
+      interval: monthly
+    groups:
+      cargo-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /admin-web
+    schedule:
+      interval: monthly
+    groups:
+      npm-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: monthly
+    groups:
+      gradle-minor:
+        update-types: [minor, patch]

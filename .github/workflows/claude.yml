@@ -1,6 +1,6 @@
 # PR・Issue のコメントで @claude と書くと、Claude が応答して作業する。
 # 使う前に: Claude Code で /install-github-app を実行し、GitHub App と
-# リポジトリの Secrets(ANTHROPIC_API_KEY)を設定する。
+# リポジトリの Secrets(ANTHROPIC_API_KEY か CLAUDE_CODE_OAUTH_TOKEN)を設定する。
 # 書き込み権限を持つ人のコメントでしか動かない(アクションの既定)。
 name: claude
 
@@ -29,12 +29,26 @@ jobs:
       id-token: write
       actions: read # CI の結果を読むため
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 鍵が未設定なら何もしない。黙って成功しないよう、警告を出す(deploy.yml と同じ考え方)
+      - name: 鍵の有無
+        id: key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY$CLAUDE_CODE_OAUTH_TOKEN" ]; then echo "present=true" >> "$GITHUB_OUTPUT";
+          else echo "::warning::Secrets に ANTHROPIC_API_KEY も CLAUDE_CODE_OAUTH_TOKEN も無いので何もしない。/install-github-app で設定する"; fi
+
+      - if: steps.key.outputs.present == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
-      - uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
+      - if: steps.key.outputs.present == 'true'
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # サブスクリプションで使うときはこちら(/install-github-app か claude setup-token で作る)。どちらか片方があればよい
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # PR のレビューで分かったことは AGENTS.md §9 に反映させる
           # 例: 「@claude この指摘を AGENTS.md の過去の失敗に 1 行足して」

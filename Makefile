@@ -5,7 +5,7 @@
         db-up db-down container-socket container-build container-run
 
 # シーケンス図の元 PDF。図を直したら `make gen-seqdiag SEQDIAG_PDF=<新しい PDF>` で写しを作り直す
-SEQDIAG_PDF ?= $(HOME)/Downloads/シーケンス図_画面ごと_全41枚_修正版15.pdf
+SEQDIAG_PDF ?= $(HOME)/Downloads/シーケンス図_画面ごと_全41枚_修正版16.pdf
 # クラス図(docs/design-docs/classdiag/*.puml)を描く PlantUML。無ければ gen-classdiag は大きく警告して飛ばす
 PLANTUML_JAR ?= $(HOME)/.local/share/plantuml/plantuml.jar
 

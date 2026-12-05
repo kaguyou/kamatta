@@ -13,7 +13,7 @@
 | 2026-12-02 | docs/references/seqdiag/ | シーケンス図が修正中(修正版15 を写した)。実装が図と食い違う可能性がある | 図が確定したら `make gen-seqdiag` で写し直し、product-specs の状態を「確定」にする | M |
 | 2026-12-02 | Makefile (lint-android, test-android) | Android SDK が無い環境では検査をスキップする(大きく表示はする)。黙って成功に近い | CI(ubuntu-latest、SDK あり)が常に走ることを確認したら S に下げる。SDK 無しの環境で失敗させるかは ADR で決める | M |
 | 2026-12-02 | backend/ | DB(PostgreSQL + sqlx)・Google 認証・Supabase がまだ無い。infra が空。置き場所は決まった(ADR-0005) | 最初の画面(sd01 ログイン)の計画で足す。DB テストは `DATABASE_URL` 無しなら失敗させる | L |
-| 2026-12-02 | ADR-0005 | 管理 Web の置き場所、Android の配布と署名鍵、プッシュ通知の有無、チャットの即時性、学内アカウント判定(大学の Google Workspace の有無)が未決定 | それぞれ決めたら ADR に追記。学内判定は要確認 | M |
+| 2026-12-02 | ADR-0005 | 管理 Web の置き場所、Android の配布と署名鍵、プッシュ通知の有無、チャットの即時性が未決定(学内アカウント判定は ADR-0007 / 0008 で決定) | それぞれ決めたら ADR に追記 | M |
 | 2026-12-02 | .github/workflows/deploy.yml | google-github-actions/* をタグ指定。GCP の変数が未設定のあいだはジョブがスキップされる | GCP の準備(deploy-cloud-run.md)が済んだら workflow_dispatch で 1 回動かして確かめる | S |
 | 2026-12-02 | docs/references/supabase.md | 本番マイグレーションは手元から手動。自動化していない | DB を足す計画で、deploy.yml に `sqlx migrate run` を入れるか決める | S |
 | 2026-12-02 | android/app/src/main/AndroidManifest.xml | `usesCleartextTraffic=true`(開発用の平文 HTTP) | 公開前に外し、HTTPS の API にする | S |
@@ -21,9 +21,13 @@
 | 2026-12-02 | scripts/check-deps.sh | `use` 行だけを見る。関数の中の `crate::infra::X` は見逃す | 層をまたぐ違反が実際に起きたら cargo-modules 等で機械化する | S |
 | 2026-12-02 | admin-web/package.json | eslint 9 系(npm が非推奨と警告)。10 系は typescript-eslint の対応を確認してから | dependabot の PR が来たら上げる | S |
 | 2026-12-02 | .claude/hooks/post-edit.sh | Kotlin の整形(ktlint)が入っていないので `.kt` は整形されない | ktlint を入れるか、Android Studio の整形に任せると決める | S |
-| 2026-12-03 | docs/design-docs/classdiag/entities.puml | 関連線と継承の 3 本目は PNG から追えず推測で復元した(`' ?` の箇所)。CI には PlantUML が無く構文検査が飛ぶ | 図の作者に確認して直す。CI に jar 取得を 1 行足す | M |
+| 2026-12-03 | docs/design-docs/classdiag/entities.puml | 関連線と継承の 3 本目は PNG から追えず推測で復元した(`' ?` の箇所) | 図の作者に確認して直す | M |
+| 2026-12-05 | android/、AGENTS.md、README.md、android/AGENTS.md、classdiag/README.md | ADR-0006(画面は View XML で作る)を試作から写したが、本体の `android/` と文書は Compose の骨組み・記述のまま | 本体で最初の画面(sd01)に着手する計画で、依存と文書を XML レイアウトに切り替える | M |
+| 2026-12-05 | .github/workflows/claude.yml, doc-gardening.yml | Secrets に `ANTHROPIC_API_KEY` も `CLAUDE_CODE_OAUTH_TOKEN` も無く、@claude 連携と週 1 の文書点検は警告を出して何もしない | `/install-github-app` で鍵を入れるか、使わないと決めてワークフローを消す | S |
+| 2026-12-05 | GitHub の設定 | main にブランチ保護が無い(無料プランの private では使えない)。直接 push もレビューなしのマージもできてしまう | 公開するか Pro にしたら「PR 必須・check 必須」を有効にする。それまでは PR + レビュー 1 回を約束事にする | S |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
 |---|---|---|---|
+| 2026-12-05 | .github/workflows/check.yml | CI に PlantUML が無く、クラス図の構文検査が飛んでいた | 2026-12-05-構造の手直し(版とハッシュを固定して jar を取得) |
 | 2026-12-02 | Makefile, scripts/lint-repo.sh | 技術スタック未定のため lint / test が暫定だった | 2026-12-02-プロジェクト初期設定(ADR-0003 でスタック決定、3 サブプロジェクトの本物の lint / test に置き換え) |
