@@ -29,11 +29,22 @@ jobs:
       id-token: write
       actions: read # CI の結果を読むため
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 鍵が未設定なら何もしない。黙って成功しないよう、警告を出す(deploy.yml と同じ考え方)
+      - name: 鍵の有無
+        id: key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ]; then echo "present=true" >> "$GITHUB_OUTPUT";
+          else echo "::warning::Secrets に ANTHROPIC_API_KEY が無いので何もしない。/install-github-app で設定する"; fi
+
+      - if: steps.key.outputs.present == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
-      - uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
+      - if: steps.key.outputs.present == 'true'
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # PR のレビューで分かったことは AGENTS.md §9 に反映させる
