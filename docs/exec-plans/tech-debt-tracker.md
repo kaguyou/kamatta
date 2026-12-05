@@ -23,7 +23,7 @@
 | 2026-12-02 | .claude/hooks/post-edit.sh | Kotlin の整形(ktlint)が入っていないので `.kt` は整形されない | ktlint を入れるか、Android Studio の整形に任せると決める | S |
 | 2026-12-03 | docs/design-docs/classdiag/entities.puml | 関連線と継承の 3 本目は PNG から追えず推測で復元した(`' ?` の箇所) | 図の作者に確認して直す | M |
 | 2026-12-05 | android/、AGENTS.md、README.md、android/AGENTS.md、classdiag/README.md | ADR-0006(画面は View XML で作る)を試作から写したが、本体の `android/` と文書は Compose の骨組み・記述のまま | 本体で最初の画面(sd01)に着手する計画で、依存と文書を XML レイアウトに切り替える | M |
-| 2026-12-05 | .github/workflows/claude.yml, doc-gardening.yml | Secrets に `ANTHROPIC_API_KEY` も `CLAUDE_CODE_OAUTH_TOKEN` も無く、@claude 連携と週 1 の文書点検は警告を出して何もしない | `/install-github-app` で鍵を入れるか、使わないと決めてワークフローを消す | S |
+| 2026-12-05 | .github/workflows/claude.yml, claude-review.yml, doc-gardening.yml | Secrets に `ANTHROPIC_API_KEY` も `CLAUDE_CODE_OAUTH_TOKEN` も無く、@claude 連携・PR の自動レビュー・週 1 の文書点検は警告を出して何もしない | `/install-github-app` で鍵を入れるか、使わないと決めてワークフローを消す | S |
 | 2026-12-05 | GitHub の設定 | main にブランチ保護が無い(無料プランの private では使えない)。直接 push もレビューなしのマージもできてしまう | 公開するか Pro にしたら「PR 必須・check 必須」を有効にする。それまでは PR + レビュー 1 回を約束事にする | S |
 
 ## 返済済み
