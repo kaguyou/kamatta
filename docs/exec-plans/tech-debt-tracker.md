@@ -24,6 +24,7 @@
 | 2026-12-03 | docs/design-docs/classdiag/entities.puml | 関連線と継承の 3 本目は PNG から追えず推測で復元した(`' ?` の箇所) | 図の作者に確認して直す | M |
 | 2026-12-05 | android/、AGENTS.md、README.md、android/AGENTS.md、classdiag/README.md | ADR-0006(画面は View XML で作る)を試作から写したが、本体の `android/` と文書は Compose の骨組み・記述のまま | 本体で最初の画面(sd01)に着手する計画で、依存と文書を XML レイアウトに切り替える | M |
 | 2026-12-05 | GitHub の設定 | main にブランチ保護が無い(無料プランの private では使えない)。直接 push もレビューなしのマージもできてしまう | 公開するか Pro にしたら「PR 必須・check 必須」を有効にする。それまでは PR + レビュー 1 回を約束事にする | S |
+| 2026-12-05 | admin-web/package.json | 大きな版上げ 3 本を見送った(Dependabot の PR #18 / #20 / #21 を閉じた)。相方が未対応で `npm ci` が依存の解決で落ちる: jest-dom 8 は vitest 5 以上、vite 8 は plugin-react の対応版、TypeScript 7 は typescript-eslint の対応版が要る | 相方が対応したら組で上げる(jest-dom + vitest、vite + plugin-react、TypeScript + typescript-eslint)。Dependabot は閉じた版をもう出さないので、次の版が来たときか手で上げる | S |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
