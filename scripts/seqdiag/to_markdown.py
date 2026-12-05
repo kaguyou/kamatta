@@ -4,7 +4,8 @@
   (-I ではなく -P。pymupdf が user site に入っているため)
 出力: <出力ディレクトリ>/sdNN-<題名>.md と index.md。既存ファイルは上書きする。
 
-書式(1 行 1 メッセージ。断片はインデントで入れ子を表す):
+各ファイルの先頭に Mermaid の図(GitHub で図として表示される)、その下にテキストの流れを置く。
+テキストの書式(1 行 1 メッセージ。断片はインデントで入れ子を表す):
   N. 送り手 → 受け手: ラベル           同期呼び出し
   N. 送り手 ⇢ 受け手: ラベル           非同期
   N. 対象 ↺ ラベル                     自己呼び出し
@@ -32,10 +33,67 @@ def safe_name(title):
     return f"sd{int(num):02d}", name
 
 
+MERMAID_ARROW = {"sync": "->>", "async": "-)", "return": "-->>"}
+
+
+def mermaid_text(s):
+    # Mermaid では ; と # が区切り・エスケープに使われるので文字参照にする
+    return (
+        (s or "").replace("#", "#35;").replace(";", "#59;").replace("\n", " ").strip()
+    )
+
+
+def mermaid_guard(e):
+    # ガードは PDF 上で [ ] 付き。Mermaid も [ ] を付けて描くので外す
+    return mermaid_text(e.get("guard", "")).removeprefix("[").removesuffix("]")
+
+
+def render_mermaid(m):
+    """GitHub で図として表示するための Mermaid。番号は PDF の番号をそのまま付ける。"""
+    out = ["```mermaid", "sequenceDiagram"]
+    for i, p in enumerate(m["parts"]):
+        kw = "actor" if p["kind"] == "actor" else "participant"
+        out.append(f"    {kw} p{i} as {mermaid_text(p['name'])}")
+    depth = 0
+    for e in m["events"]:
+        t = e["t"]
+        ind = "    " * (depth + 1)
+        num = f"{e['num']}. " if e.get("num") else ""
+        if t == "frag":
+            out.append(f"{ind}{e['op']} {mermaid_guard(e)}".rstrip())
+            depth += 1
+        elif t == "else":
+            if depth == 0:
+                continue
+            out.append(
+                f"{'    ' * depth}else {mermaid_guard(e)}".rstrip()
+            )
+        elif t == "end":
+            if depth == 0:
+                continue  # 対応する断片の無い end は捨てる(図が壊れないように)
+            depth -= 1
+            out.append(f"{'    ' * (depth + 1)}end")
+        elif t == "ref":
+            last = len(m["parts"]) - 1
+            out.append(f"{ind}Note over p0,p{last}: ref {mermaid_text(e['label'])}")
+        elif t == "self":
+            p = f"p{e['on']}"
+            out.append(f"{ind}{p}->>{p}: {num}{mermaid_text(e['label'])}")
+        elif t == "msg":
+            arrow = MERMAID_ARROW[e["kind"]]
+            out.append(
+                f"{ind}p{e['frm']}{arrow}p{e['to']}: {num}{mermaid_text(e['label'])}"
+            )
+    out += ["    end"] * depth  # 閉じ忘れの断片を閉じる
+    out.append("```")
+    return out
+
+
 def render(m):
     parts = m["parts"]
     names = [p["name"] for p in parts]
     lines = [f"# {m['title']}", ""]
+    lines += ["## 図", ""] + render_mermaid(m) + [""]
     lines.append("## 参加者(左から)")
     lines.append("| 名前 | 種別 |")
     lines.append("|---|---|")
