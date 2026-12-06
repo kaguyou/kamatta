@@ -39,6 +39,7 @@ make lint-repo                        # 文書だけの変更なら、これが�
 ```
 - Windows の `python3` は、ストアを開くだけの入れ物のことがある。検査スクリプトは `python3` → `python` → `py -3` の順に、動くものを探す(`scripts/find-python.sh`)
 - 道具が足りないときは、何を入れればよいかを言って失敗する。「JSON として読めない」と出たら、本当にファイルが壊れている
+- 「`\r`: command not found」のような改行のエラーが出たら、この手順が入る前に clone した作業コピーの改行が CRLF のまま残っている。変更を push してから clone し直す(`.gitattributes` は取り出し済みのファイルを直さない)
 - Git Bash で `make check` 全体(Rust・Node・Android・DB)を回すことは確かめていない。コードを直すときは WSL2 を使う
 
 ## 読む順番

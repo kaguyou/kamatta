@@ -37,7 +37,8 @@ msgs=()
 code_changed=$(printf '%s\n' "$changed" | grep -vE '^docs/|\.md$' || true)
 if [ -n "$code_changed" ]; then
   if ! command -v make >/dev/null 2>&1; then
-    msgs+=("make が無いので make check を回せていない(検査していない)。入れ方は README「Windows で動かす」。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。")
+    # make が無いのはエージェントには直せないので、知らせるのは 1 回目だけ(同じ文で 3 回差し戻さない)
+    [ "$stop_active" = "false" ] && msgs+=("make が無いので make check を回せていない(検査していない)。入れ方は README「Windows で動かす」。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。")
   elif ! check_out=$(make check 2>&1); then
     msgs+=("make check が落ちている。直して、通るまで終わらない(テストを消したり、通るように書き換えたりしない):")
     msgs+=("$(printf '%s\n' "$check_out" | tail -n 40)")
