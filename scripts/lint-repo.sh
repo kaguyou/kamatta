@@ -9,16 +9,34 @@ fail() { echo "[lint] $*" >&2; status=1; }
 for f in scripts/*.sh .claude/hooks/*.sh; do
   [ -f "$f" ] || continue
   bash -n "$f" || fail "$f: シェルの構文エラー"
-  if command -v shellcheck >/dev/null; then shellcheck "$f" || fail "$f: shellcheck の指摘"; fi
+  # -x: source している scripts/find-python.sh の中まで追う
+  if command -v shellcheck >/dev/null; then shellcheck -x "$f" || fail "$f: shellcheck の指摘"; fi
 done
 
-python3 -m json.tool .claude/settings.json >/dev/null 2>&1 || fail ".claude/settings.json: JSON として読めない"
+# JSON・YAML・Python の検査は Python を使う。python3 が動かない環境(Windows など)では python / py -3 を探す。
+# 道具が無いときは「ファイルが壊れている」と言わず、何を入れればよいかを言って失敗させる(ADR-0002: 黙って成功しない)
+# shellcheck source=scripts/find-python.sh
+. scripts/find-python.sh
+have_py=0; have_yaml=0
+if [ ${#PY[@]} -gt 0 ]; then
+  have_py=1
+  if "${PY[@]}" -c 'import yaml' >/dev/null 2>&1; then have_yaml=1
+  else fail "PyYAML が無いので YAML を検査できない。入れる: ${PY[*]} -m pip install pyyaml(README「Windows で動かす」)"; fi
+else
+  fail "動く Python 3 が無いので JSON・YAML・Python を検査できない(python3 / python / py -3 を試した)。入れ方は README「Windows で動かす」"
+fi
 
-for f in .github/workflows/*.yml .github/dependabot.yml; do
-  [ -f "$f" ] || continue
-  python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1], encoding="utf-8"))' "$f" 2>/dev/null \
-    || fail "$f: YAML として読めない"
-done
+if [ "$have_py" -eq 1 ]; then
+  "${PY[@]}" -m json.tool .claude/settings.json >/dev/null 2>&1 || fail ".claude/settings.json: JSON として読めない"
+fi
+
+if [ "$have_yaml" -eq 1 ]; then
+  for f in .github/workflows/*.yml .github/dependabot.yml; do
+    [ -f "$f" ] || continue
+    "${PY[@]}" -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1], encoding="utf-8"))' "$f" 2>/dev/null \
+      || fail "$f: YAML として読めない"
+  done
+fi
 
 lines=$(wc -l < AGENTS.md)
 [ "$lines" -le 100 ] || fail "AGENTS.md が ${lines} 行ある。100 行以内にする"
@@ -28,7 +46,9 @@ for d in backend admin-web android backend/src/domain backend/src/app backend/sr
   [ -f "$d/AGENTS.md" ] || fail "$d/AGENTS.md が無い。サブフォルダには目次を置く(AGENTS.md §3)"
 done
 
-python3 -m py_compile scripts/seqdiag/*.py 2>/dev/null || fail "scripts/seqdiag/*.py: Python の構文エラー"
+if [ "$have_py" -eq 1 ]; then
+  "${PY[@]}" -m py_compile scripts/seqdiag/*.py 2>/dev/null || fail "scripts/seqdiag/*.py: Python の構文エラー"
+fi
 
 # クラス図(PlantUML)の構文。jar が無ければ大きく警告して飛ばす(描画は make gen-classdiag)
 PLANTUML_JAR="${PLANTUML_JAR:-$HOME/.local/share/plantuml/plantuml.jar}"

@@ -12,7 +12,11 @@ MAX_BLOCKS=3
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
 
-read -r session_id stop_active < <(python3 -c '
+# python3 が動かない環境(Windows など)では python / py -3 を使う。どれも無ければ既定値で進む
+# shellcheck source=scripts/find-python.sh
+. scripts/find-python.sh 2>/dev/null || PY=()
+[ ${#PY[@]} -gt 0 ] || PY=(python3)
+read -r session_id stop_active < <(PYTHONUTF8=1 "${PY[@]}" -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -21,6 +25,7 @@ except Exception:
 print(d.get("session_id") or "nosession", "true" if d.get("stop_hook_active") else "false")
 ' 2>/dev/null)
 session_id=${session_id:-nosession}
+stop_active=${stop_active%$'\r'}  # Windows の Python は行末に CR を付ける
 stop_active=${stop_active:-false}
 counter="${TMPDIR:-/tmp}/claude-stop-hook-${session_id//[^A-Za-z0-9_-]/_}"
 count=$(cat "$counter" 2>/dev/null || echo 0)
@@ -31,7 +36,10 @@ if [ -z "$changed" ]; then rm -f "$counter"; exit 0; fi
 msgs=()
 code_changed=$(printf '%s\n' "$changed" | grep -vE '^docs/|\.md$' || true)
 if [ -n "$code_changed" ]; then
-  if ! check_out=$(make check 2>&1); then
+  if ! command -v make >/dev/null 2>&1; then
+    # make が無いのはエージェントには直せないので、知らせるのは 1 回目だけ(同じ文で 3 回差し戻さない)
+    [ "$stop_active" = "false" ] && msgs+=("make が無いので make check を回せていない(検査していない)。入れ方は README「Windows で動かす」。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。")
+  elif ! check_out=$(make check 2>&1); then
     msgs+=("make check が落ちている。直して、通るまで終わらない(テストを消したり、通るように書き換えたりしない):")
     msgs+=("$(printf '%s\n' "$check_out" | tail -n 40)")
   fi

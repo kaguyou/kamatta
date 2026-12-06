@@ -1,0 +1,4 @@
+# シェルと Makefile は、Windows で取り出しても改行を LF のままにする(CRLF になると bash が読めない)
+*.sh text eol=lf
+Makefile text eol=lf
+android/gradlew text eol=lf
