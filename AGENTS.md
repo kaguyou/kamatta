@@ -26,7 +26,7 @@
 | `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`) | ADR は追記のみ(過去を書き換えない) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
 | `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態) | 仕様変更時 |
-| `docs/references/` | 要件定義書の写し、シーケンス図 41 枚の写し(`seqdiag/`、**機械生成**) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
+| `docs/references/` | 要件定義書の写し、シーケンス図 42 枚の写し(`seqdiag/`、**機械生成**) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
 | `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
@@ -72,7 +72,7 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 | ADR | Architecture Decision Record。1 判断 1 ファイル |
 | exec-plan | 1 作業単位の実行計画。完了条件つき |
 | 負債 | 意図して後回しにしたもの。必ず tracker に書く |
-| sdNN | シーケンス図の番号(画面 1 枚 = 1 図)。sd01〜23 利用者、sd24〜38 管理者、sd39〜41 共通 |
+| sdNN | シーケンス図の番号(画面 1 枚 = 1 図)。sd01〜23 利用者、sd24〜38 管理者、sd39〜41 共通、sd42 定期実行(サーバー側) |
 | DM | 図の中の「データ管理」オブジェクト(○○DM)。実装では infra のリポジトリに対応する |
 
 ## 8. 困ったら
