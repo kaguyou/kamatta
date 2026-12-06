@@ -31,7 +31,7 @@
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
 | `.claude/` | 権限・フック・スキル・エージェント・コマンド | 手順を繰り返したら skill 化 |
-| `.github/` | CI(`make check`)、CD(`deploy.yml` → Cloud Run)、PR テンプレ、@claude 連携、PR の自動レビュー(`claude-review.yml`)、週 1 の文書点検 | 検査を足したとき |
+| `.github/` | CI(`make check`)、CD(`deploy.yml` → Cloud Run)、PR テンプレ、@claude 連携(Issue から呼ぶと PR まで作る。マージは人)、PR の自動レビュー(`claude-review.yml`)、週 1 の文書点検 | 検査を足したとき |
 | `backend/Dockerfile` `compose.yaml` | 本番コンテナ(Cloud Run)とローカル DB(PostgreSQL 17)。本番 DB は Supabase(ADR-0005) | 構成が変わったとき |
 | `scripts/` | 検査・生成のスクリプト(`check-deps.sh` = 依存の向き、`seqdiag/` = 図の変換) | 機械で防ぐ検査を足すとき |
 

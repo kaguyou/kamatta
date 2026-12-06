@@ -63,5 +63,5 @@ docs/
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh、find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
 .claude/           権限・フック・スキル・エージェント・コマンド
-.github/           CI(make check)、PR テンプレ、@claude 連携、PR の自動レビュー、週 1 の文書点検
+.github/           CI(make check)、PR テンプレ、@claude 連携(Issue から呼ぶと PR まで作る。マージは人)、PR の自動レビュー、週 1 の文書点検
 ```
