@@ -42,4 +42,4 @@
 | 名前 | 登場する図 |
 |---|---|
 | Google認証 | sd01 sd02 sd24 |
-| Supabaseストレージ | sd04 sd18 sd20 sd35 |
+| Supabaseストレージ | sd04 sd09 sd18 sd20 sd35 |
