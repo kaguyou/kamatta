@@ -2,6 +2,7 @@
 # 使う前に: Claude Code で /install-github-app を実行し、GitHub App と
 # リポジトリの Secrets(ANTHROPIC_API_KEY か CLAUDE_CODE_OAUTH_TOKEN)を設定する。
 # 書き込み権限を持つ人のコメントでしか動かない(アクションの既定)。
+# Issue で呼ばれてブランチに変更を push したら、PR まで Claude が作る(マージは人がする)。
 name: claude
 
 on:
@@ -52,3 +53,8 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # PR のレビューで分かったことは AGENTS.md §9 に反映させる
           # 例: 「@claude この指摘を AGENTS.md の過去の失敗に 1 行足して」
+          # Issue から呼ばれたら PR まで作らせる。既定では「PR を作るリンク」を出して止まり、
+          # 押し忘れると Issue だけ閉じて変更が main に入らない(2026-12-06 の Issue #7)
+          claude_args: |
+            --allowedTools "Bash(gh pr create:*),Bash(gh pr list:*),Bash(gh pr view:*)"
+            --append-system-prompt "このリポジトリの決まり: Issue から呼ばれてブランチに変更を push したら、PR を作るリンクを出すだけで終わらせず、gh pr create --base main で PR を作る。PR の本文は日本語で、1 行目に Fixes #<Issue 番号> を書き、変更の内容と確かめたことを書く。Issue のチェックリストを全部は終えていないときは Fixes ではなく Refs #<Issue 番号> と書き、残りを本文に書く。コードも文書も変えなかったとき(質問に答えただけのとき)は PR を作らない。PR の上で呼ばれたときは、その PR のブランチに push するだけで、新しい PR は作らない。マージはしない。"
