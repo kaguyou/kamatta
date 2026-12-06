@@ -9,7 +9,8 @@ fail() { echo "[lint] $*" >&2; status=1; }
 for f in scripts/*.sh .claude/hooks/*.sh; do
   [ -f "$f" ] || continue
   bash -n "$f" || fail "$f: シェルの構文エラー"
-  if command -v shellcheck >/dev/null; then shellcheck "$f" || fail "$f: shellcheck の指摘"; fi
+  # -x: source している scripts/find-python.sh の中まで追う
+  if command -v shellcheck >/dev/null; then shellcheck -x "$f" || fail "$f: shellcheck の指摘"; fi
 done
 
 # JSON・YAML・Python の検査は Python を使う。python3 が動かない環境(Windows など)では python / py -3 を探す。

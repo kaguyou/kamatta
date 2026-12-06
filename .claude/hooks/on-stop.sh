@@ -16,7 +16,7 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
 # shellcheck source=scripts/find-python.sh
 . scripts/find-python.sh 2>/dev/null || PY=()
 [ ${#PY[@]} -gt 0 ] || PY=(python3)
-read -r session_id stop_active < <("${PY[@]}" -c '
+read -r session_id stop_active < <(PYTHONUTF8=1 "${PY[@]}" -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -25,6 +25,7 @@ except Exception:
 print(d.get("session_id") or "nosession", "true" if d.get("stop_hook_active") else "false")
 ' 2>/dev/null)
 session_id=${session_id:-nosession}
+stop_active=${stop_active%$'\r'}  # Windows の Python は行末に CR を付ける
 stop_active=${stop_active:-false}
 counter="${TMPDIR:-/tmp}/claude-stop-hook-${session_id//[^A-Za-z0-9_-]/_}"
 count=$(cat "$counter" 2>/dev/null || echo 0)

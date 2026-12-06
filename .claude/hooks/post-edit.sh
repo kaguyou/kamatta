@@ -11,7 +11,9 @@ cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 # shellcheck source=scripts/find-python.sh
 . scripts/find-python.sh 2>/dev/null || PY=()
 [ ${#PY[@]} -gt 0 ] || exit 0
-file=$("${PY[@]}" -c 'import json,sys; print(json.load(sys.stdin).get("tool_input",{}).get("file_path",""))' 2>/dev/null)
+# PYTHONUTF8=1: Windows の Python は標準入出力が cp932 になり、日本語のパスが化ける
+file=$(PYTHONUTF8=1 "${PY[@]}" -c 'import json,sys; print(json.load(sys.stdin).get("tool_input",{}).get("file_path",""))' 2>/dev/null)
+file=${file%$'\r'}  # Windows の Python は行末に CR を付ける
 [ -z "$file" ] && exit 0
 [ -f "$file" ] || exit 0
 
