@@ -23,6 +23,7 @@
 | 2026-12-02 | .claude/hooks/post-edit.sh | Kotlin の整形(ktlint)が入っていないので `.kt` は整形されない | ktlint を入れるか、Android Studio の整形に任せると決める | S |
 | 2026-12-03 | docs/design-docs/classdiag/entities.puml | 関連線と継承の 3 本目は PNG から追えず推測で復元した(`' ?` の箇所) | 図の作者に確認して直す | M |
 | 2026-12-05 | android/、AGENTS.md、README.md、android/AGENTS.md、classdiag/README.md | ADR-0006(画面は View XML で作る)を試作から写したが、本体の `android/` と文書は Compose の骨組み・記述のまま | 本体で最初の画面(sd01)に着手する計画で、依存と文書を XML レイアウトに切り替える | M |
+| 2026-12-06 | README.md「Windows で動かす」、scripts/find-python.sh | Windows の手順(WSL2、Git Bash + make + Python)は Linux で Windows をまねて試しただけで、実機の Windows では確かめていない。Git Bash での `make check` 全体も未確認。`make gen-seqdiag` は `python3` のまま | Windows を使う班員が README の手順で `make lint-repo` を通したら、この行を返済済みへ。通らなければ手順を直す | S |
 | 2026-12-05 | GitHub の設定 | main にブランチ保護が無い(無料プランの private では使えない)。直接 push もレビューなしのマージもできてしまう | 公開するか Pro にしたら「PR 必須・check 必須」を有効にする。それまでは PR + レビュー 1 回を約束事にする | S |
 | 2026-12-05 | admin-web/package.json | 大きな版上げ 3 本を見送った(Dependabot の PR #18 / #20 / #21 を閉じた)。相方が未対応で `npm ci` が依存の解決で落ちる: jest-dom 8 は vitest 5 以上、vite 8 は plugin-react の対応版、TypeScript 7 は typescript-eslint の対応版が要る | 相方が対応したら組で上げる(jest-dom + vitest、vite + plugin-react、TypeScript + typescript-eslint)。Dependabot は閉じた版をもう出さないので、次の版が来たときか手で上げる | S |
 | 2026-12-06 | ADR-0009 | 図で DELETE している 予定・自動ログイントークン・相手別通知設定・下書きの選択肢 を、物理削除と論理削除のどちらで扱うかが未決定 | 班で決めたら新しい ADR に書き、ARCHITECTURE.md §5 の「未決定」を消す | M |

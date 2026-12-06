@@ -7,7 +7,11 @@
 # ツールが入っていない言語は何もしない。
 set -u
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
-file=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_input",{}).get("file_path",""))' 2>/dev/null)
+# python3 が動かない環境(Windows など)では python / py -3 を使う
+# shellcheck source=scripts/find-python.sh
+. scripts/find-python.sh 2>/dev/null || PY=()
+[ ${#PY[@]} -gt 0 ] || exit 0
+file=$("${PY[@]}" -c 'import json,sys; print(json.load(sys.stdin).get("tool_input",{}).get("file_path",""))' 2>/dev/null)
 [ -z "$file" ] && exit 0
 [ -f "$file" ] || exit 0
 

@@ -14,6 +14,33 @@ make setup     # cargo fetch / npm ci / Android SDK の場所
 make check     # lint → 依存の向き → テスト。これが通れば完了
 ```
 
+## Windows で動かす
+`make check` は bash と make を前提にしている。CI は Ubuntu で同じ `make check` を回す(`.github/workflows/check.yml`)。
+
+**コードを直すとき: WSL2 を使う(おすすめ)。** CI と同じ Ubuntu なので、上の「はじめかた」がそのまま動く。
+```powershell
+wsl --install -d Ubuntu      # PowerShell(管理者)で 1 回。再起動が要る
+```
+```bash
+# ここから Ubuntu の中。リポジトリは /mnt/c ではなく Ubuntu 側(~/)に clone する(遅さと改行の事故を避ける)
+sudo apt update && sudo apt install -y make build-essential python3-yaml shellcheck
+# Rust(rustup)、Node 22、DB 用の Docker を入れたら
+make setup && make db-up && make check
+```
+
+**文書だけ直すとき: Git Bash のままでよい。** make と Python を入れれば、文書に関係する検査は回せる。
+```powershell
+winget install ezwinports.make        # make
+winget install Python.Python.3.13     # Python。入れたら Git Bash を開き直す
+```
+```bash
+python -m pip install pyyaml          # YAML の検査に使う
+make lint-repo                        # 文書だけの変更なら、これが通れば PR を出してよい。残りは CI が回す
+```
+- Windows の `python3` は、ストアを開くだけの入れ物のことがある。検査スクリプトは `python3` → `python` → `py -3` の順に、動くものを探す(`scripts/find-python.sh`)
+- 道具が足りないときは、何を入れればよいかを言って失敗する。「JSON として読めない」と出たら、本当にファイルが壊れている
+- Git Bash で `make check` 全体(Rust・Node・Android・DB)を回すことは確かめていない。コードを直すときは WSL2 を使う
+
 ## 読む順番
 AI エージェントも人も [AGENTS.md](AGENTS.md) から。地図は [ARCHITECTURE.md](ARCHITECTURE.md)、
 画面の挙動は [docs/references/seqdiag/](docs/references/seqdiag/index.md)(シーケンス図 41 枚の写し、修正中)。
@@ -33,7 +60,7 @@ docs/
 ├── references/    要件定義書の写し、seqdiag/(図の写し、機械生成)
 ├── generated/     db-schema.md(手で触らない、make gen-docs)
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
-scripts/           check-deps.sh(依存の向き)、lint-repo.sh、seqdiag/(PDF → markdown)
+scripts/           check-deps.sh(依存の向き)、lint-repo.sh、find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
 .claude/           権限・フック・スキル・エージェント・コマンド
 .github/           CI(make check)、PR テンプレ、@claude 連携、PR の自動レビュー、週 1 の文書点検
 ```
