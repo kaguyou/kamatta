@@ -821,6 +821,7 @@ erDiagram
 
 いいね・共有・写真・動画の代替キーは、空(NULL)の列を含む行を重複として扱わない(PostgreSQL の UNIQUE の既定)。
 投稿へのいいねは イベントID が空なので `ak_likes_user_event` には掛からない。
+写真・動画の 2 本(`ak_media_files_*`)は DEFERRABLE(文の終わりかコミット時に検査)にする。即時に検査すると、表示順を入れ替える UPDATE が途中の重複で失敗するため。
 
 ## 値の制約(CHECK)
 | 表 | 列 | とりうる値 | 根拠 |
