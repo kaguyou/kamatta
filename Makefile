@@ -86,7 +86,11 @@ container-run: container-build
 	$(CONTAINER) run --rm -e PORT=8080 -p 8080:8080 kamatta-backend
 
 # --- 生成物 ---------------------------------------------------------------------
-gen-docs: gen-seqdiag gen-classdiag
+# シーケンス図の元 PDF は持っている人が限られる。無ければ大きく警告して飛ばし、DB スキーマとクラス図は作る
+# (図だけ作り直す `make gen-seqdiag` は、PDF が無ければ失敗する)
+gen-docs: gen-classdiag
+	@if [ -f "$(SEQDIAG_PDF)" ]; then $(MAKE) --no-print-directory gen-seqdiag; \
+	 else echo "WARNING: SEQDIAG_PDF=$(SEQDIAG_PDF) が無いので docs/references/seqdiag/ は作り直さない(make gen-seqdiag SEQDIAG_PDF=<PDF>)" >&2; fi
 	@{ echo "<!-- 自動生成。手で編集しない。再生成: make gen-docs -->"; echo "# DB スキーマ"; echo; \
 	   if ls backend/migrations/*.sql >/dev/null 2>&1; then \
 	     for f in backend/migrations/*.sql; do echo "## $$(basename $$f)"; echo; echo '```sql'; cat "$$f"; echo '```'; echo; done; \

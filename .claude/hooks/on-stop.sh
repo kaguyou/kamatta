@@ -30,7 +30,8 @@ stop_active=${stop_active:-false}
 counter="${TMPDIR:-/tmp}/claude-stop-hook-${session_id//[^A-Za-z0-9_-]/_}"
 count=$(cat "$counter" 2>/dev/null || echo 0)
 
-changed=$(git status --porcelain 2>/dev/null | cut -c4- | sed 's/.* -> //')
+# core.quotePath=false: 日本語のパスを "docs/…\350…" と引用符つきにさせない(下の ^docs/ や \.md$ に一致しなくなる)
+changed=$(git -c core.quotePath=false status --porcelain 2>/dev/null | cut -c4- | sed 's/.* -> //')
 if [ -z "$changed" ]; then rm -f "$counter"; exit 0; fi
 
 msgs=()

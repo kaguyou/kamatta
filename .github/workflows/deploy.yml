@@ -23,7 +23,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # 変数が未設定(GCP の準備前)なら何もしない。黙って成功しないよう、スキップ理由をログに出す
+    # 変数が未設定(GCP の準備前)なら何もしない。ジョブごと飛ぶのでログは出ず、Actions の一覧に「skipped」と出る
     if: vars.GCP_PROJECT_ID != ''
     env:
       IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.AR_REPO }}/kamatta-backend
