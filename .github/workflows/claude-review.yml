@@ -43,8 +43,9 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # @claude が作った PR(作成者が claude[bot])もレビューする。既定では bot が作った PR では動かない
-          allowed_bots: "claude"
+          # @claude が作った PR(作成者が claude[bot])もレビューする。既定では bot が作った PR では動かない。
+          # PR の上で @claude を呼ぶと、push するのは github-actions[bot] になるので、これも入れる
+          allowed_bots: "claude,github-actions"
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
