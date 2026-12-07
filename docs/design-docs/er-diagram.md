@@ -1,0 +1,810 @@
+# ER 図
+
+学内SNS(kamatta)のデータベースの論理設計。**ここが正**(元: 学内SNS_ER図_v7.asta の仕様 `er_spec`)。
+2026-12-07 に、シーケンス図 修正版20 と ADR-0017〜0031 の決定を入れて作り直した。
+実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
+
+## この版で入れた決定
+| 決定 | 変えたところ |
+|---|---|
+| ADR-0019 通知を種類ごとに設定 | `通知種別設定` を追加(主キー: ユーザーID + 通知種別)。`ユーザー.通知オン` は全体のスイッチとして残す |
+| ADR-0022 設定画面から公開範囲をなくす | `ユーザー.公開範囲` を削除 |
+| ADR-0023 お知らせと質問に分ける | `イベントチャット` を `イベントお知らせ` と `イベント質問`(返信先つき)に分けた |
+| ADR-0024 エンティティ名 | `イベント参加申請` → `イベント参加`(物理名は `event_participations` のまま) |
+| ADR-0025 イベントの入力項目 | `イベント` に 主催者の表示名・カバー画像・終了日時・開場時刻・部屋・公開範囲・申込締切 を追加、`日時` を `開始日時` に、`概要` を `説明` に、`カテゴリ` を削除 |
+| ADR-0026 教職員 | `ユーザー.区分` を追加、`学籍番号` を NULL 可に(教職員は空) |
+| ADR-0025 申込締切 | `イベント.申込締切` は NULL 可。空なら開始日時まで受け付ける(保存時に開始日時を入れない。開始日時を変えても締切がずれない) |
+| ADR-0029 予定のカテゴリ | `ユーザー予定.カテゴリ` を 1〜6 に制限 |
+| ADR-0030 イベントの中止 | `イベント` に 状態・中止理由・中止日時 を追加 |
+| ADR-0009 取り消し・解除は物理削除 | `いいね`・`共有`・`フォロー` から 削除フラグ・削除日時 を外した(取り消しは DELETE。代替キーで再いいねが弾かれないように) |
+| ADR-0031 再参加 | `イベント参加` の主キーはそのまま。状態は 参加・取消。参加者・参加人数を数えるときは状態が参加の行だけ |
+
+## 図
+実線 = 識別関係(親のキーが子の主キーに入る)、点線 = 非識別関係。表の中身(型・NULL)は下の「表の定義」に書いた。
+
+```mermaid
+erDiagram
+    google_accounts["Googleアカウント"] {
+        VARCHAR(255) google_account_id PK "GoogleアカウントID"
+        VARCHAR(255) email "メールアドレス"
+    }
+    users["ユーザー"] {
+        INT user_id PK "ユーザーID"
+        VARCHAR(255) google_account_id FK "GoogleアカウントID"
+        INT generation "世代番号"
+        INT user_type "区分"
+        VARCHAR(20) student_number "学籍番号"
+        BOOLEAN notify_on "通知オン"
+        INT status "状態"
+        TIMESTAMP created_at "登録日時"
+        VARCHAR(500) suspend_reason "停止理由"
+        TIMESTAMP suspended_at "停止日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    admins["管理者"] {
+        INT admin_id PK "管理者ID"
+        VARCHAR(255) google_account_id FK "GoogleアカウントID"
+        VARCHAR(255) email "メールアドレス"
+        VARCHAR(100) name "名前"
+        INT role "権限"
+        VARCHAR(500) image_url "画像アドレス"
+        INT status "状態"
+        TIMESTAMP created_at "登録日時"
+        TIMESTAMP last_login_at "最終ログイン日時"
+    }
+    auto_login_tokens["自動ログイントークン"] {
+        VARCHAR(255) token PK "トークン"
+        INT user_id FK "ユーザーID"
+        INT admin_id FK "管理者ID"
+        TIMESTAMP logged_in_at "ログイン日時"
+    }
+    user_operation_logs["ユーザー操作ログ"] {
+        INT log_id PK "ログID"
+        INT user_id FK "ユーザーID"
+        TIMESTAMP logged_at "日時"
+        INT operation "操作種別"
+        VARCHAR(2000) detail "内容"
+    }
+    admin_operation_logs["管理者操作ログ"] {
+        INT log_id PK "ログID"
+        INT admin_id FK "管理者ID"
+        TIMESTAMP logged_at "日時"
+        INT operation "操作種別"
+        VARCHAR(255) target "対象"
+        VARCHAR(2000) detail "内容"
+    }
+    admin_operation_permission_requests["管理操作権限申請"] {
+        INT request_id PK "申請ID"
+        INT requester_id FK "申請者ID"
+        INT operation "操作種別"
+        VARCHAR(500) target_detail "対象の内容"
+        VARCHAR(500) reason "申請理由"
+        TIMESTAMP requested_at "申請日時"
+        INT status "ステータス"
+        INT approval_count "承認数"
+    }
+    request_approvals["申請承認記録"] {
+        INT approver_id PK,FK "承認者ID"
+        INT request_id PK,FK "申請ID"
+        BOOLEAN approved "判定"
+        TIMESTAMP decided_at "日時"
+    }
+    classes["所属クラス"] {
+        INT class_id PK "クラスID"
+        VARCHAR(100) college "カレッジ"
+        VARCHAR(100) department "学科"
+        INT grade "学年"
+        VARCHAR(50) class_name "クラス名"
+    }
+    profiles["プロフィール"] {
+        INT user_id PK,FK "ユーザーID"
+        INT class_id FK "クラスID"
+        VARCHAR(100) display_name "表示名"
+        VARCHAR(100) circle "サークル"
+        VARCHAR(100) club "部活"
+        VARCHAR(200) bio "自己紹介"
+        VARCHAR(500) icon_url "アイコン画像アドレス"
+        VARCHAR(500) header_url "ヘッダー画像アドレス"
+        INT following_count "フォロー数"
+        INT follower_count "フォロワー数"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    user_notification_settings["相手別通知設定"] {
+        INT target_user_id PK,FK "通知対象ユーザーID"
+        INT setter_id PK,FK "設定した人ID"
+        TIMESTAMP created_at "登録日時"
+    }
+    notification_type_settings["通知種別設定"] {
+        INT user_id PK,FK "ユーザーID"
+        INT notification_kind PK "通知種別"
+        BOOLEAN is_on "オン"
+    }
+    follows["フォロー"] {
+        INT followee_id PK,FK "フォローされる人ID"
+        INT follower_id PK,FK "フォローする人ID"
+        TIMESTAMP followed_at "フォロー日時"
+    }
+    notifications["通知"] {
+        INT notification_id PK "通知ID"
+        INT to_user_id FK "宛先ユーザーID"
+        INT post_id FK "投稿ID"
+        INT event_id FK "イベントID"
+        INT kind "種類"
+        VARCHAR(500) detail "内容"
+        BOOLEAN is_read "既読"
+        TIMESTAMP created_at "発生日時"
+    }
+    search_histories["検索履歴"] {
+        INT search_id PK "検索履歴ID"
+        INT user_id FK "ユーザーID"
+        VARCHAR(255) keyword "キーワード"
+        TIMESTAMP searched_at "検索日時"
+    }
+    user_schedules["ユーザー予定"] {
+        INT schedule_id PK "予定ID"
+        INT user_id FK "ユーザーID"
+        VARCHAR(255) title "タイトル"
+        INT category "カテゴリ"
+        TIMESTAMP starts_at "開始日時"
+        TIMESTAMP ends_at "終了日時"
+        BOOLEAN all_day "終日"
+        VARCHAR(255) place "場所"
+        VARCHAR(200) memo "メモ"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    direct_message_rooms["ダイレクトメッセージルーム"] {
+        INT direct_message_room_id PK "ダイレクトメッセージルームID"
+        INT member1_id FK "参加者1ID"
+        INT member2_id FK "参加者2ID"
+        TIMESTAMP created_at "作成日時"
+        TIMESTAMP last_message_at "最新メッセージ日時"
+    }
+    direct_messages["ダイレクトメッセージ"] {
+        INT direct_message_id PK "ダイレクトメッセージID"
+        INT direct_message_room_id FK "ダイレクトメッセージルームID"
+        INT sender_id FK "送信者ID"
+        VARCHAR(300) body "本文"
+        TIMESTAMP sent_at "送信日時"
+        BOOLEAN is_read "既読"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    posts["投稿"] {
+        INT post_id PK "投稿ID"
+        INT author_id FK "投稿者ID"
+        INT reply_to_id FK "返信先投稿ID"
+        VARCHAR(300) body "本文"
+        TIMESTAMP posted_at "投稿日時"
+        TIMESTAMP updated_at "更新日時"
+        INT like_count "いいね数"
+        INT share_count "共有数"
+        INT visibility "公開範囲"
+        BOOLEAN is_published "公開フラグ"
+        BOOLEAN is_pinned "固定フラグ"
+        VARCHAR(255) place "場所"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    media_files["写真・動画"] {
+        INT file_id PK "ファイルID"
+        INT post_id FK "投稿ID"
+        INT direct_message_id FK "ダイレクトメッセージID"
+        VARCHAR(500) file_url "ファイルアドレス"
+        INT sort_order "表示順"
+    }
+    poll_options["アンケート選択肢"] {
+        INT post_id PK,FK "投稿ID"
+        INT sort_order PK "表示順"
+        VARCHAR(30) option_text "選択肢"
+    }
+    poll_votes["アンケート投票"] {
+        INT user_id PK,FK "ユーザーID"
+        INT post_id PK,FK "投稿ID"
+        INT sort_order PK,FK "表示順"
+        TIMESTAMP voted_at "投票日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    likes["いいね"] {
+        INT like_id PK "いいねID"
+        INT user_id FK "ユーザーID"
+        INT post_id FK "投稿ID"
+        INT event_id FK "イベントID"
+        TIMESTAMP liked_at "日時"
+    }
+    shares["共有"] {
+        INT share_id PK "共有ID"
+        INT user_id FK "ユーザーID"
+        INT post_id FK "投稿ID"
+        INT event_id FK "イベントID"
+        TIMESTAMP shared_at "日時"
+    }
+    reports["通報"] {
+        INT report_id PK "通報ID"
+        INT reporter_id FK "通報者ID"
+        INT reason "通報理由"
+        VARCHAR(500) detail "詳細"
+        TIMESTAMP reported_at "通報日時"
+        INT status "処理状況"
+        VARCHAR(500) action_detail "対応内容"
+    }
+    post_reports["投稿通報"] {
+        INT report_id PK,FK "通報ID"
+        INT post_id FK "投稿ID"
+    }
+    event_reports["イベント通報"] {
+        INT report_id PK,FK "通報ID"
+        INT event_id FK "イベントID"
+    }
+    user_reports["ユーザー通報"] {
+        INT report_id PK,FK "通報ID"
+        INT reported_user_id FK "通報されたユーザーID"
+    }
+    events["イベント"] {
+        INT event_id PK "イベントID"
+        INT organizer_id FK "主催者ID"
+        INT facility_id FK "施設ID"
+        VARCHAR(255) title "名称"
+        VARCHAR(100) organizer_display_name "主催者の表示名"
+        VARCHAR(500) cover_image_url "カバー画像アドレス"
+        TIMESTAMP starts_at "開始日時"
+        TIMESTAMP ends_at "終了日時"
+        TIMESTAMP doors_open_at "開場時刻"
+        VARCHAR(100) room "部屋"
+        INT visibility "公開範囲"
+        BOOLEAN has_capacity "人数制限"
+        INT capacity "定員"
+        TIMESTAMP entry_deadline "申込締切"
+        VARCHAR(800) description "説明"
+        INT status "状態"
+        VARCHAR(500) cancel_reason "中止理由"
+        TIMESTAMP canceled_at "中止日時"
+        INT like_count "いいね数"
+        INT share_count "共有数"
+        TIMESTAMP posted_at "投稿日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    event_participations["イベント参加"] {
+        INT user_id PK,FK "ユーザーID"
+        INT event_id PK,FK "イベントID"
+        INT status "状態"
+        TIMESTAMP applied_at "申請日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    event_announcements["イベントお知らせ"] {
+        INT announcement_id PK "お知らせID"
+        INT event_id FK "イベントID"
+        INT author_id FK "投稿者ID"
+        VARCHAR(300) body "本文"
+        TIMESTAMP posted_at "投稿日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    event_questions["イベント質問"] {
+        INT question_id PK "質問ID"
+        INT event_id FK "イベントID"
+        INT author_id FK "投稿者ID"
+        INT reply_to_id FK "返信先質問ID"
+        VARCHAR(300) body "本文"
+        TIMESTAMP posted_at "投稿日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    facility_use_plans["施設利用予定"] {
+        INT use_plan_id PK "施設利用予定ID"
+        INT author_id FK "投稿者ID"
+        INT facility_id FK "施設ID"
+        VARCHAR(100) room "部屋"
+        DATE use_date "利用日"
+        VARCHAR(50) use_time "利用時間"
+        VARCHAR(50) comment "ひとこと"
+        TIMESTAMP posted_at "投稿日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    congestion_statuses["混雑度状況"] {
+        INT facility_id PK,FK "施設ID"
+        INT user_id PK,FK "ユーザーID"
+        INT level "混雑度"
+        TIMESTAMP selected_at "選択日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    buildings["建物"] {
+        INT building_id PK "建物ID"
+        VARCHAR(100) name "名称"
+        VARCHAR(100) map_position "マップ上の位置"
+    }
+    floors["階"] {
+        INT building_id PK,FK "建物ID"
+        INT floor_number PK "階数"
+    }
+    facilities["施設"] {
+        INT facility_id PK "施設ID"
+        INT building_id FK "建物ID"
+        INT floor_number FK "階数"
+        VARCHAR(100) name "名称"
+        INT kind "種類"
+    }
+    google_accounts ||..|{ users : "GoogleアカウントID"
+    google_accounts |o..o| admins : "GoogleアカウントID"
+    users |o..o{ auto_login_tokens : "ユーザーID"
+    admins |o..o{ auto_login_tokens : "管理者ID"
+    users |o..o{ user_operation_logs : "ユーザーID"
+    admins |o..o{ admin_operation_logs : "管理者ID"
+    admins ||..o{ admin_operation_permission_requests : "申請者ID"
+    admin_operation_permission_requests ||--o{ request_approvals : "申請ID"
+    admins ||--o{ request_approvals : "承認者ID"
+    users ||--|| profiles : "ユーザーID"
+    classes |o..o{ profiles : "クラスID"
+    users ||--o{ user_notification_settings : "設定した人ID"
+    users ||--o{ user_notification_settings : "通知対象ユーザーID"
+    users ||--o{ notification_type_settings : "ユーザーID"
+    users ||--o{ follows : "フォローする人ID"
+    users ||--o{ follows : "フォローされる人ID"
+    users ||..o{ notifications : "宛先ユーザーID"
+    posts |o..o{ notifications : "投稿ID"
+    events |o..o{ notifications : "イベントID"
+    users ||..o{ search_histories : "ユーザーID"
+    users ||..o{ user_schedules : "ユーザーID"
+    users ||..o{ direct_message_rooms : "参加者1ID"
+    users ||..o{ direct_message_rooms : "参加者2ID"
+    direct_message_rooms ||..o{ direct_messages : "ダイレクトメッセージルームID"
+    users ||..o{ direct_messages : "送信者ID"
+    users ||..o{ posts : "投稿者ID"
+    posts |o..o{ posts : "返信先投稿ID"
+    posts |o..o{ media_files : "投稿ID"
+    posts ||--o{ poll_options : "投稿ID"
+    poll_options ||--o{ poll_votes : "キー"
+    users ||--o{ poll_votes : "ユーザーID"
+    direct_messages |o..o{ media_files : "ダイレクトメッセージID"
+    users ||..o{ likes : "ユーザーID"
+    posts |o..o{ likes : "投稿ID"
+    events |o..o{ likes : "イベントID"
+    users ||..o{ shares : "ユーザーID"
+    posts |o..o{ shares : "投稿ID"
+    events |o..o{ shares : "イベントID"
+    users ||..o{ reports : "通報者ID"
+    posts ||..o{ post_reports : "投稿ID"
+    events ||..o{ event_reports : "イベントID"
+    users ||..o{ user_reports : "通報されたユーザーID"
+    users ||..o{ events : "主催者ID"
+    facilities ||..o{ events : "施設ID"
+    events ||--o{ event_participations : "イベントID"
+    users ||--o{ event_participations : "ユーザーID"
+    events ||..o{ event_announcements : "イベントID"
+    users ||..o{ event_announcements : "投稿者ID"
+    events ||..o{ event_questions : "イベントID"
+    users ||..o{ event_questions : "投稿者ID"
+    event_questions |o..o{ event_questions : "返信先質問ID"
+    users ||..o{ facility_use_plans : "投稿者ID"
+    facilities ||..o{ facility_use_plans : "施設ID"
+    users ||--o{ congestion_statuses : "ユーザーID"
+    facilities ||--o{ congestion_statuses : "施設ID"
+    buildings ||--|{ floors : "建物ID"
+    floors ||..o{ facilities : "キー"
+    reports ||--o| post_reports : "サブタイプ"
+    reports ||--o| event_reports : "サブタイプ"
+    reports ||--o| user_reports : "サブタイプ"
+```
+
+## 表の定義
+キー: PK = 主キー、FK = 外部キー(参照先の表)。NULL: 「不可」は NOT NULL。
+
+### Googleアカウント(`google_accounts`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| GoogleアカウントID | `google_account_id` | VARCHAR(255) | 不可 | PK |
+| メールアドレス | `email` | VARCHAR(255) | 不可 |  |
+
+### ユーザー(`users`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ユーザーID | `user_id` | INT | 不可 | PK |
+| GoogleアカウントID | `google_account_id` | VARCHAR(255) | 不可 | FK→Googleアカウント |
+| 世代番号 | `generation` | INT | 不可 |  |
+| 区分 | `user_type` | INT | 不可 |  |
+| 学籍番号 | `student_number` | VARCHAR(20) | 可 |  |
+| 通知オン | `notify_on` | BOOLEAN | 不可 |  |
+| 状態 | `status` | INT | 不可 |  |
+| 登録日時 | `created_at` | TIMESTAMP | 不可 |  |
+| 停止理由 | `suspend_reason` | VARCHAR(500) | 可 |  |
+| 停止日時 | `suspended_at` | TIMESTAMP | 可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### 管理者(`admins`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 管理者ID | `admin_id` | INT | 不可 | PK |
+| GoogleアカウントID | `google_account_id` | VARCHAR(255) | 可 | FK→Googleアカウント |
+| メールアドレス | `email` | VARCHAR(255) | 不可 |  |
+| 名前 | `name` | VARCHAR(100) | 不可 |  |
+| 権限 | `role` | INT | 不可 |  |
+| 画像アドレス | `image_url` | VARCHAR(500) | 可 |  |
+| 状態 | `status` | INT | 不可 |  |
+| 登録日時 | `created_at` | TIMESTAMP | 不可 |  |
+| 最終ログイン日時 | `last_login_at` | TIMESTAMP | 可 |  |
+
+### 自動ログイントークン(`auto_login_tokens`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| トークン | `token` | VARCHAR(255) | 不可 | PK |
+| ユーザーID | `user_id` | INT | 可 | FK→ユーザー |
+| 管理者ID | `admin_id` | INT | 可 | FK→管理者 |
+| ログイン日時 | `logged_in_at` | TIMESTAMP | 不可 |  |
+
+### ユーザー操作ログ(`user_operation_logs`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ログID | `log_id` | INT | 不可 | PK |
+| ユーザーID | `user_id` | INT | 可 | FK→ユーザー |
+| 日時 | `logged_at` | TIMESTAMP | 不可 |  |
+| 操作種別 | `operation` | INT | 不可 |  |
+| 内容 | `detail` | VARCHAR(2000) | 可 |  |
+
+### 管理者操作ログ(`admin_operation_logs`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ログID | `log_id` | INT | 不可 | PK |
+| 管理者ID | `admin_id` | INT | 可 | FK→管理者 |
+| 日時 | `logged_at` | TIMESTAMP | 不可 |  |
+| 操作種別 | `operation` | INT | 不可 |  |
+| 対象 | `target` | VARCHAR(255) | 可 |  |
+| 内容 | `detail` | VARCHAR(2000) | 可 |  |
+
+### 管理操作権限申請(`admin_operation_permission_requests`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 申請ID | `request_id` | INT | 不可 | PK |
+| 申請者ID | `requester_id` | INT | 不可 | FK→管理者 |
+| 操作種別 | `operation` | INT | 不可 |  |
+| 対象の内容 | `target_detail` | VARCHAR(500) | 不可 |  |
+| 申請理由 | `reason` | VARCHAR(500) | 不可 |  |
+| 申請日時 | `requested_at` | TIMESTAMP | 不可 |  |
+| ステータス | `status` | INT | 不可 |  |
+| 承認数 | `approval_count` | INT | 不可 |  |
+
+### 申請承認記録(`request_approvals`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 承認者ID | `approver_id` | INT | 不可 | PK FK→管理者 |
+| 申請ID | `request_id` | INT | 不可 | PK FK→管理操作権限申請 |
+| 判定 | `approved` | BOOLEAN | 不可 |  |
+| 日時 | `decided_at` | TIMESTAMP | 不可 |  |
+
+### 所属クラス(`classes`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| クラスID | `class_id` | INT | 不可 | PK |
+| カレッジ | `college` | VARCHAR(100) | 不可 |  |
+| 学科 | `department` | VARCHAR(100) | 不可 |  |
+| 学年 | `grade` | INT | 不可 |  |
+| クラス名 | `class_name` | VARCHAR(50) | 不可 |  |
+
+### プロフィール(`profiles`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| クラスID | `class_id` | INT | 可 | FK→所属クラス |
+| 表示名 | `display_name` | VARCHAR(100) | 不可 |  |
+| サークル | `circle` | VARCHAR(100) | 可 |  |
+| 部活 | `club` | VARCHAR(100) | 可 |  |
+| 自己紹介 | `bio` | VARCHAR(200) | 可 |  |
+| アイコン画像アドレス | `icon_url` | VARCHAR(500) | 可 |  |
+| ヘッダー画像アドレス | `header_url` | VARCHAR(500) | 可 |  |
+| フォロー数 | `following_count` | INT | 不可 |  |
+| フォロワー数 | `follower_count` | INT | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### 相手別通知設定(`user_notification_settings`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 通知対象ユーザーID | `target_user_id` | INT | 不可 | PK FK→ユーザー |
+| 設定した人ID | `setter_id` | INT | 不可 | PK FK→ユーザー |
+| 登録日時 | `created_at` | TIMESTAMP | 不可 |  |
+
+### 通知種別設定(`notification_type_settings`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| 通知種別 | `notification_kind` | INT | 不可 | PK |
+| オン | `is_on` | BOOLEAN | 不可 |  |
+
+### フォロー(`follows`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| フォローされる人ID | `followee_id` | INT | 不可 | PK FK→ユーザー |
+| フォローする人ID | `follower_id` | INT | 不可 | PK FK→ユーザー |
+| フォロー日時 | `followed_at` | TIMESTAMP | 不可 |  |
+
+### 通知(`notifications`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 通知ID | `notification_id` | INT | 不可 | PK |
+| 宛先ユーザーID | `to_user_id` | INT | 不可 | FK→ユーザー |
+| 投稿ID | `post_id` | INT | 可 | FK→投稿 |
+| イベントID | `event_id` | INT | 可 | FK→イベント |
+| 種類 | `kind` | INT | 不可 |  |
+| 内容 | `detail` | VARCHAR(500) | 不可 |  |
+| 既読 | `is_read` | BOOLEAN | 不可 |  |
+| 発生日時 | `created_at` | TIMESTAMP | 不可 |  |
+
+### 検索履歴(`search_histories`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 検索履歴ID | `search_id` | INT | 不可 | PK |
+| ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
+| キーワード | `keyword` | VARCHAR(255) | 不可 |  |
+| 検索日時 | `searched_at` | TIMESTAMP | 不可 |  |
+
+### ユーザー予定(`user_schedules`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 予定ID | `schedule_id` | INT | 不可 | PK |
+| ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
+| タイトル | `title` | VARCHAR(255) | 不可 |  |
+| カテゴリ | `category` | INT | 不可 |  |
+| 開始日時 | `starts_at` | TIMESTAMP | 不可 |  |
+| 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
+| 終日 | `all_day` | BOOLEAN | 不可 |  |
+| 場所 | `place` | VARCHAR(255) | 可 |  |
+| メモ | `memo` | VARCHAR(200) | 可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### ダイレクトメッセージルーム(`direct_message_rooms`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ダイレクトメッセージルームID | `direct_message_room_id` | INT | 不可 | PK |
+| 参加者1ID | `member1_id` | INT | 不可 | FK→ユーザー |
+| 参加者2ID | `member2_id` | INT | 不可 | FK→ユーザー |
+| 作成日時 | `created_at` | TIMESTAMP | 不可 |  |
+| 最新メッセージ日時 | `last_message_at` | TIMESTAMP | 可 |  |
+
+### ダイレクトメッセージ(`direct_messages`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ダイレクトメッセージID | `direct_message_id` | INT | 不可 | PK |
+| ダイレクトメッセージルームID | `direct_message_room_id` | INT | 不可 | FK→ダイレクトメッセージルーム |
+| 送信者ID | `sender_id` | INT | 不可 | FK→ユーザー |
+| 本文 | `body` | VARCHAR(300) | 可 |  |
+| 送信日時 | `sent_at` | TIMESTAMP | 不可 |  |
+| 既読 | `is_read` | BOOLEAN | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### 投稿(`posts`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 投稿ID | `post_id` | INT | 不可 | PK |
+| 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
+| 返信先投稿ID | `reply_to_id` | INT | 可 | FK→投稿 |
+| 本文 | `body` | VARCHAR(300) | 不可 |  |
+| 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
+| 更新日時 | `updated_at` | TIMESTAMP | 可 |  |
+| いいね数 | `like_count` | INT | 不可 |  |
+| 共有数 | `share_count` | INT | 不可 |  |
+| 公開範囲 | `visibility` | INT | 不可 |  |
+| 公開フラグ | `is_published` | BOOLEAN | 不可 |  |
+| 固定フラグ | `is_pinned` | BOOLEAN | 不可 |  |
+| 場所 | `place` | VARCHAR(255) | 可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### 写真・動画(`media_files`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ファイルID | `file_id` | INT | 不可 | PK |
+| 投稿ID | `post_id` | INT | 可 | FK→投稿 |
+| ダイレクトメッセージID | `direct_message_id` | INT | 可 | FK→ダイレクトメッセージ |
+| ファイルアドレス | `file_url` | VARCHAR(500) | 不可 |  |
+| 表示順 | `sort_order` | INT | 不可 |  |
+
+### アンケート選択肢(`poll_options`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 投稿ID | `post_id` | INT | 不可 | PK FK→投稿 |
+| 表示順 | `sort_order` | INT | 不可 | PK |
+| 選択肢 | `option_text` | VARCHAR(30) | 不可 |  |
+
+### アンケート投票(`poll_votes`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| 投稿ID | `post_id` | INT | 不可 | PK FK→アンケート選択肢 |
+| 表示順 | `sort_order` | INT | 不可 | PK FK→アンケート選択肢 |
+| 投票日時 | `voted_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### いいね(`likes`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| いいねID | `like_id` | INT | 不可 | PK |
+| ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
+| 投稿ID | `post_id` | INT | 可 | FK→投稿 |
+| イベントID | `event_id` | INT | 可 | FK→イベント |
+| 日時 | `liked_at` | TIMESTAMP | 不可 |  |
+
+### 共有(`shares`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 共有ID | `share_id` | INT | 不可 | PK |
+| ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
+| 投稿ID | `post_id` | INT | 可 | FK→投稿 |
+| イベントID | `event_id` | INT | 可 | FK→イベント |
+| 日時 | `shared_at` | TIMESTAMP | 不可 |  |
+
+### 通報(`reports`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 通報ID | `report_id` | INT | 不可 | PK |
+| 通報者ID | `reporter_id` | INT | 不可 | FK→ユーザー |
+| 通報理由 | `reason` | INT | 不可 |  |
+| 詳細 | `detail` | VARCHAR(500) | 可 |  |
+| 通報日時 | `reported_at` | TIMESTAMP | 不可 |  |
+| 処理状況 | `status` | INT | 不可 |  |
+| 対応内容 | `action_detail` | VARCHAR(500) | 可 |  |
+
+### 投稿通報(`post_reports`)
+通報 のサブタイプ(主キーは 通報 と同じ)。
+
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 通報ID | `report_id` | INT | 不可 | PK FK→通報 |
+| 投稿ID | `post_id` | INT | 不可 | FK→投稿 |
+
+### イベント通報(`event_reports`)
+通報 のサブタイプ(主キーは 通報 と同じ)。
+
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 通報ID | `report_id` | INT | 不可 | PK FK→通報 |
+| イベントID | `event_id` | INT | 不可 | FK→イベント |
+
+### ユーザー通報(`user_reports`)
+通報 のサブタイプ(主キーは 通報 と同じ)。
+
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 通報ID | `report_id` | INT | 不可 | PK FK→通報 |
+| 通報されたユーザーID | `reported_user_id` | INT | 不可 | FK→ユーザー |
+
+### イベント(`events`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| イベントID | `event_id` | INT | 不可 | PK |
+| 主催者ID | `organizer_id` | INT | 不可 | FK→ユーザー |
+| 施設ID | `facility_id` | INT | 不可 | FK→施設 |
+| 名称 | `title` | VARCHAR(255) | 不可 |  |
+| 主催者の表示名 | `organizer_display_name` | VARCHAR(100) | 不可 |  |
+| カバー画像アドレス | `cover_image_url` | VARCHAR(500) | 可 |  |
+| 開始日時 | `starts_at` | TIMESTAMP | 不可 |  |
+| 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
+| 開場時刻 | `doors_open_at` | TIMESTAMP | 可 |  |
+| 部屋 | `room` | VARCHAR(100) | 可 |  |
+| 公開範囲 | `visibility` | INT | 不可 |  |
+| 人数制限 | `has_capacity` | BOOLEAN | 不可 |  |
+| 定員 | `capacity` | INT | 可 |  |
+| 申込締切 | `entry_deadline` | TIMESTAMP | 可 |  |
+| 説明 | `description` | VARCHAR(800) | 可 |  |
+| 状態 | `status` | INT | 不可 |  |
+| 中止理由 | `cancel_reason` | VARCHAR(500) | 可 |  |
+| 中止日時 | `canceled_at` | TIMESTAMP | 可 |  |
+| いいね数 | `like_count` | INT | 不可 |  |
+| 共有数 | `share_count` | INT | 不可 |  |
+| 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### イベント参加(`event_participations`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| イベントID | `event_id` | INT | 不可 | PK FK→イベント |
+| 状態 | `status` | INT | 不可 |  |
+| 申請日時 | `applied_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### イベントお知らせ(`event_announcements`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| お知らせID | `announcement_id` | INT | 不可 | PK |
+| イベントID | `event_id` | INT | 不可 | FK→イベント |
+| 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
+| 本文 | `body` | VARCHAR(300) | 不可 |  |
+| 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### イベント質問(`event_questions`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 質問ID | `question_id` | INT | 不可 | PK |
+| イベントID | `event_id` | INT | 不可 | FK→イベント |
+| 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
+| 返信先質問ID | `reply_to_id` | INT | 可 | FK→イベント質問 |
+| 本文 | `body` | VARCHAR(300) | 不可 |  |
+| 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### 施設利用予定(`facility_use_plans`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 施設利用予定ID | `use_plan_id` | INT | 不可 | PK |
+| 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
+| 施設ID | `facility_id` | INT | 不可 | FK→施設 |
+| 部屋 | `room` | VARCHAR(100) | 可 |  |
+| 利用日 | `use_date` | DATE | 不可 |  |
+| 利用時間 | `use_time` | VARCHAR(50) | 不可 |  |
+| ひとこと | `comment` | VARCHAR(50) | 可 |  |
+| 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### 混雑度状況(`congestion_statuses`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 施設ID | `facility_id` | INT | 不可 | PK FK→施設 |
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| 混雑度 | `level` | INT | 不可 |  |
+| 選択日時 | `selected_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### 建物(`buildings`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 建物ID | `building_id` | INT | 不可 | PK |
+| 名称 | `name` | VARCHAR(100) | 不可 |  |
+| マップ上の位置 | `map_position` | VARCHAR(100) | 不可 |  |
+
+### 階(`floors`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 建物ID | `building_id` | INT | 不可 | PK FK→建物 |
+| 階数 | `floor_number` | INT | 不可 | PK |
+
+### 施設(`facilities`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 施設ID | `facility_id` | INT | 不可 | PK |
+| 建物ID | `building_id` | INT | 不可 | FK→階 |
+| 階数 | `floor_number` | INT | 不可 | FK→階 |
+| 名称 | `name` | VARCHAR(100) | 不可 |  |
+| 種類 | `kind` | INT | 不可 |  |
+
+## 重複禁止(代替キー)
+| 表 | 制約名 | 列 |
+|---|---|---|
+| ユーザー | `ak_users_google_account_generation` | GoogleアカウントID・世代番号 |
+| いいね | `ak_likes_user_post` | ユーザーID・投稿ID |
+| いいね | `ak_likes_user_event` | ユーザーID・イベントID |
+| 共有 | `ak_shares_user_post` | ユーザーID・投稿ID |
+| 共有 | `ak_shares_user_event` | ユーザーID・イベントID |
+| アンケート投票 | `ak_poll_votes_post_user` | 投稿ID・ユーザーID |
+| 通知種別設定 | (主キー) | ユーザーID・通知種別 |
+
+## 値の制約(CHECK)
+| 表 | 列 | とりうる値 | 根拠 |
+|---|---|---|---|
+| ユーザー | 区分 | 1=学生、2=教職員 | ADR-0026 |
+| ユーザー予定 | カテゴリ | 1〜6（1=授業、2=課題・試験、3=イベント、4=バイト、5=プライベート、6=その他） | ADR-0029 |
+| イベント | 状態 | 開催予定・中止 | ADR-0030 |
+| イベント参加 | 状態 | 参加・取消 | ADR-0014・ADR-0031 |
+
+## まだ決めていないこと
+- 片方だけ値が入る外部キー(いいね・共有・通知の 投稿ID / イベントID)、DM ルームの重複、管理者メールの重複の制約(#33)
+- 自動ログイントークンの有効期限・ハッシュで持つか、権限申請の対象管理者ID(#34・ADR-0010)
+- プッシュ通知の端末トークンの持ち方(#29・ADR-0019)
+- 再参加で上書きするときの `イベント参加.申請日時` と削除フラグの扱い(ADR-0031)
+- 教職員のカレッジ欄・所属・担当欄(ADR-0026)
