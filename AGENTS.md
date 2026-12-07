@@ -23,7 +23,7 @@
 | `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
 | `android/` | Kotlin のスマホアプリ(Jetpack Compose)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
-| `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`) | ADR は追記のみ(過去を書き換えない) |
+| `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`)、ER 図(`er-diagram.md`) | ADR は追記のみ(過去を書き換えない) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
 | `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態) | 仕様変更時 |
 | `docs/references/` | 要件定義書の写し、シーケンス図 42 枚の写し(`seqdiag/`、**機械生成**)、デザインから届いた Android のレイアウト XML(`android-layout/`、手で直さない) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
@@ -77,7 +77,7 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 
 ## 8. 困ったら
 - 判断に迷う → `docs/design-docs/core-beliefs.md`
-- 仕様が不明 → `docs/references/seqdiag/`(挙動の正)と `docs/design-docs/classdiag/`(データと API の正)、`docs/product-specs/`。要件定義書は古いので根拠にしない。なければ **質問して止まる**
+- 仕様が不明 → `docs/references/seqdiag/`(挙動の正)と `docs/design-docs/classdiag/`(データと API の正)、`docs/design-docs/er-diagram.md`(表の正)、`docs/product-specs/`。要件定義書は古いので根拠にしない。なければ **質問して止まる**
 - ツールの使い方 → `.claude/skills/` と `docs/references/`
 
 ## 9. 過去の失敗(ミスのたびに 1 行)
