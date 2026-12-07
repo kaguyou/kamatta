@@ -4,7 +4,7 @@
 
 - 画面ごとの挙動(**仕様の正**): [シーケンス図の写し](../references/seqdiag/index.md)(修正中。1 画面 = 1 図)
 - 背景だけ: [要件定義書の写し](../references/requirements.md)(**古い**。ここから大きく変わっているので、機能の有無の根拠にしない)
-- エンティティ: [entities.md](../references/seqdiag/entities.md)(図の DM 名から抽出、30 種)
+- エンティティ: [entities.md](../references/seqdiag/entities.md)(図の DM 名から抽出、32 種)
 
 ## 画面一覧と状態
 状態: 草案(図が修正中) / 確定(図が確定) / 実装済み(`make check` を通るテストがある)
