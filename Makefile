@@ -98,6 +98,7 @@ gen-docs: gen-classdiag
 	 } > docs/generated/db-schema.md
 	@echo "docs/generated/db-schema.md を再生成した"
 
+# 日本語フォントの無い環境で作ると、文字の幅が狭く測られて SVG の文字がつぶれる(make lint-repo が見つけて落とす)
 gen-classdiag:
 	@if [ -f "$(PLANTUML_JAR)" ]; then \
 	   java -Djava.awt.headless=true -jar "$(PLANTUML_JAR)" -tsvg -charset UTF-8 -o ../../generated/classdiag docs/design-docs/classdiag/*.puml \

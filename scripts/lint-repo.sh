@@ -47,7 +47,12 @@ for d in backend admin-web android backend/src/domain backend/src/app backend/sr
 done
 
 if [ "$have_py" -eq 1 ]; then
-  "${PY[@]}" -m py_compile scripts/seqdiag/*.py 2>/dev/null || fail "scripts/seqdiag/*.py: Python の構文エラー"
+  "${PY[@]}" -m py_compile scripts/seqdiag/*.py scripts/*.py 2>/dev/null || fail "scripts/ の *.py: Python の構文エラー"
+fi
+
+# 生成したクラス図の SVG で、日本語の文字がつぶれていないか(日本語フォントの無い環境で作ると幅が狭く測られる)
+if [ "$have_py" -eq 1 ]; then
+  "${PY[@]}" scripts/check-svg-text.py docs/generated/classdiag/*.svg || status=1
 fi
 
 # クラス図(PlantUML)の構文。jar が無ければ大きく警告して飛ばす(描画は make gen-classdiag)

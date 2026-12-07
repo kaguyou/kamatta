@@ -66,7 +66,7 @@ docs/
 │                  deploy-cloud-run.md(GCP の準備)、supabase.md
 ├── generated/     db-schema.md、classdiag/*.svg(手で触らない、make gen-docs)
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
-scripts/           check-deps.sh(依存の向き)、lint-repo.sh、find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
+scripts/           check-deps.sh(依存の向き)、lint-repo.sh、check-svg-text.py(SVG の文字つぶれ)、find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
 .claude/           権限(settings.json)・フック(hooks/)・スキル(skills/)・エージェント(agents/)・コマンド(commands/)
 .github/           CI(check.yml = make check)、CD(deploy.yml → Cloud Run)、PR テンプレ、Dependabot、
                    @claude 連携(Issue から呼ぶと PR まで作る。マージは人)、PR の自動レビュー、週 1 の文書点検
