@@ -54,7 +54,7 @@ ARCHITECTURE.md    全体の地図と依存の向き
 Makefile           コマンドの入口(check / setup / run-* / db-up / gen-docs / container-build)
 compose.yaml       ローカルの DB(PostgreSQL 17)。本番は Supabase
 .env.example       必要な環境変数の一覧(値は入れない)
-backend/           Rust API。src/{entry,app,domain,infra} + tests/、Dockerfile(本番のコンテナ)
+backend/           Rust API。src/{entry,app,domain,infra} + tests/、migrations/(DB の表)、Dockerfile(本番のコンテナ)
 android/           Kotlin アプリ。app/src/main/java/jp/kamatta/app/
 admin-web/         TypeScript 管理 Web。src/api/(画面は src/pages/ に置く。まだない)
 docs/
