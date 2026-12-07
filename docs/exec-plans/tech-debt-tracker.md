@@ -47,6 +47,7 @@
 | 2026-12-07 | .env.example、Makefile、admin-web/vite.config.ts | `.env` を読むしくみが無い。backend も Vite の設定も、シェルで export した環境変数しか見ない。`.env.example` を写して `.env` を作っても効かない | DB を足す計画で、読み込み方(`make run-*` で読ませるか、各自 export するか)を決めて `.env.example` の説明と合わせる | S |
 | 2026-12-07 | docs/references/android-layout/ | デザインから利用者向け 57 画面のレイアウト XML が届いたが、`android/` はまだ Compose の骨組みで Material・Flexbox の依存も無いため、アプリには入れずに参照として置いた。README が言う `画面一覧.md`(画面と XML の対応)が届いていない。Android Studio でのビルドも未確認(デザイン側の README による) | 本体で最初の画面(sd01)に着手する計画(ADR-0006 の行)で `android/app/src/main/res/` に重ね、依存を足してビルドを確かめる。`画面一覧.md` はデザイン側に頼む | M |
 | 2026-12-07 | ADR-0033 | 投稿に付けられる 4 枚に動画も含めるか、DM で送れる枚数の上限が未決定 | ADR-0016 の動画の長さ・容量の上限と一緒に班で決め、新しい ADR に書く | S |
+| 2026-12-07 | ADR-0033 | 写真・動画の 投稿ID と ダイレクトメッセージID は「どちらか片方だけ」が入るが、DB でそれを守る制約(CHECK など)が未決定。いいね・共有・通知の 投稿ID / イベントID も同じ | migrations の前に #33 で制約の付け方を決め、ER 図の「まだ決めていないこと」から外す | S |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
