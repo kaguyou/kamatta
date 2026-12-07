@@ -57,6 +57,8 @@
 | 2026-12-08 | Makefile(gen-docs)、ADR-0035 | 凍結したシーケンス図の写しが `make gen-docs` で上書きされうる。gen-docs は `SEQDIAG_PDF`(既定は修正版20 の PDF)があると `docs/references/seqdiag/` を作り直すが、その PDF に PR #60 のレビューの直しが入っているかは確かめていない | gen-docs から gen-seqdiag を外すか、PDF から作り直した写しと main の写しの差分が 0 になるのを確かめる。それまで、gen-docs の後に `git status` で seqdiag/ が変わっていないのを見る | M |
 | 2026-12-08 | docs/references/seqdiag/index.md、scripts/seqdiag/to_markdown.py | 写しの目次(機械生成)が「状態: 草案(図はまだ修正中)」のまま。生成元の文言は「確定(凍結。ADR-0035)」に直したが、元の PDF が手元に無く、作り直していない | 凍結版の PDF で `make gen-seqdiag` を回し、目次の文言が変わり、ほかの写しに差分が出ないのを確かめる(上の「gen-docs で上書きされうる」の行と一緒に) | S |
 | 2026-12-08 | ADR-0036、Supabase のダッシュボード | Data API(PostgREST)は使わないのに有効のまま。RLS で表は守っているが、口そのものを切る(二重の守り)かは決めていない | 本番 DB を用意する作業(#11)で、切るかどうかを決めて supabase.md に書く | S |
+| 2026-12-08 | ADR-0036、backend/migrations/ | RLS が守るのは表だけ。public に置いたビューは持ち主の権限で動いて RLS を通らず、`SECURITY DEFINER` の関数も Data API から呼べる。0001 にはどちらも無いので今は実害なし | ビューか関数を初めて足すマイグレーションで、扱い(ビューは `security_invoker`、関数は public に置かない、など)を決めて ADR に書き、lint で止める | S |
+| 2026-12-08 | scripts/lint-repo.sh(RLS の検査) | `CREATE UNLOGGED TABLE` / `CREATE TEMP TABLE` と、引用符で囲んだ表名は拾わず、RLS の書き忘れがあっても通る。0001 は該当しない | マイグレーションを流すテストを足すとき(sqlx と CI の Postgres)に、流した後の DB で「RLS が無効な表が 0」を見る検査に置き換える | S |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
