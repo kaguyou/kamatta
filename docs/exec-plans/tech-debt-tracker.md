@@ -61,3 +61,4 @@
 | 2026-12-05 | .github/workflows/claude.yml, claude-review.yml, doc-gardening.yml | Secrets に鍵が無く、@claude 連携・PR の自動レビュー・週 1 の文書点検が何もしなかった | 2026-12-05-PRの自動レビュー(`/install-github-app` で `CLAUDE_CODE_OAUTH_TOKEN` を登録) |
 | 2026-12-05 | .github/workflows/check.yml | CI に PlantUML が無く、クラス図の構文検査が飛んでいた | 2026-12-05-構造の手直し(版とハッシュを固定して jar を取得) |
 | 2026-12-02 | Makefile, scripts/lint-repo.sh | 技術スタック未定のため lint / test が暫定だった | 2026-12-02-プロジェクト初期設定(ADR-0003 でスタック決定、3 サブプロジェクトの本物の lint / test に置き換え) |
+| 2026-12-07 | docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md | App Store に公開しないため、iOS アプリを学生の iPhone へ配る手段が未定(ADR-0032) | 配布方法(有料登録して TestFlight 等 / PWA など)を決め、ADR に書く | H |

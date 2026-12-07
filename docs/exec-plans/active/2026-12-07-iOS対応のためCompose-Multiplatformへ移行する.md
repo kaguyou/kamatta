@@ -10,7 +10,7 @@
 ## 完了条件(チェックできる形で)
 - [ ] 共有モジュール(`commonMain`)に API クライアント(Ktor)とモデルがあり、Android と iOS の両方から使える
 - [ ] 共有の Compose 画面で API 生存確認(今の `MainActivity` 相当)が Android で動く
-- [ ] iOS ターゲットが Mac 上でビルドでき、同じ画面が出る(要確認: Mac を使える人)
+- [ ] iOS ターゲットが Mac 上でビルドでき、同じ画面が出る(要確認: Mac を使える人。配布方法は下の「要確認」)
 - [ ] 検査が全部通る: `make check`
 - [ ] 文書更新: AGENTS.md / ARCHITECTURE.md / android/AGENTS.md
 
@@ -32,8 +32,12 @@
 `make check` が通ること。Android エミュレータで生存確認画面が出ること。Mac 上で iOS シミュレータでも同じ画面が出ること。
 
 ## 要確認
-- Mac / Xcode を使える人はいるか(iOS ビルドと App Store 公開に必須)
-- Apple Developer Program への登録(App Store 公開に必須)
+- Mac / Xcode を使える人はいるか(iOS ビルドに必須)
+- **iOS アプリの配布方法が未定**(Issue #59 で「App Store には公開しない」と決まった)。
+  無料の Apple ID では実機に入れられるのは自分の端末のみで、署名は 7 日で切れる。
+  TestFlight・Ad Hoc 配布も有料の Apple Developer Program が要る。
+  学生の iPhone へ配る手段が無い場合、Compose Multiplatform で iOS を作っても利用者に届かない。
+  配布方法が決まるまで、手順 3 以降(iOS ターゲットの実装)には進まず、決まったら ADR を足す
 
 ## 振り返り(完了時に書く)
 - 見積りとの差:

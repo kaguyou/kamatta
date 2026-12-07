@@ -31,5 +31,8 @@ ADR-0006 で「画面はデザインから届いた View XML をそのまま使�
 - 良くなること: iPhone ユーザーも使える。画面を 1 回で作れる。骨組みの段階なので移行が安い
 - 引き受ける負債(tech-debt-tracker に転記): iOS ビルドは Linux の CI(`make check`)で検査できない
   (macOS ランナーを足すか、対象外にして記録する)。デザインが XML で届く限り、更新ごとに手で Compose へ写す
+- 未解決: **App Store には公開しない**(Issue #59 で確認)。無料の Apple ID では自分の端末にしか入れられず、
+  TestFlight・Ad Hoc も有料登録が要るため、学生の iPhone への配布手段が決まっていない。
+  決まるまで iOS ターゲットの実装には進まない。配布方法が決まったら、新しい ADR で本 ADR の前提を見直す
 - 変わる文書: `AGENTS.md`、`ARCHITECTURE.md`、`android/AGENTS.md`(移行の計画を実施する際に更新)、ADR-0006 の状態
 - 変わるコード: 本 ADR では変えない。移行は計画ファイルの手順で行う
