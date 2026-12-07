@@ -56,6 +56,7 @@
 | 2026-12-08 | backend/migrations/、.github/workflows/check.yml | マイグレーションを流す検査が `make check` に無い(sqlx も CI の Postgres もまだ入っていない)。0001 は手元の PostgreSQL 17 に流して ER 図と突き合わせただけ | infra に DB をつなぐ計画で sqlx を入れ、CI に Postgres のサービスを立てて、マイグレーションを流すテストを足す | M |
 | 2026-12-08 | Makefile(gen-docs)、ADR-0035 | 凍結したシーケンス図の写しが `make gen-docs` で上書きされうる。gen-docs は `SEQDIAG_PDF`(既定は修正版20 の PDF)があると `docs/references/seqdiag/` を作り直すが、その PDF に PR #60 のレビューの直しが入っているかは確かめていない | gen-docs から gen-seqdiag を外すか、PDF から作り直した写しと main の写しの差分が 0 になるのを確かめる。それまで、gen-docs の後に `git status` で seqdiag/ が変わっていないのを見る | M |
 | 2026-12-08 | docs/references/seqdiag/index.md、scripts/seqdiag/to_markdown.py | 写しの目次(機械生成)が「状態: 草案(図はまだ修正中)」のまま。生成元の文言は「確定(凍結。ADR-0035)」に直したが、元の PDF が手元に無く、作り直していない | 凍結版の PDF で `make gen-seqdiag` を回し、目次の文言が変わり、ほかの写しに差分が出ないのを確かめる(上の「gen-docs で上書きされうる」の行と一緒に) | S |
+| 2026-12-08 | ADR-0036、Supabase のダッシュボード | Data API(PostgREST)は使わないのに有効のまま。RLS で表は守っているが、口そのものを切る(二重の守り)かは決めていない | 本番 DB を用意する作業(#11)で、切るかどうかを決めて supabase.md に書く | S |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |

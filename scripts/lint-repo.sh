@@ -67,13 +67,15 @@ fi
 # マイグレーションで作った表は、**同じファイルの中で** RLS を有効にしてあること(ADR-0036)。
 # Supabase は public の表を Data API に出すので、忘れると URL と公開用の鍵だけで読み書きできる。
 # 後のファイルで有効にする形は、間のファイルまでしか流していない DB で表が公開されるので認めない
+# 表の名前は大文字小文字を区別せずに拾い、`(` が次の行にあっても拾う
 for f in backend/migrations/*.sql; do
   [ -f "$f" ] || continue
-  for t in $(sed -nE 's/^[[:space:]]*CREATE TABLE( IF NOT EXISTS)?[[:space:]]+(public\.)?([a-z_0-9]+)[[:space:]]*\(.*/\3/p' "$f"); do
-    grep -qE "^[[:space:]]*ALTER TABLE (public\.)?$t ENABLE ROW LEVEL SECURITY;" "$f" \
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    grep -qiE "^[[:space:]]*ALTER[[:space:]]+TABLE[[:space:]]+(public\.)?${t}[[:space:]]+ENABLE[[:space:]]+ROW[[:space:]]+LEVEL[[:space:]]+SECURITY[[:space:]]*;" "$f" \
       || fail "$f: 表 $t の RLS を同じファイルで有効にしていない。ALTER TABLE $t ENABLE ROW LEVEL SECURITY; を書く(ADR-0036)"
-  done
-  if grep -qi 'DISABLE ROW LEVEL SECURITY' "$f"; then fail "$f: RLS を無効にしている(ADR-0036)"; fi
+  done < <(sed -nE 's/^[[:space:]]*CREATE[[:space:]]+TABLE([[:space:]]+IF[[:space:]]+NOT[[:space:]]+EXISTS)?[[:space:]]+(public\.)?([A-Za-z_0-9]+).*/\3/Ip' "$f")
+  if grep -qiE 'DISABLE[[:space:]]+ROW[[:space:]]+LEVEL[[:space:]]+SECURITY' "$f"; then fail "$f: RLS を無効にしている(ADR-0036)"; fi
 done
 
 [ "$status" -eq 0 ] && echo "[lint] リポジトリ全体: 問題なし"
