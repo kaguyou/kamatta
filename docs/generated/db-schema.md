@@ -413,7 +413,8 @@ CREATE TABLE media_files (
     direct_message_id   BIGINT REFERENCES direct_messages (direct_message_id),
     file_url            VARCHAR(500) NOT NULL,
     sort_order          INTEGER NOT NULL,
-    -- 表示順の入れ替え(UPDATE)が途中の重複で落ちないように DEFERRABLE(文の終わりに検査)
+    -- 表示順の入れ替え(UPDATE)が途中の重複で落ちないように DEFERRABLE(文の終わりに検査)。
+    -- DEFERRABLE な重複禁止は ON CONFLICT の対象にできない。入れ直すときは DELETE してから INSERT する
     CONSTRAINT ak_media_files_post_order UNIQUE (post_id, sort_order) DEFERRABLE INITIALLY IMMEDIATE,
     CONSTRAINT ak_media_files_direct_message_order UNIQUE (direct_message_id, sort_order) DEFERRABLE INITIALLY IMMEDIATE,
     CONSTRAINT ck_media_files_owner CHECK (num_nonnulls(post_id, direct_message_id) = 1)
