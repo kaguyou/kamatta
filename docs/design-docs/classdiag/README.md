@@ -32,3 +32,8 @@ mkdir -p ~/.local/share/plantuml
 curl -sSL -o ~/.local/share/plantuml/plantuml.jar https://github.com/plantuml/plantuml/releases/download/v1.2026.10/plantuml-1.2026.10.jar   # CI と同じ版
 ```
 別の場所に置いたら `make gen-classdiag PLANTUML_JAR=<path>`。
+
+## 文字がつぶれるとき
+PlantUML は文字の幅を、SVG を作った環境のフォントで測って SVG に書き込む。日本語フォントの無い環境(CI のコンテナなど)で作ると、
+幅が狭く測られ、見る側で文字が詰まって重なる。`make lint-repo`(`scripts/check-svg-text.py`)がこれを見つけて落とす。
+落ちたら、日本語フォントのある環境(`fc-list :lang=ja` で 1 つ以上出る)で `make gen-classdiag` を回し直す。
