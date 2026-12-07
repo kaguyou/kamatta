@@ -44,6 +44,7 @@
 | 2026-12-07 | ADR-0030 | 中止は図(修正版20)・classdiag・ER 図に入った。参加者がいる開催前イベントを中止せずに削除できるか(sd40 は削除時に中止を通知するまま)、管理者による削除・退会時の削除の扱いが未決定 | 班で決めたら新しい ADR に書き、sd40・sd23・sd26 を直す | M |
 | 2026-12-07 | backend/src/entry/mod.rs | `PORT` が数字として読めないとき、黙って 8080 で待ち受ける(ADR-0002 の「黙って成功しない」と逆) | 設定の読み込みを足す計画(DB の接続文字列を読むとき)で、読めない値は起動時にエラーにする | S |
 | 2026-12-07 | .env.example、Makefile、admin-web/vite.config.ts | `.env` を読むしくみが無い。backend も Vite の設定も、シェルで export した環境変数しか見ない。`.env.example` を写して `.env` を作っても効かない | DB を足す計画で、読み込み方(`make run-*` で読ませるか、各自 export するか)を決めて `.env.example` の説明と合わせる | S |
+| 2026-12-07 | docs/references/android-layout/ | デザインから利用者向け 57 画面のレイアウト XML が届いたが、`android/` はまだ Compose の骨組みで Material・Flexbox の依存も無いため、アプリには入れずに参照として置いた。README が言う `画面一覧.md`(画面と XML の対応)が届いていない。Android Studio でのビルドも未確認(デザイン側の README による) | 本体で最初の画面(sd01)に着手する計画(ADR-0006 の行)で `android/app/src/main/res/` に重ね、依存を足してビルドを確かめる。`画面一覧.md` はデザイン側に頼む | M |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
