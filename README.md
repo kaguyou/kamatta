@@ -44,7 +44,7 @@ make lint-repo                        # 文書だけの変更なら、これが�
 
 ## 読む順番
 AI エージェントも人も [AGENTS.md](AGENTS.md) から。地図は [ARCHITECTURE.md](ARCHITECTURE.md)、
-画面の挙動は [docs/references/seqdiag/](docs/references/seqdiag/index.md)(シーケンス図 42 枚の写し、修正中)。
+画面の挙動は [docs/references/seqdiag/](docs/references/seqdiag/index.md)(シーケンス図 42 枚の写し。2026-12-08 に凍結、ADR-0035)。
 
 ## 構成
 ```
