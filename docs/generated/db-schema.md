@@ -12,6 +12,7 @@
 --   TIMESTAMP          → TIMESTAMPTZ
 --   それ以外の INT     → INTEGER(状態・種類・件数・表示順など)
 -- 既定値は 削除フラグ = false、件数 = 0、既読 = false だけ。日時に既定値は付けない(時刻は app から渡す: ARCHITECTURE.md §5)。
+-- 末尾で全表の RLS を有効にしている(ポリシーなし。ADR-0036)。
 -- 制約の名前: ak_ = 重複禁止(ER 図の名前のまま)、ck_ = CHECK(ADR-0034)、idx_ = 外部キーの列の索引。
 -- 状態の番号は ER 図に無いので、並び順で仮に決めた(イベント 1=開催予定 2=中止、イベント参加 1=参加 2=取消)。#34 で値の一覧が決まったら合わせる。
 
@@ -522,5 +523,49 @@ CREATE TABLE congestion_statuses (
 );
 COMMENT ON TABLE congestion_statuses IS '混雑度状況';
 CREATE INDEX idx_congestion_statuses_user_id ON congestion_statuses (user_id);
+
+-- === 行レベルセキュリティ(RLS) ===================================================
+-- 全表で有効にし、ポリシーは置かない(ADR-0036)。Supabase は public の表を Data API に出すので、
+-- こうしておくと URL と公開用の鍵だけでは 1 行も読み書きできない。
+-- backend は表の持ち主として直接つなぐので、RLS の影響を受けない(FORCE は付けない)。
+-- 表を足すときは、同じマイグレーションの中でその表にもこの 1 行を書く(scripts/lint-repo.sh が見る)。
+ALTER TABLE google_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auto_login_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_operation_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_operation_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_operation_permission_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE request_approvals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE classes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_notification_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notification_type_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE follows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE search_histories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_schedules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE direct_message_rooms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE direct_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE buildings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE floors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE facilities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE poll_options ENABLE ROW LEVEL SECURITY;
+ALTER TABLE poll_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_participations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_announcements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_questions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE media_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE likes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE shares ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE post_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE question_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE facility_use_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE congestion_statuses ENABLE ROW LEVEL SECURITY;
 ```
 

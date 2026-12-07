@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # リポジトリ全体の lint(言語ごとの lint は Makefile の lint-backend / lint-admin-web / lint-android)。
-# 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無。
+# 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無、マイグレーションの表の RLS。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
@@ -62,6 +62,15 @@ if [ -f "$PLANTUML_JAR" ]; then
     || fail "docs/design-docs/classdiag/*.puml: PlantUML の構文エラー(java -jar $PLANTUML_JAR -checkonly で確認)"
 else
   echo "WARNING: PlantUML が無いのでクラス図の構文を検査しない(docs/design-docs/classdiag/README.md)" >&2
+fi
+
+# マイグレーションで作った表は、どこかのマイグレーションで RLS を有効にしてあること(ADR-0036)。
+# Supabase は public の表を Data API に出すので、忘れると URL と公開用の鍵だけで読み書きできる
+if ls backend/migrations/*.sql >/dev/null 2>&1; then
+  for t in $(cat backend/migrations/*.sql | sed -n 's/^CREATE TABLE \([a-z_0-9]*\) (.*/\1/p'); do
+    cat backend/migrations/*.sql | grep -q "^ALTER TABLE $t ENABLE ROW LEVEL SECURITY;" \
+      || fail "backend/migrations: 表 $t の RLS が有効になっていない。ALTER TABLE $t ENABLE ROW LEVEL SECURITY; を書く(ADR-0036)"
+  done
 fi
 
 [ "$status" -eq 0 ] && echo "[lint] リポジトリ全体: 問題なし"
