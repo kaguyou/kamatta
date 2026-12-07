@@ -26,7 +26,7 @@
 | `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`) | ADR は追記のみ(過去を書き換えない) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
 | `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態) | 仕様変更時 |
-| `docs/references/` | 要件定義書の写し、シーケンス図 42 枚の写し(`seqdiag/`、**機械生成**) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
+| `docs/references/` | 要件定義書の写し、シーケンス図 42 枚の写し(`seqdiag/`、**機械生成**)、デザインから届いた Android のレイアウト XML(`android-layout/`、手で直さない) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
 | `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |

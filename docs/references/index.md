@@ -8,6 +8,7 @@
 | [deploy-cloud-run.md](deploy-cloud-run.md) | GCP 側の準備手順(Artifact Registry、WIF、Secret Manager、OAuth クライアント) | 手順が変わったら直す |
 | [supabase.md](supabase.md) | Supabase の接続の癖(pooler の選び方)、ストレージ、無料枠 | 癖を見つけたら追記 |
 | [seqdiag/index.md](seqdiag/index.md) | 画面ごとのシーケンス図 42 枚を markdown 化したもの。**仕様の正はこれ**(修正中だが要件定義書より新しい) | `make gen-seqdiag SEQDIAG_PDF=<PDF>` |
+| [android-layout/README.md](android-layout/README.md) | デザイン側から届いた Android のレイアウト XML(2026-12-07 版、利用者向け 57 画面。`app/src/main/res/` の形のまま)。届いたまま置いた | 新しい版が届いたら上書きする。**手で直さない**(直したい点はデザイン側に戻す。ADR-0006) |
 
 ## 読み方
 - 優先順位: シーケンス図 > 要件定義書。食い違ったら図を取る。図にも無いことは質問して止まる(AGENTS.md §8)
