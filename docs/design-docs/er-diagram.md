@@ -16,7 +16,8 @@
 | ADR-0025 申込締切 | `イベント.申込締切` は NULL 可。空なら開始日時まで受け付ける(保存時に開始日時を入れない。開始日時を変えても締切がずれない) |
 | ADR-0029 予定のカテゴリ | `ユーザー予定.カテゴリ` を 1〜6 に制限 |
 | ADR-0030 イベントの中止 | `イベント` に 状態・中止理由・中止日時 を追加 |
-| ADR-0031 再参加 | `イベント参加` の主キーはそのまま。状態は 参加・取消 |
+| ADR-0009 取り消し・解除は物理削除 | `いいね`・`共有`・`フォロー` から 削除フラグ・削除日時 を外した(取り消しは DELETE。代替キーで再いいねが弾かれないように) |
+| ADR-0031 再参加 | `イベント参加` の主キーはそのまま。状態は 参加・取消。参加者・参加人数を数えるときは状態が参加の行だけ |
 
 ## 図
 実線 = 識別関係(親のキーが子の主キーに入る)、点線 = 非識別関係。表の中身(型・NULL)は下の「表の定義」に書いた。
@@ -124,8 +125,6 @@ erDiagram
         INT followee_id PK,FK "フォローされる人ID"
         INT follower_id PK,FK "フォローする人ID"
         TIMESTAMP followed_at "フォロー日時"
-        BOOLEAN is_deleted "削除フラグ"
-        TIMESTAMP deleted_at "削除日時"
     }
     notifications["通知"] {
         INT notification_id PK "通知ID"
@@ -215,8 +214,6 @@ erDiagram
         INT post_id FK "投稿ID"
         INT event_id FK "イベントID"
         TIMESTAMP liked_at "日時"
-        BOOLEAN is_deleted "削除フラグ"
-        TIMESTAMP deleted_at "削除日時"
     }
     shares["共有"] {
         INT share_id PK "共有ID"
@@ -224,8 +221,6 @@ erDiagram
         INT post_id FK "投稿ID"
         INT event_id FK "イベントID"
         TIMESTAMP shared_at "日時"
-        BOOLEAN is_deleted "削除フラグ"
-        TIMESTAMP deleted_at "削除日時"
     }
     reports["通報"] {
         INT report_id PK "通報ID"
@@ -528,8 +523,6 @@ erDiagram
 | フォローされる人ID | `followee_id` | INT | 不可 | PK FK→ユーザー |
 | フォローする人ID | `follower_id` | INT | 不可 | PK FK→ユーザー |
 | フォロー日時 | `followed_at` | TIMESTAMP | 不可 |  |
-| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
-| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
 ### 通知(`notifications`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -639,8 +632,6 @@ erDiagram
 | 投稿ID | `post_id` | INT | 可 | FK→投稿 |
 | イベントID | `event_id` | INT | 可 | FK→イベント |
 | 日時 | `liked_at` | TIMESTAMP | 不可 |  |
-| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
-| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
 ### 共有(`shares`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -650,8 +641,6 @@ erDiagram
 | 投稿ID | `post_id` | INT | 可 | FK→投稿 |
 | イベントID | `event_id` | INT | 可 | FK→イベント |
 | 日時 | `shared_at` | TIMESTAMP | 不可 |  |
-| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
-| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
 ### 通報(`reports`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -817,6 +806,5 @@ erDiagram
 - 片方だけ値が入る外部キー(いいね・共有・通知の 投稿ID / イベントID)、DM ルームの重複、管理者メールの重複の制約(#33)
 - 自動ログイントークンの有効期限・ハッシュで持つか、権限申請の対象管理者ID(#34・ADR-0010)
 - プッシュ通知の端末トークンの持ち方(#29・ADR-0019)
-- 参加者・参加人数を数えるときは `イベント参加.状態 = 参加` の行だけ(取消の行は残る。ADR-0031)
 - 再参加で上書きするときの `イベント参加.申請日時` と削除フラグの扱い(ADR-0031)
 - 教職員のカレッジ欄・所属・担当欄(ADR-0026)

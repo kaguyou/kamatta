@@ -92,8 +92,6 @@ hide empty methods
   }
   class "フォロー" as E14 {
     - フォロー日時 : Date
-    - 削除フラグ : boolean
-    - 削除日時 : Date
   }
   class "通知" as E15 {
     - 種類 : int
@@ -160,8 +158,6 @@ hide empty methods
   }
   abstract class "リアクション" as E25 {
     - 日時 : Date
-    - 削除フラグ : boolean
-    - 削除日時 : Date
   }
   class "いいね" as E26 {
   }
