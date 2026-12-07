@@ -55,6 +55,7 @@
 | 2026-12-08 | backend/migrations/0001_init.sql、docs/references/supabase.md | 「RLS は使わない」方針のまま表を作ると、Supabase の Data API(PostgREST)から publishable key だけで全表を読み書きできる。鍵をアプリに配らなくても、URL と鍵が漏れれば backend を通らずに触れる。Supabase の診断でも重大として出る | **本番に適用する前に** 決める: 全表で RLS を有効にしてポリシーを置かない(backend の接続は RLS を通らないので影響なし)か、Data API を切るか。決めたら ADR に書き、supabase.md を直す | L |
 | 2026-12-08 | backend/migrations/0001_init.sql | イベントの状態(1=開催予定 2=中止)とイベント参加の状態(1=参加 2=取消)の番号は、ER 図に無いので並び順で仮に決めた。ほかの状態・種類・権限・公開範囲・混雑度・通報理由は値が未定で CHECK を付けていない | #34 で値の一覧を決めたら ER 図に書き、次の番号のマイグレーションで CHECK を合わせる | M |
 | 2026-12-08 | backend/migrations/、.github/workflows/check.yml | マイグレーションを流す検査が `make check` に無い(sqlx も CI の Postgres もまだ入っていない)。0001 は手元の PostgreSQL 17 に流して ER 図と突き合わせただけ | infra に DB をつなぐ計画で sqlx を入れ、CI に Postgres のサービスを立てて、マイグレーションを流すテストを足す | M |
+| 2026-12-08 | Makefile(gen-docs)、ADR-0035 | 凍結したシーケンス図の写しが `make gen-docs` で上書きされうる。gen-docs は `SEQDIAG_PDF`(既定は修正版20 の PDF)があると `docs/references/seqdiag/` を作り直すが、その PDF に PR #60 のレビューの直しが入っているかは確かめていない | gen-docs から gen-seqdiag を外すか、PDF から作り直した写しと main の写しの差分が 0 になるのを確かめる。それまで、gen-docs の後に `git status` で seqdiag/ が変わっていないのを見る | M |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
