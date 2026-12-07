@@ -1,7 +1,7 @@
 # ER 図
 
 学内SNS(kamatta)のデータベースの論理設計。**ここが正**(元: 学内SNS_ER図_v7.asta の仕様 `er_spec`)。
-2026-12-07 に、シーケンス図 修正版20 と ADR-0017〜0031 の決定を入れて作り直した。
+2026-12-07 に、シーケンス図 修正版20 と ADR-0017〜0031・0033 の決定を入れて作り直した。
 実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
 
 ## この版で入れた決定
@@ -17,6 +17,7 @@
 | ADR-0029 予定のカテゴリ | `ユーザー予定.カテゴリ` を 1〜6 に制限 |
 | ADR-0030 イベントの中止 | `イベント` に 状態・中止理由・中止日時 を追加 |
 | ADR-0009 取り消し・解除は物理削除 | `いいね`・`共有`・`フォロー` から 削除フラグ・削除日時 を外した(取り消しは DELETE。代替キーで再いいねが弾かれないように) |
+| ADR-0033 多重度の直し | `質問通報` を追加(通報された質問・回答の質問ID)。Googleアカウントにユーザーがいなくてもよい(管理者だけのアカウント)。写真・動画は投稿か DM のどちらか片方に属し、投稿 1 つに 4 枚まで |
 | ADR-0031 再参加 | `イベント参加` の主キーはそのまま。状態は 参加・取消。参加者・参加人数を数えるときは状態が参加の行だけ |
 
 ## 図
@@ -243,6 +244,10 @@ erDiagram
         INT report_id PK,FK "通報ID"
         INT reported_user_id FK "通報されたユーザーID"
     }
+    question_reports["質問通報"] {
+        INT report_id PK,FK "通報ID"
+        INT question_id FK "質問ID"
+    }
     events["イベント"] {
         INT event_id PK "イベントID"
         INT organizer_id FK "主催者ID"
@@ -331,7 +336,7 @@ erDiagram
         VARCHAR(100) name "名称"
         INT kind "種類"
     }
-    google_accounts ||..|{ users : "GoogleアカウントID"
+    google_accounts ||..o{ users : "GoogleアカウントID"
     google_accounts |o..o| admins : "GoogleアカウントID"
     users |o..o{ auto_login_tokens : "ユーザーID"
     admins |o..o{ auto_login_tokens : "管理者ID"
@@ -373,6 +378,7 @@ erDiagram
     posts ||..o{ post_reports : "投稿ID"
     events ||..o{ event_reports : "イベントID"
     users ||..o{ user_reports : "通報されたユーザーID"
+    event_questions ||..o{ question_reports : "質問ID"
     users ||..o{ events : "主催者ID"
     facilities ||..o{ events : "施設ID"
     events ||--o{ event_participations : "イベントID"
@@ -391,6 +397,7 @@ erDiagram
     reports ||--o| post_reports : "サブタイプ"
     reports ||--o| event_reports : "サブタイプ"
     reports ||--o| user_reports : "サブタイプ"
+    reports ||--o| question_reports : "サブタイプ"
 ```
 
 ## 表の定義
@@ -677,6 +684,14 @@ erDiagram
 | 通報ID | `report_id` | INT | 不可 | PK FK→通報 |
 | 通報されたユーザーID | `reported_user_id` | INT | 不可 | FK→ユーザー |
 
+### 質問通報(`question_reports`)
+通報 のサブタイプ(主キーは 通報 と同じ)。
+
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 通報ID | `report_id` | INT | 不可 | PK FK→通報 |
+| 質問ID | `question_id` | INT | 不可 | FK→イベント質問 |
+
 ### イベント(`events`)
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
@@ -803,8 +818,9 @@ erDiagram
 | イベント参加 | 状態 | 参加・取消 | ADR-0014・ADR-0031 |
 
 ## まだ決めていないこと
-- 片方だけ値が入る外部キー(いいね・共有・通知の 投稿ID / イベントID)、DM ルームの重複、管理者メールの重複の制約(#33)
+- 片方だけ値が入る外部キー(いいね・共有・通知の 投稿ID / イベントID、写真・動画の 投稿ID / ダイレクトメッセージID)、DM ルームの重複、管理者メールの重複の制約(#33)
 - 自動ログイントークンの有効期限・ハッシュで持つか、権限申請の対象管理者ID(#34・ADR-0010)
 - プッシュ通知の端末トークンの持ち方(#29・ADR-0019)
 - 再参加で上書きするときの `イベント参加.申請日時` と削除フラグの扱い(ADR-0031)
+- 投稿の 4 枚に動画も含めるか、DM で送れる枚数(ADR-0033・ADR-0016)
 - 教職員のカレッジ欄・所属・担当欄(ADR-0026)

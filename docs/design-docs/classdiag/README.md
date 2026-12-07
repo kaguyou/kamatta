@@ -8,7 +8,7 @@
 
 | ファイル | 中身 | 実装での対応 |
 |---|---|---|
-| [entities.puml](entities.puml) | エンティティ 40(継承 4 系統、関連の多重度とロール名、値の意味のメモ) | `backend/src/domain/` の struct と `backend/migrations/` のテーブル(表の定義は [ER 図](../er-diagram.md)) |
+| [entities.puml](entities.puml) | エンティティ 41(継承 4 系統、関連の多重度とロール名、値の意味のメモ) | `backend/src/domain/` の struct と `backend/migrations/` のテーブル(表の定義は [ER 図](../er-diagram.md)) |
 | [dm.puml](dm.puml) | DM 32(データ管理)と、DM → エンティティの依存(ADR-0015) | `backend/src/domain/` の trait + `backend/src/infra/` の sqlx 実装 |
 | [ctl-user.puml](ctl-user.puml) | 利用者向け ctl 23 + 共通 2 + 定期実行 1、ctl → DM の関連(ADR-0015) | `backend/src/app/`。public メソッド 1 本 = API 1 本 |
 | [ctl-admin.puml](ctl-admin.puml) | 管理者向け ctl 15 | 同上 |
