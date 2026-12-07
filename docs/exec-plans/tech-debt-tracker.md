@@ -50,13 +50,13 @@
 | 2026-12-07 | .env.example、Makefile、admin-web/vite.config.ts | `.env` を読むしくみが無い。backend も Vite の設定も、シェルで export した環境変数しか見ない。`.env.example` を写して `.env` を作っても効かない | DB を足す計画で、読み込み方(`make run-*` で読ませるか、各自 export するか)を決めて `.env.example` の説明と合わせる | S |
 | 2026-12-07 | docs/generated/classdiag/dm.svg | 手元の PlantUML で `make gen-classdiag` を回すと、`dm.svg` だけコミット済みのものと差が出る(puml が新しいのか、PlantUML の版の差かは未確認) | クラス図を次に直すとき(#27)に、CI と同じ版(1.2026.10)で作り直してコミットする | S |
 | 2026-12-07 | docs/references/seqdiag/sd31 | 図(修正版19)の sd31 手順 17 の条件が「@neec.ac.jp以外」のまま。管理者も `g.neec.ac.jp` で判定すると決めている(ADR-0008) | 元の図を直して次の修正版で写し直す | S |
+| 2026-12-07 | docs/references/android-layout/ | デザインから利用者向け 57 画面のレイアウト XML が届いたが、`android/` はまだ Compose の骨組みで Material・Flexbox の依存も無いため、アプリには入れずに参照として置いた。README が言う `画面一覧.md`(画面と XML の対応)が届いていない。Android Studio でのビルドも未確認(デザイン側の README による) | 本体で最初の画面(sd01)に着手する計画(ADR-0006 の行)で `android/app/src/main/res/` に重ね、依存を足してビルドを確かめる。`画面一覧.md` はデザイン側に頼む | M |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
 |---|---|---|---|
 | 2026-12-07 | ADR-0026 / ADR-0028 | ADR-0026(教職員バッジ)が「提案」のまま、ADR-0028 は main に「物理削除の提案」が残り、Issue #32 の結論(UPDATE のまま・再参加は上書き)と食い違っていた | 2026-12-07-文書どうしの食い違いを直す(ADR-0026 を採用に。ADR-0028 を却下にし、Issue #32 の結論を ADR-0031 に書いた) |
 | 2026-12-07 | scripts/check-deps.sh | `use` 行だけを見ていて、関数の中の `crate::infra::X`、`pub use`、複数行の `use` を見逃していた | 2026-12-07-検査としくみの穴を直す(`use` 文を `;` までつないで見る。`crate::<層>` のフルパスも見る) |
-| 2026-12-07 | docs/references/android-layout/ | デザインから利用者向け 57 画面のレイアウト XML が届いたが、`android/` はまだ Compose の骨組みで Material・Flexbox の依存も無いため、アプリには入れずに参照として置いた。README が言う `画面一覧.md`(画面と XML の対応)が届いていない。Android Studio でのビルドも未確認(デザイン側の README による) | 本体で最初の画面(sd01)に着手する計画(ADR-0006 の行)で `android/app/src/main/res/` に重ね、依存を足してビルドを確かめる。`画面一覧.md` はデザイン側に頼む | M |
 | 2026-12-06 | ADR-0021 | エンティティ名「イベント参加申請」を「イベント参加」に変えるかが未決定だった | ADR-0024 で「変える」と決定(Issue #43)。図の名前の直しは未返済の ADR-0024 の行 |
 | 2026-12-05 | .github/workflows/claude.yml, claude-review.yml, doc-gardening.yml | Secrets に鍵が無く、@claude 連携・PR の自動レビュー・週 1 の文書点検が何もしなかった | 2026-12-05-PRの自動レビュー(`/install-github-app` で `CLAUDE_CODE_OAUTH_TOKEN` を登録) |
 | 2026-12-05 | .github/workflows/check.yml | CI に PlantUML が無く、クラス図の構文検査が飛んでいた | 2026-12-05-構造の手直し(版とハッシュを固定して jar を取得) |
