@@ -1,307 +1,329 @@
 @startuml ctl-user
-' コントロールレイヤ(利用者向け sd01〜23 + 共通 sd39〜41)。2026-12-03 の詳細クラス図 PNG から写した。
-' ctl → DM の依存は PNG の線が追えないため、シーケンス図の写し(docs/references/seqdiag/)で各 ctl が呼ぶ DM から復元した。
-' 1 ctl = backend/src/app の 1 モジュール、public メソッド 1 本 = API エンドポイント 1 本。
-title コントロールレイヤ(利用者向け 23 + 共通 2)
+' コントロールレイヤ(利用者向け sd01〜23、共通 sd39〜41、定期実行 sd42)。
+' 2026-12-07 にシーケンス図 修正版20 と ADR-0015〜0031 の決定から作り直した(元: 詳細クラス図 v11 の仕様)。
+' ctl → DM は関連(実線矢印。ADR-0015)。1 ctl = backend/src/app の 1 モジュール、public メソッド 1 本 = API 1 本。
+title コントロールレイヤ(利用者向け・共通・定期実行)(26 クラス)
 skinparam classAttributeIconSize 0
 hide circle
 hide empty fields
 hide <<DM>> members
-hide <<external>> circle
+hide <<external>> members
 left to right direction
 
-class "ログイン画面ctl" as LoginCtl {
-  + ログイン状態を確認する() : void
-  + ログインする() : void
-  - IDトークンを検証する() : void
+class "ログイン画面ctl" as C01 {
+  + ログイン状態を確認する()
+  + ログインする(IDトークン : String)
+  - IDトークンを検証する(署名 : String, 有効期限 : String, 発行先 : String)
 }
-class "アカウント新規登録画面ctl" as RegisterCtl {
-  + 登録できるか確認する() : void
-  - IDトークンを検証する() : void
-  + アカウントを登録する() : void
-  + 選んだ方法で登録する(選択 : String) : void
+class "アカウント新規登録画面ctl" as C02 {
+  + 登録できるか確認する(IDトークン : String)
+  - IDトークンを検証する(署名 : String, 有効期限 : String, 発行先 : String)
+  - メールアドレスの@より前が学籍番号の形なら学生として学籍番号を取り出し、それ以外は教職員とする()
+  + アカウントを登録する()
+  + 選んだ方法で登録する(選択 : String)
 }
-class "タイムライン画面ctl" as TimelineCtl {
-  + 投稿一覧を取得する(絞り込み条件 : String) : void
-  + フォロー中の投稿を取得する() : void
+class "タイムライン画面ctl" as C03 {
+  + 投稿一覧を取得する(絞り込み条件 : String)
+  + フォロー中の投稿を取得する()
 }
-class "投稿作成画面ctl" as PostCreateCtl {
-  + 下書き一覧を取得する() : void
-  + 投稿する(投稿ID : int, 本文 : String, 写真・動画 : byte[], 公開範囲 : String, 場所 : String, アンケート : String) : void
-  + 下書きを保存する(入力内容 : String) : void
+class "投稿作成画面ctl" as C04 {
+  + 下書き一覧を取得する()
+  + アップロード先を発行する(ファイルの種類 : String, 件数 : String, 容量 : String)
+  - 種類・件数・容量を確認する()
+  + 投稿する(投稿ID : int, 本文 : String, 保存先一覧 : String, 公開範囲 : String, 場所 : String, アンケート : String)
+  + 下書きを保存する(入力内容 : String)
 }
-class "投稿詳細画面ctl" as PostDetailCtl {
-  + 投稿詳細を取得する(投稿ID : int) : void
-  + コメントを登録する(投稿ID : int, 本文 : String) : void
+class "投稿詳細画面ctl" as C05 {
+  + 投稿詳細を取得する(投稿ID : int)
+  + コメントを登録する(投稿ID : int, 本文 : String)
 }
-class "通報画面ctl" as ReportCtl {
-  + 通報する対象を取得する() : void
-  + 通報を登録する(対象の種類 : String, 対象ID : int, 理由 : String, 詳細 : String) : void
+class "通報画面ctl" as C06 {
+  + 通報する対象を取得する()
+  + 通報を登録する(対象の種類 : String, 対象ID : int, 理由 : String, 詳細 : String)
 }
-class "イベント一覧画面ctl" as EventListCtl {
-  + イベント一覧を取得する(絞り込み条件 : String, 並び順 : String) : void
-  + 参加中のイベントを取得する() : void
-  + いいねを切り替える(イベントID : int) : void
-  + 共有を切り替える(イベントID : int) : void
+class "イベント一覧画面ctl" as C07 {
+  + イベント一覧を取得する(絞り込み条件 : String, 並び順 : String)
+  + 参加中のイベントを取得する()
+  + いいねを切り替える(イベントID : int)
+  + 共有を切り替える(イベントID : int)
 }
-class "イベント詳細画面ctl" as EventDetailCtl {
-  + イベント詳細を取得する(イベントID : int) : void
-  + 参加を申請する(イベントID : int) : void
-  + 参加希望を登録する(イベントID : int) : void
-  + 参加申請を取り消す(イベントID : int) : void
-  + イベントチャットに送信する(イベントID : int, 本文 : String) : void
+class "イベント詳細画面ctl" as C08 {
+  + イベント詳細を取得する(イベントID : int)
+  + 参加を登録する(イベントID : int)
+  + 参加を取り消す(イベントID : int)
+  + お知らせを投稿する(イベントID : int, 本文 : String)
+  + 質問を投稿する(イベントID : int, 本文 : String)
+  + 返信する(質問ID : int, 本文 : String)
+  + 質問・回答を削除する(質問ID : int)
+  + イベントを中止する(イベントID : int, 中止理由 : String)
 }
-class "イベント投稿・編集画面ctl" as EventEditCtl {
-  + 入力に必要な情報を取得する(イベントID : int) : void
-  + イベントを登録・更新する(イベントID : int, 入力内容 : String) : void
+class "イベント投稿・編集画面ctl" as C09 {
+  + 入力に必要な情報を取得する(イベントID : int)
+  + アップロード先を発行する(画像の種類 : String, 容量 : String)
+  - 種類・容量を確認する()
+  + イベントを登録・更新する(イベントID : int, 入力内容 : String, カバー画像の保存先 : String)
+  - 申込締切が空なら開始日時にし、主催者の表示名が空なら自分の名前にする()
+  - 必須の項目と日時の条件（終了が開始より後、開場時刻と申込締切が開始より前）を確認する()
 }
-class "絞り込み画面ctl" as FilterCtl {
-  + 絞り込みの選択肢を取得する() : void
-  + 該当する件数を取得する(呼び出し元 : String, 条件 : String) : void
+class "絞り込み画面ctl" as C10 {
+  + 絞り込みの選択肢を取得する()
+  + 該当する件数を取得する(呼び出し元 : String, 条件 : String)
 }
-class "カレンダー画面ctl" as CalendarCtl {
-  + 個人カレンダーの予定を取得する(期間 : Date) : void
-  + 全体カレンダーの予定を取得する(期間 : Date) : void
-  + 予定を取得する(期間 : Date) : void
-  + 予定を削除する(予定ID : int) : void
+class "カレンダー画面ctl" as C11 {
+  + 個人カレンダーの予定を取得する(期間 : Date)
+  + 全体カレンダーの予定を取得する(期間 : Date)
+  + 予定を取得する(期間 : Date)
+  + 予定を削除する(予定ID : int)
 }
-class "予定の追加・編集画面ctl" as ScheduleEditCtl {
-  + 予定を取得する(予定ID : int) : void
-  + 予定を登録・更新する(予定ID : int, 入力内容 : String) : void
+class "予定の追加・編集画面ctl" as C12 {
+  + 予定を取得する(予定ID : int)
+  + 予定を登録・更新する(予定ID : int, 入力内容 : String)
+  - カテゴリが6つのどれかか確認する()
 }
-class "学内マップ画面ctl" as MapCtl {
-  + 主要施設を取得する() : void
-  + 建物の情報を取得する(建物ID : int) : void
-  + 混雑状況の選択を切り替える(共有施設ID : int, 状況 : String) : void
-  + その階のイベント・施設使用状況を取得する(建物ID : int, 階 : String) : void
+class "学内マップ画面ctl" as C13 {
+  + 主要施設を取得する()
+  + 建物の情報を取得する(建物ID : int)
+  + 混雑状況の選択を切り替える(共有施設ID : int, 状況 : String)
+  + その階のイベント・施設利用予定を取得する(建物ID : int, 階 : String)
 }
-class "施設の投稿画面ctl" as FacilityPostCtl {
-  + 選べる場所を取得する() : void
-  + 階を取得する(建物ID : int) : void
-  + 施設使用状況を登録する(場所 : String, 日付 : Date, 利用時間 : String, ひとこと : String) : void
+class "施設の投稿画面ctl" as C14 {
+  + 選べる場所を取得する()
+  + 階を取得する(建物ID : int)
+  + 施設利用予定を登録する(場所 : String, 日付 : Date, 利用時間 : String, ひとこと : String)
 }
-class "検索画面ctl" as SearchCtl {
-  + 検索前に表示する情報を取得する() : void
-  + 検索する(キーワード : String, 並び順 : String, タブ : String) : void
+class "検索画面ctl" as C15 {
+  + 検索前に表示する情報を取得する()
+  + 検索する(キーワード : String, 並び順 : String, タブ : String)
 }
-class "通知画面ctl" as NotificationCtl {
-  + 通知一覧を取得する() : void
+class "通知画面ctl" as C16 {
+  + 通知一覧を取得する()
 }
-class "DM一覧画面ctl" as DmListCtl {
-  + メッセージルーム一覧を取得する() : void
+class "DM一覧画面ctl" as C17 {
+  + ダイレクトメッセージルーム一覧を取得する()
 }
-class "DMトーク画面ctl" as DmTalkCtl {
-  + メッセージを取得する() : void
-  + メッセージを送信する(メッセージルームID : int, 本文 : String, 画像 : byte[]) : void
+class "DMトーク画面ctl" as C18 {
+  + メッセージを取得する()
+  + アップロード先を発行する(画像の種類 : String, 容量 : String)
+  - 種類・件数・容量を確認する()
+  + メッセージを送信する(ダイレクトメッセージルームID : int, 本文 : String, 画像の保存先 : String)
 }
-class "プロフィール画面ctl" as ProfileCtl {
-  + 自分のプロフィールを取得する() : void
-  + 自分のイベントを取得する() : void
-  + 共有した投稿を取得する() : void
-  + 投稿を更新する(投稿ID : int, 本文 : String) : void
-  + 固定を切り替える(投稿ID : int) : void
+class "プロフィール画面ctl" as C19 {
+  + 自分のプロフィールを取得する()
+  + 自分のイベントを取得する()
+  + 共有した投稿を取得する()
+  + 投稿を更新する(投稿ID : int, 本文 : String)
+  + 固定を切り替える(投稿ID : int)
 }
-class "プロフィール編集画面ctl" as ProfileEditCtl {
-  + 編集する情報を取得する() : void
-  + プロフィールを更新する(名前 : String, クラス : String, 自己紹介 : String, 画像 : byte[]) : void
+class "プロフィール編集画面ctl" as C20 {
+  + 編集する情報を取得する()
+  + アップロード先を発行する(画像の種類 : String, 容量 : String)
+  - 種類・件数・容量を確認する()
+  + プロフィールを更新する(名前 : String, クラス : String, 自己紹介 : String, 画像の保存先 : String)
 }
-class "フォロー一覧画面ctl" as FollowListCtl {
-  + フォロー中・フォロワーを取得する(ユーザーID : int, 絞り込み条件 : String, タブ : String) : void
-  + ユーザーを探す(名前 : String) : void
-  + フォローを切り替える(ユーザーID : int) : void
+class "フォロー一覧画面ctl" as C21 {
+  + フォロー中・フォロワーを取得する(ユーザーID : int, 絞り込み条件 : String, タブ : String)
+  + ユーザーを探す(名前 : String)
+  + フォローを切り替える(ユーザーID : int)
 }
-class "ユーザープロフィール画面ctl" as UserProfileCtl {
-  + ユーザーのプロフィールを取得する(ユーザーID : int) : void
-  + そのユーザーのイベントを取得する(ユーザーID : int) : void
-  + フォローを切り替える(ユーザーID : int) : void
-  + 通知のオン・オフを切り替える(ユーザーID : int) : void
+class "ユーザープロフィール画面ctl" as C22 {
+  + ユーザーのプロフィールを取得する(ユーザーID : int)
+  + そのユーザーのイベントを取得する(ユーザーID : int)
+  + フォローを切り替える(ユーザーID : int)
+  + 通知のオン・オフを切り替える(ユーザーID : int)
 }
-class "設定画面ctl" as SettingsCtl {
-  + 設定を取得する() : void
-  + 通知設定を更新する(通知のオン・オフ : boolean) : void
-  + 公開範囲を更新する(公開範囲 : String) : void
-  + ログアウトする() : void
-  + アカウントを削除する() : void
+class "設定画面ctl" as C23 {
+  + 設定を取得する()
+  + 全体の通知を更新する(通知のオン・オフ : boolean)
+  + 通知の種類の設定を更新する(種別 : String, 通知のオン・オフ : boolean)
+  + ログアウトする()
+  + アカウントを削除する()
 }
-class "投稿表示UIctl" as PostUiCtl {
-  + いいねを切り替える(投稿ID : int) : void
-  + 共有を切り替える(投稿ID : int) : void
-  + 投票する(投稿ID : int, 表示順 : int) : void
-  + 投稿を削除する(投稿ID : int) : void
+class "投稿表示UIctl" as C24 {
+  + いいねを切り替える(投稿ID : int)
+  + 共有を切り替える(投稿ID : int)
+  + 投票する(投稿ID : int, 表示順 : int)
+  + 投稿を削除する(投稿ID : int)
 }
-class "イベント表示UIctl" as EventUiCtl {
-  + イベントを削除する(イベントID : int) : void
+class "イベント表示UIctl" as C25 {
+  + イベントを削除する(イベントID : int)
+}
+class "前日のお知らせctl" as C26 {
+  + 前日のお知らせを送る()
+  - 呼び出し元が定期実行であることを確認する()
 }
 
-class "ストレージ" as Storage <<external>> {
-  + 写真・動画を保存する(写真・動画 : byte[]) : void
-  + 画像を保存する(画像 : byte[]) : void
-}
-
-' DM(中身は dm.puml)
-class "アイデンティティDM" as IdentityDM <<DM>>
-class "ユーザーDM" as UserDM <<DM>>
-class "ログイン情報DM" as LoginInfoDM <<DM>>
-class "プロフィールDM" as ProfileDM <<DM>>
-class "クラスDM" as KlassDM <<DM>>
-class "通知設定DM" as NotifSettingDM <<DM>>
-class "操作履歴ログDM" as UserLogDM <<DM>>
-class "検索履歴DM" as SearchHistoryDM <<DM>>
-class "フォローDM" as FollowDM <<DM>>
-class "ユーザー通知設定DM" as UserNotifSettingDM <<DM>>
-class "メッセージルームDM" as RoomDM <<DM>>
-class "メッセージDM" as MessageDM <<DM>>
-class "通知DM" as NotificationDM <<DM>>
-class "投稿DM" as PostDM <<DM>>
-class "アンケート選択肢DM" as PollOptionDM <<DM>>
-class "投票DM" as VoteDM <<DM>>
-class "写真・動画DM" as MediaDM <<DM>>
-class "いいねDM" as LikeDM <<DM>>
-class "共有DM" as ShareDM <<DM>>
-class "イベントDM" as EventDM <<DM>>
-class "参加申請DM" as ParticipationDM <<DM>>
-class "イベントチャットDM" as EventChatDM <<DM>>
-class "予定DM" as ScheduleDM <<DM>>
-class "施設DM" as FacilityDM <<DM>>
-class "混雑状況DM" as CongestionDM <<DM>>
-class "施設使用状況DM" as FacilityUseDM <<DM>>
-class "通報DM" as ReportDM <<DM>>
-class "ログDM" as AdminLogDM <<DM>>
-
-' ---- ctl → DM(シーケンス図から復元)----
-LoginCtl ..> IdentityDM
-LoginCtl ..> UserDM
-LoginCtl ..> LoginInfoDM
-LoginCtl ..> UserLogDM
-RegisterCtl ..> IdentityDM
-RegisterCtl ..> UserDM
-RegisterCtl ..> LoginInfoDM
-RegisterCtl ..> ProfileDM
-RegisterCtl ..> NotifSettingDM
-RegisterCtl ..> FollowDM
-RegisterCtl ..> PostDM
-RegisterCtl ..> LikeDM
-RegisterCtl ..> ShareDM
-RegisterCtl ..> VoteDM
-RegisterCtl ..> EventDM
-RegisterCtl ..> ParticipationDM
-RegisterCtl ..> EventChatDM
-RegisterCtl ..> ScheduleDM
-RegisterCtl ..> MessageDM
-RegisterCtl ..> UserLogDM
-TimelineCtl ..> FollowDM
-TimelineCtl ..> PostDM
-PostCreateCtl ..> Storage
-PostCreateCtl ..> PostDM
-PostCreateCtl ..> PollOptionDM
-PostCreateCtl ..> MediaDM
-PostCreateCtl ..> UserNotifSettingDM
-PostCreateCtl ..> NotificationDM
-PostCreateCtl ..> UserLogDM
-PostDetailCtl ..> PostDM
-PostDetailCtl ..> NotificationDM
-PostDetailCtl ..> UserLogDM
-ReportCtl ..> PostDM
-ReportCtl ..> EventDM
-ReportCtl ..> UserDM
-ReportCtl ..> ReportDM
-ReportCtl ..> UserLogDM
-EventListCtl ..> EventDM
-EventListCtl ..> ParticipationDM
-EventListCtl ..> LikeDM
-EventListCtl ..> ShareDM
-EventListCtl ..> UserLogDM
-EventDetailCtl ..> EventDM
-EventDetailCtl ..> ParticipationDM
-EventDetailCtl ..> EventChatDM
-EventDetailCtl ..> NotificationDM
-EventDetailCtl ..> UserLogDM
-EventEditCtl ..> EventDM
-EventEditCtl ..> ParticipationDM
-EventEditCtl ..> FacilityDM
-EventEditCtl ..> UserLogDM
-FilterCtl ..> KlassDM
-FilterCtl ..> FollowDM
-FilterCtl ..> PostDM
-FilterCtl ..> EventDM
-CalendarCtl ..> ScheduleDM
-CalendarCtl ..> EventDM
-CalendarCtl ..> ParticipationDM
-CalendarCtl ..> UserLogDM
-ScheduleEditCtl ..> ScheduleDM
-ScheduleEditCtl ..> UserLogDM
-MapCtl ..> FacilityDM
-MapCtl ..> CongestionDM
-MapCtl ..> FacilityUseDM
-MapCtl ..> EventDM
-MapCtl ..> UserLogDM
-FacilityPostCtl ..> FacilityDM
-FacilityPostCtl ..> FacilityUseDM
-FacilityPostCtl ..> UserLogDM
-SearchCtl ..> SearchHistoryDM
-SearchCtl ..> PostDM
-SearchCtl ..> ProfileDM
-SearchCtl ..> FacilityDM
-SearchCtl ..> CongestionDM
-SearchCtl ..> ScheduleDM
-NotificationCtl ..> NotificationDM
-DmListCtl ..> RoomDM
-DmListCtl ..> MessageDM
-DmTalkCtl ..> Storage
-DmTalkCtl ..> RoomDM
-DmTalkCtl ..> MessageDM
-DmTalkCtl ..> MediaDM
-DmTalkCtl ..> NotificationDM
-DmTalkCtl ..> UserLogDM
-ProfileCtl ..> ProfileDM
-ProfileCtl ..> PostDM
-ProfileCtl ..> ShareDM
-ProfileCtl ..> EventDM
-ProfileCtl ..> ParticipationDM
-ProfileCtl ..> UserLogDM
-ProfileEditCtl ..> Storage
-ProfileEditCtl ..> ProfileDM
-ProfileEditCtl ..> KlassDM
-ProfileEditCtl ..> UserLogDM
-FollowListCtl ..> FollowDM
-FollowListCtl ..> ProfileDM
-FollowListCtl ..> NotificationDM
-FollowListCtl ..> UserLogDM
-UserProfileCtl ..> ProfileDM
-UserProfileCtl ..> PostDM
-UserProfileCtl ..> EventDM
-UserProfileCtl ..> FollowDM
-UserProfileCtl ..> UserNotifSettingDM
-UserProfileCtl ..> NotificationDM
-UserProfileCtl ..> UserLogDM
-SettingsCtl ..> UserDM
-SettingsCtl ..> NotifSettingDM
-SettingsCtl ..> LoginInfoDM
-SettingsCtl ..> ProfileDM
-SettingsCtl ..> FollowDM
-SettingsCtl ..> PostDM
-SettingsCtl ..> LikeDM
-SettingsCtl ..> ShareDM
-SettingsCtl ..> VoteDM
-SettingsCtl ..> EventDM
-SettingsCtl ..> ParticipationDM
-SettingsCtl ..> EventChatDM
-SettingsCtl ..> ScheduleDM
-SettingsCtl ..> MessageDM
-SettingsCtl ..> UserLogDM
-PostUiCtl ..> PostDM
-PostUiCtl ..> LikeDM
-PostUiCtl ..> ShareDM
-PostUiCtl ..> VoteDM
-PostUiCtl ..> NotificationDM
-PostUiCtl ..> UserLogDM
-PostUiCtl ..> AdminLogDM
-EventUiCtl ..> EventDM
-EventUiCtl ..> ParticipationDM
-EventUiCtl ..> EventChatDM
-EventUiCtl ..> LikeDM
-EventUiCtl ..> ShareDM
-EventUiCtl ..> NotificationDM
-EventUiCtl ..> UserLogDM
-EventUiCtl ..> AdminLogDM
+' ---- 呼び出す DM・外部 ----
+class "自動ログイントークンDM" as D03 <<DM>>
+class "ユーザーDM" as D02 <<DM>>
+class "ユーザー操作ログDM" as D06 <<DM>>
+class "GoogleアカウントDM" as D01 <<DM>>
+class "プロフィールDM" as D04 <<DM>>
+class "投稿DM" as D14 <<DM>>
+class "いいねDM" as D18 <<DM>>
+class "共有DM" as D19 <<DM>>
+class "イベントDM" as D20 <<DM>>
+class "アンケート投票DM" as D17 <<DM>>
+class "ダイレクトメッセージDM" as D13 <<DM>>
+class "イベント参加申請DM" as D21 <<DM>>
+class "イベントお知らせDM" as D22 <<DM>>
+class "イベント質問DM" as D23 <<DM>>
+class "ユーザー予定DM" as D24 <<DM>>
+class "フォローDM" as D08 <<DM>>
+class "アンケート選択肢DM" as D16 <<DM>>
+class "写真・動画DM" as D15 <<DM>>
+class "相手別通知設定DM" as D09 <<DM>>
+class "通知DM" as D10 <<DM>>
+class "通報DM" as D28 <<DM>>
+class "施設DM" as D25 <<DM>>
+class "所属クラスDM" as D05 <<DM>>
+class "混雑度状況DM" as D26 <<DM>>
+class "施設利用予定DM" as D27 <<DM>>
+class "検索履歴DM" as D07 <<DM>>
+class "ダイレクトメッセージルームDM" as D12 <<DM>>
+class "通知種別設定DM" as D11 <<DM>>
+class "管理者操作ログDM" as D30 <<DM>>
+C01 --> D03
+C01 --> D02
+C01 --> D06
+C01 --> D01
+C02 --> D01
+C02 --> D02
+C02 --> D04
+C02 --> D03
+C02 --> D06
+C02 --> D14
+C02 --> D18
+C02 --> D19
+C02 --> D20
+C02 --> D17
+C02 --> D13
+C02 --> D21
+C02 --> D22
+C02 --> D23
+C02 --> D24
+C02 --> D08
+C03 --> D14
+C03 --> D13
+C03 --> D08
+C04 --> D14
+C04 --> D16
+C04 --> D15
+C04 --> D09
+C04 --> D10
+C04 --> D06
+C05 --> D14
+C05 --> D10
+C05 --> D06
+C06 --> D14
+C06 --> D20
+C06 --> D23
+C06 --> D02
+C06 --> D28
+C06 --> D06
+C07 --> D20
+C07 --> D21
+C07 --> D18
+C07 --> D10
+C07 --> D06
+C07 --> D19
+C08 --> D20
+C08 --> D21
+C08 --> D22
+C08 --> D23
+C08 --> D10
+C08 --> D06
+C09 --> D25
+C09 --> D20
+C09 --> D21
+C09 --> D09
+C09 --> D10
+C09 --> D06
+C10 --> D05
+C10 --> D14
+C10 --> D20
+C10 --> D08
+C11 --> D24
+C11 --> D21
+C11 --> D20
+C11 --> D06
+C12 --> D24
+C12 --> D06
+C13 --> D25
+C13 --> D26
+C13 --> D06
+C13 --> D20
+C13 --> D27
+C14 --> D25
+C14 --> D27
+C14 --> D06
+C15 --> D07
+C15 --> D14
+C15 --> D24
+C15 --> D25
+C15 --> D26
+C15 --> D04
+C16 --> D10
+C17 --> D12
+C17 --> D13
+C18 --> D12
+C18 --> D13
+C18 --> D15
+C18 --> D06
+C19 --> D04
+C19 --> D14
+C19 --> D21
+C19 --> D20
+C19 --> D19
+C19 --> D06
+C20 --> D04
+C20 --> D05
+C20 --> D06
+C21 --> D08
+C21 --> D04
+C21 --> D10
+C21 --> D06
+C22 --> D04
+C22 --> D08
+C22 --> D09
+C22 --> D14
+C22 --> D20
+C22 --> D10
+C22 --> D06
+C23 --> D02
+C23 --> D04
+C23 --> D01
+C23 --> D11
+C23 --> D03
+C23 --> D06
+C23 --> D14
+C23 --> D18
+C23 --> D19
+C23 --> D20
+C23 --> D17
+C23 --> D13
+C23 --> D21
+C23 --> D10
+C23 --> D22
+C23 --> D23
+C23 --> D24
+C23 --> D08
+C24 --> D18
+C24 --> D10
+C24 --> D14
+C24 --> D06
+C24 --> D19
+C24 --> D17
+C25 --> D20
+C25 --> D21
+C25 --> D10
+C25 --> D22
+C25 --> D23
+C25 --> D18
+C25 --> D19
+C25 --> D06
+C25 --> D30
+C24 --> D30
+C26 --> D20
+C26 --> D21
+C26 --> D10
 @enduml

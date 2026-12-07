@@ -1,30 +1,34 @@
 @startuml entities
-' エンティティレイヤ(DB のテーブルに対応)。2026-12-03 の詳細クラス図 PNG から写した。
-' 関連の多重度とロール名は PNG の線が束になっていて追えないため、端の表記から復元した(要確認の箇所に ' ? を付けた)。
-' パッケージ枠は付けない(ユーザーを中心に 20 本以上の関連が集まるので、枠で区切ると線が読めなくなる)。領域は dm.puml の package と同じ 6 つ
-title エンティティレイヤ(39 クラス)
+' エンティティレイヤ(DB のテーブルに対応)。
+' 2026-12-07 にシーケンス図 修正版20 と ADR-0015〜0031 の決定から作り直した(元: 詳細クラス図 v11 の仕様)。
+' パッケージ枠は付けない(ユーザーを中心に関連が集まり、枠で区切ると線が読めなくなる)。
+title エンティティレイヤ(40 クラス)
 skinparam classAttributeIconSize 0
+hide circle
 skinparam nodesep 30
 skinparam ranksep 50
-skinparam packageStyle rectangle
-hide circle
 hide empty methods
 
-  abstract class "アカウント" as Account {
+  class "Googleアカウント" as E01 {
+    - GoogleアカウントID : String
+    - メールアドレス : String
+  }
+  abstract class "アカウント" as E02 {
     - 状態 : int
     - 登録日時 : Date
   }
-  class "ユーザー" as User {
+  class "ユーザー" as E03 {
     - ユーザーID : int
     - 世代番号 : int
+    - 区分 : int
     - 学籍番号 : String
-    - 公開範囲 : int
+    - 通知オン : boolean
     - 停止理由 : String
     - 停止日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-  class "管理者" as Admin {
+  class "管理者" as E04 {
     - 管理者ID : int
     - メールアドレス : String
     - 名前 : String
@@ -32,15 +36,42 @@ hide empty methods
     - 画像アドレス : String
     - 最終ログイン日時 : Date
   }
-  class "アイデンティティ" as Identity {
-    - アイデンティティID : String
-    - メールアドレス : String
-  }
-  class "ログイン情報" as LoginInfo {
+  class "自動ログイントークン" as E05 {
     - トークン : String
     - ログイン日時 : Date
   }
-  class "プロフィール" as Profile {
+  class "ユーザー操作ログ" as E06 {
+    - 日時 : Date
+    - 操作種別 : int
+    - 内容 : String
+  }
+  class "管理者操作ログ" as E07 {
+    - 日時 : Date
+    - 操作種別 : int
+    - 対象 : String
+    - 内容 : String
+  }
+  class "管理操作権限申請" as E08 {
+    - 申請ID : int
+    - 操作種別 : int
+    - 対象の内容 : String
+    - 申請理由 : String
+    - 申請日時 : Date
+    - ステータス : int
+    - 承認数 : int
+  }
+  class "申請承認記録" as E09 {
+    - 判定 : boolean
+    - 日時 : Date
+  }
+  class "所属クラス" as E10 {
+    - クラスID : int
+    - カレッジ : String
+    - 学科 : String
+    - 学年 : int
+    - クラス名 : String
+  }
+  class "プロフィール" as E11 {
     - 表示名 : String
     - サークル : String
     - 部活 : String
@@ -52,116 +83,29 @@ hide empty methods
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-  class "クラス" as Klass {
-    - クラスID : int
-    - カレッジ : String
-    - 学科 : String
-    - 学年 : int
-    - クラス名 : String
+  class "相手別通知設定" as E12 {
+    - 登録日時 : Date
   }
-  class "通知設定" as NotifSetting {
-    - 通知オン : boolean
-    - 削除フラグ : boolean
-    - 削除日時 : Date
+  class "通知種別設定" as E13 {
+    - 通知種別 : int
+    - オン : boolean
   }
-  class "操作履歴ログ" as UserLog {
-    - 日時 : Date
-    - 操作種別 : int
-    - 内容 : String
-  }
-  class "検索履歴" as SearchHistory {
-    - キーワード : String
-    - 検索日時 : Date
-  }
-
-  class "フォロー" as Follow {
+  class "フォロー" as E14 {
     - フォロー日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-  class "ユーザー通知設定" as UserNotifSetting {
-    - 登録日時 : Date
-  }
-  class "メッセージルーム" as Room {
-    - メッセージルームID : int
-    - 作成日時 : Date
-    - 最新メッセージ日時 : Date
-  }
-  class "メッセージ" as Message {
-    - 本文 : String
-    - 送信日時 : Date
-    - 既読 : boolean
-    - 削除フラグ : boolean
-    - 削除日時 : Date
-  }
-  class "通知" as Notification {
+  class "通知" as E15 {
     - 種類 : int
     - 内容 : String
     - 既読 : boolean
     - 発生日時 : Date
   }
-
-  abstract class "投稿物" as Postable {
-    - 投稿日時 : Date
-    - 削除フラグ : boolean
-    - 削除日時 : Date
+  class "検索履歴" as E16 {
+    - キーワード : String
+    - 検索日時 : Date
   }
-  class "投稿" as Post {
-    - 投稿ID : int
-    - 本文 : String
-    - 更新日時 : Date
-    - いいね数 : int
-    - 共有数 : int
-    - 公開範囲 : int
-    - 公開フラグ : boolean
-    - 固定フラグ : boolean
-    - 場所 : String
-  }
-  class "アンケート選択肢" as PollOption {
-    - 選択肢 : String
-    - 表示順 : int
-  }
-  class "投票" as Vote {
-    - 投票日時 : Date
-    - 削除フラグ : boolean
-    - 削除日時 : Date
-  }
-  class "写真・動画" as Media {
-    - ファイルアドレス : String
-    - 表示順 : int
-  }
-  abstract class "リアクション" as Reaction {
-    - 日時 : Date
-    - 削除フラグ : boolean
-    - 削除日時 : Date
-  }
-  class "いいね" as Like
-  class "共有" as Share
-
-  class "イベント" as Event {
-    - イベントID : int
-    - 名称 : String
-    - 日時 : Date
-    - 概要 : String
-    - カテゴリ : int
-    - 人数制限 : boolean
-    - 定員 : int
-    - いいね数 : int
-    - 共有数 : int
-  }
-  class "参加申請" as Participation {
-    - 状態 : int
-    - 申請日時 : Date
-    - 削除フラグ : boolean
-    - 削除日時 : Date
-  }
-  class "イベントチャット" as EventChat {
-    - 本文 : String
-    - 送信日時 : Date
-    - 削除フラグ : boolean
-    - 削除日時 : Date
-  }
-  class "予定" as Schedule {
+  class "ユーザー予定" as E17 {
     - 予定ID : int
     - タイトル : String
     - カテゴリ : int
@@ -173,33 +117,57 @@ hide empty methods
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-
-  class "建物" as Building {
-    - 名称 : String
-    - マップ上の位置 : String
+  class "ダイレクトメッセージルーム" as E18 {
+    - ダイレクトメッセージルームID : int
+    - 作成日時 : Date
+    - 最新メッセージ日時 : Date
   }
-  class "階" as Floor {
-    - 階数 : int
-  }
-  class "施設" as Facility {
-    - 施設ID : int
-    - 名称 : String
-    - 種類 : int
-  }
-  class "混雑状況" as Congestion {
-    - 混雑度 : int
-    - 選択日時 : Date
+  class "ダイレクトメッセージ" as E19 {
+    - 本文 : String
+    - 送信日時 : Date
+    - 既読 : boolean
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-  class "施設使用状況" as FacilityUse {
-    - 部屋 : String
-    - 利用日 : Date
-    - 利用時間 : String
-    - ひとこと : String
+  class "写真・動画" as E20 {
+    - ファイルアドレス : String
+    - 表示順 : int
   }
-
-  abstract class "通報" as Report {
+  class "アンケート選択肢" as E21 {
+    - 選択肢 : String
+    - 表示順 : int
+  }
+  class "アンケート投票" as E22 {
+    - 投票日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  abstract class "投稿物" as E23 {
+    - 投稿日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "投稿" as E24 {
+    - 投稿ID : int
+    - 本文 : String
+    - 更新日時 : Date
+    - いいね数 : int
+    - 共有数 : int
+    - 公開範囲 : int
+    - 公開フラグ : boolean
+    - 固定フラグ : boolean
+    - 場所 : String
+  }
+  abstract class "リアクション" as E25 {
+    - 日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "いいね" as E26 {
+  }
+  class "共有" as E27 {
+  }
+  abstract class "通報" as E28 {
     - 通報ID : int
     - 通報理由 : int
     - 詳細 : String
@@ -207,104 +175,145 @@ hide empty methods
     - 処理状況 : int
     - 対応内容 : String
   }
-  class "投稿通報" as PostReport
-  class "イベント通報" as EventReport
-  class "ユーザー通報" as UserReport
-  class "権限申請" as PermRequest {
-    - 申請ID : int
-    - 操作種別 : int
-    - 対象の内容 : String
-    - 申請理由 : String
+  class "投稿通報" as E29 {
+  }
+  class "イベント通報" as E30 {
+  }
+  class "ユーザー通報" as E31 {
+  }
+  class "イベント" as E32 {
+    - イベントID : int
+    - 名称 : String
+    - 主催者の表示名 : String
+    - カバー画像アドレス : String
+    - 開始日時 : Date
+    - 終了日時 : Date
+    - 開場時刻 : Date
+    - 部屋 : String
+    - 公開範囲 : int
+    - 人数制限 : boolean
+    - 定員 : int
+    - 申込締切 : Date
+    - 説明 : String
+    - 状態 : int
+    - 中止理由 : String
+    - 中止日時 : Date
+    - いいね数 : int
+    - 共有数 : int
+  }
+  class "イベント参加" as E33 {
+    - 状態 : int
     - 申請日時 : Date
-    - ステータス : int
-    - 承認数 : int
+    - 削除フラグ : boolean
+    - 削除日時 : Date
   }
-  class "承認" as Approval {
-    - 判定 : boolean
-    - 日時 : Date
+  class "イベントお知らせ" as E34 {
+    - 本文 : String
+    - 投稿日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
   }
-  class "ログ" as AdminLog {
-    - 日時 : Date
-    - 操作種別 : int
-    - 対象 : String
-    - 内容 : String
+  class "イベント質問" as E35 {
+    - 本文 : String
+    - 投稿日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
   }
+  class "施設利用予定" as E36 {
+    - 部屋 : String
+    - 利用日 : Date
+    - 利用時間 : String
+    - ひとこと : String
+  }
+  class "混雑度状況" as E37 {
+    - 混雑度 : int
+    - 選択日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
+  }
+  class "施設" as E38 {
+    - 施設ID : int
+    - 名称 : String
+    - 種類 : int
+  }
+  class "階" as E39 {
+    - 階数 : int
+  }
+  class "建物" as E40 {
+    - 名称 : String
+    - マップ上の位置 : String
+  }
+
+note bottom of E03 : 区分: 1=学生 2=教職員(メールで自動判定。ADR-0026)\n学籍番号: 学生だけ。教職員は空(ADR-0017・0026)\n通知オン: 通知の全体スイッチ(ADR-0019)
+note bottom of E13 : 主キー: ユーザーID + 通知種別\n既定(オン)から変えた種別だけ行を持つ(ADR-0019)
+note bottom of E32 : 状態: 開催予定・中止(ADR-0030)\n公開範囲・申込締切・開場時刻など(ADR-0025)\nカテゴリは持たない(ADR-0025)
+note bottom of E33 : 状態: 参加・取消\n主キー: イベントID + ユーザーID\n再参加は取消の行を参加に戻す(ADR-0031)
+note bottom of E17 : カテゴリ: 1=授業 2=課題・試験 3=イベント\n4=バイト 5=プライベート 6=その他(ADR-0029)
+note bottom of E35 : 返信先が空なら質問、あれば回答(ADR-0023)
 
 ' ---- 継承 ----
-Account <|-- User
-Account <|-- Admin
-Postable <|-- Post
-Postable <|-- Event
-Postable <|-- FacilityUse
-' ? 投稿物の 3 本目の矢印の先は PNG で追えない。削除フラグを持たない 施設使用状況 と見た
-Reaction <|-- Like
-Reaction <|-- Share
-Report <|-- PostReport
-Report <|-- EventReport
-Report <|-- UserReport
+E02 <|-- E03
+E02 <|-- E04
+E23 <|-- E24
+E23 <|-- E32
+E23 <|-- E36
+E25 <|-- E26
+E25 <|-- E27
+E28 <|-- E29
+E28 <|-- E30
+E28 <|-- E31
 
-' ---- アカウント ----
-Identity "1" -- "1..*" User : 世代 >
-Identity "1" -- "0..1" Admin
-User "1" -- "0..*" LoginInfo
-User "1" -- "1" Profile
-Profile "0..*" -- "0..1" Klass
-User "1" -- "1" NotifSetting : 設定した人 <
-User "1" -- "0..*" UserLog
-User "1" -- "0..*" SearchHistory
-
-' ---- 交流 ----
-User "1" -- "0..*" Follow : フォローする人 <
-User "1" -- "0..*" Follow : フォローされる人 <
-User "1" -- "0..*" UserNotifSetting : 設定した人 <
-User "1" -- "0..*" UserNotifSetting : 通知対象 <
-User "2" -- "0..*" Room : 参加者 <
-Room "1" *-- "0..*" Message
-User "1" -- "0..*" Message : 送信者 <
-Message "1" -- "0..*" Media
-User "1" -- "0..*" Notification : 通知対象 <
-Notification "0..*" -- "0..1" Post
-Notification "0..*" -- "0..1" Event
-
-' ---- 投稿 ----
-User "1" -- "0..*" Post : 投稿者 <
-Post "0..1" -- "0..*" Post : 返信先 / コメント
-Post "1" *-- "0,2..4" PollOption
-Post "1" *-- "0..*" Media
-PollOption "1" -- "0..*" Vote
-User "1" -- "0..*" Vote
-User "1" -- "0..*" Like
-User "1" -- "0..*" Share
-Like "0..*" -- "0..1" Post
-Like "0..*" -- "0..1" Event
-Share "0..*" -- "0..1" Post
-Share "0..*" -- "0..1" Event
-
-' ---- イベント ----
-User "1" -- "0..*" Event : 主催者 <
-Event "1" -- "0..*" Participation
-User "1" -- "0..*" Participation : 参加者 <
-Event "1" -- "0..*" EventChat
-User "1" -- "0..*" EventChat
-User "1" -- "0..*" Schedule
-Event "0..*" -- "1" Facility : 場所 >
-
-' ---- 施設 ----
-Building "1" *-- "1..*" Floor
-Floor "1" *-- "0..*" Facility
-Facility "1" -- "0..*" Congestion
-User "1" -- "0..*" Congestion
-Facility "1" -- "0..*" FacilityUse
-User "1" -- "0..*" FacilityUse
-
-' ---- 管理 ----
-User "1" -- "0..*" Report : 通報者 <
-User "1" -- "0..*" UserReport : 通報されたユーザー <
-Post "1" -- "0..*" PostReport
-Event "1" -- "0..*" EventReport
-Admin "1" -- "0..*" PermRequest : 申請者 <
-Admin "0..1" -- "0..*" PermRequest : 対象 <
-PermRequest "1" -- "0..*" Approval
-Admin "1" -- "0..*" Approval : 承認者 <
-Admin "1" -- "0..*" AdminLog
+' ---- 関連 ----
+E01 "1" -- "1..*" E03 : 世代 >
+E01 "0..1" -- "0..1" E04
+E02 "1" -- "0..*" E05
+E03 "0..1" -- "0..*" E06
+E04 "0..1" -- "0..*" E07
+E04 "1" -- "0..*" E08 : 申請者 <
+E08 "1" -- "0..*" E09
+E04 "1" -- "0..*" E09 : 承認者 <
+E03 "1" -- "1" E11
+E10 "0..1" -- "0..*" E11
+E03 "1" -- "0..*" E12 : 設定した人 <
+E03 "1" -- "0..*" E12 : 通知対象 <
+E03 "1" -- "0..*" E13
+E03 "1" -- "0..*" E14 : フォローする人 <
+E03 "1" -- "0..*" E14 : フォローされる人 <
+E03 "1" -- "0..*" E15
+E24 "0..1" -- "0..*" E15
+E32 "0..1" -- "0..*" E15
+E03 "1" -- "0..*" E16
+E03 "1" -- "0..*" E17
+E03 "2" -- "0..*" E18 : 参加者 <
+E18 "1" -- "0..*" E19
+E03 "1" -- "0..*" E19 : 送信者 <
+E03 "1" -- "0..*" E23 : 投稿者 <
+E24 "0..1" -- "0..*" E24 : 返信先 / コメント
+E24 "1" *-- "0..*" E20
+E24 "1" *-- "0,2..4" E21
+E21 "1" -- "0..*" E22
+E03 "1" -- "0..*" E22
+E19 "1" *-- "0..*" E20
+E03 "1" -- "0..*" E25
+E24 "0..1" -- "0..*" E26
+E24 "0..1" -- "0..*" E27
+E32 "0..1" -- "0..*" E26
+E32 "0..1" -- "0..*" E27
+E32 "1" -- "0..*" E33
+E03 "1" -- "0..*" E33 : 参加者 <
+E32 "1" -- "0..*" E34
+E03 "1" -- "0..*" E34 : 投稿者 <
+E32 "1" -- "0..*" E35
+E03 "1" -- "0..*" E35 : 投稿者 <
+E35 "0..1" -- "0..*" E35 : 返信先 / 回答
+E38 "1" -- "0..*" E32 : 場所 <
+E38 "1" -- "0..*" E36
+E38 "1" -- "0..*" E37
+E03 "1" -- "0..*" E37
+E40 "1" *-- "1..*" E39
+E39 "1" *-- "0..*" E38
+E24 "1" -- "0..*" E29
+E32 "1" -- "0..*" E30
+E03 "1" -- "0..*" E31 : 通報されたユーザー <
+E03 "1" -- "0..*" E28 : 通報者 <
 @enduml
