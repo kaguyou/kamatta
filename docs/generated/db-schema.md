@@ -1,4 +1,526 @@
 <!-- 自動生成。手で編集しない。再生成: make gen-docs -->
 # DB スキーマ
 
-まだマイグレーションがない(backend/migrations/*.sql を置くとここに写される)
+## 0001_init.sql
+
+```sql
+-- 最初のマイグレーション。docs/design-docs/er-diagram.md(表 38)をそのまま写した(Issue #28)。
+-- 表・列・制約を変えるときは、先に ER 図と詳細クラス図を直す。このファイルは適用後に書き換えず、次の番号で足す。
+--
+-- ER 図からの読み替え(Issue #28 の指定):
+--   主キーの INT       → BIGINT の自動採番(GENERATED ALWAYS AS IDENTITY)。それを指す外部キーも BIGINT
+--   TIMESTAMP          → TIMESTAMPTZ
+--   それ以外の INT     → INTEGER(状態・種類・件数・表示順など)
+-- 既定値は 削除フラグ = false、件数 = 0、既読 = false だけ。日時に既定値は付けない(時刻は app から渡す: ARCHITECTURE.md §5)。
+-- 制約の名前: ak_ = 重複禁止(ER 図の名前のまま)、ck_ = CHECK(ADR-0034)、idx_ = 外部キーの列の索引。
+-- 状態の番号は ER 図に無いので、並び順で仮に決めた(イベント 1=開催予定 2=中止、イベント参加 1=参加 2=取消)。#34 で値の一覧が決まったら合わせる。
+
+-- === アカウント =================================================================
+
+CREATE TABLE google_accounts (
+    google_account_id   VARCHAR(255) PRIMARY KEY,
+    email               VARCHAR(255) NOT NULL
+);
+COMMENT ON TABLE google_accounts IS 'Googleアカウント';
+
+CREATE TABLE users (
+    user_id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    google_account_id   VARCHAR(255) NOT NULL REFERENCES google_accounts (google_account_id),
+    generation          INTEGER NOT NULL,
+    user_type           INTEGER NOT NULL,
+    student_number      VARCHAR(20),
+    notify_on           BOOLEAN NOT NULL,
+    status              INTEGER NOT NULL,
+    created_at          TIMESTAMPTZ NOT NULL,
+    suspend_reason      VARCHAR(500),
+    suspended_at        TIMESTAMPTZ,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    CONSTRAINT ak_users_google_account_generation UNIQUE (google_account_id, generation),
+    CONSTRAINT ck_users_user_type CHECK (user_type IN (1, 2)),            -- 1=学生 2=教職員(ADR-0026)
+    CONSTRAINT ck_users_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE users IS 'ユーザー';
+
+CREATE TABLE admins (
+    admin_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    google_account_id   VARCHAR(255) REFERENCES google_accounts (google_account_id),
+    email               VARCHAR(255) NOT NULL,
+    name                VARCHAR(100) NOT NULL,
+    role                INTEGER NOT NULL,
+    image_url           VARCHAR(500),
+    status              INTEGER NOT NULL,
+    created_at          TIMESTAMPTZ NOT NULL,
+    last_login_at       TIMESTAMPTZ,
+    CONSTRAINT ak_admins_email UNIQUE (email),
+    CONSTRAINT ak_admins_google_account UNIQUE (google_account_id)        -- 空(NULL)の行どうしは重複にならない
+);
+COMMENT ON TABLE admins IS '管理者';
+
+CREATE TABLE auto_login_tokens (
+    token               VARCHAR(255) PRIMARY KEY,
+    user_id             BIGINT REFERENCES users (user_id),
+    admin_id            BIGINT REFERENCES admins (admin_id),
+    logged_in_at        TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_auto_login_tokens_owner CHECK (num_nonnulls(user_id, admin_id) = 1)
+);
+COMMENT ON TABLE auto_login_tokens IS '自動ログイントークン';
+CREATE INDEX idx_auto_login_tokens_user_id ON auto_login_tokens (user_id);
+CREATE INDEX idx_auto_login_tokens_admin_id ON auto_login_tokens (admin_id);
+
+CREATE TABLE user_operation_logs (
+    log_id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             BIGINT REFERENCES users (user_id),
+    logged_at           TIMESTAMPTZ NOT NULL,
+    operation           INTEGER NOT NULL,
+    detail              VARCHAR(2000)
+);
+COMMENT ON TABLE user_operation_logs IS 'ユーザー操作ログ';
+CREATE INDEX idx_user_operation_logs_user_id ON user_operation_logs (user_id);
+
+CREATE TABLE admin_operation_logs (
+    log_id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    admin_id            BIGINT REFERENCES admins (admin_id),
+    logged_at           TIMESTAMPTZ NOT NULL,
+    operation           INTEGER NOT NULL,
+    target              VARCHAR(255),
+    detail              VARCHAR(2000)
+);
+COMMENT ON TABLE admin_operation_logs IS '管理者操作ログ';
+CREATE INDEX idx_admin_operation_logs_admin_id ON admin_operation_logs (admin_id);
+
+CREATE TABLE admin_operation_permission_requests (
+    request_id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    requester_id        BIGINT NOT NULL REFERENCES admins (admin_id),
+    operation           INTEGER NOT NULL,
+    target_detail       VARCHAR(500) NOT NULL,
+    reason              VARCHAR(500) NOT NULL,
+    requested_at        TIMESTAMPTZ NOT NULL,
+    status              INTEGER NOT NULL,
+    approval_count      INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT ck_admin_operation_permission_requests_approval_count CHECK (approval_count >= 0)
+);
+COMMENT ON TABLE admin_operation_permission_requests IS '管理操作権限申請';
+CREATE INDEX idx_admin_operation_permission_requests_requester_id ON admin_operation_permission_requests (requester_id);
+
+CREATE TABLE request_approvals (
+    approver_id         BIGINT NOT NULL REFERENCES admins (admin_id),
+    request_id          BIGINT NOT NULL REFERENCES admin_operation_permission_requests (request_id),
+    approved            BOOLEAN NOT NULL,
+    decided_at          TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (approver_id, request_id)
+);
+COMMENT ON TABLE request_approvals IS '申請承認記録';
+CREATE INDEX idx_request_approvals_request_id ON request_approvals (request_id);
+
+-- === プロフィール・つながり・通知 ================================================
+
+CREATE TABLE classes (
+    class_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    college             VARCHAR(100) NOT NULL,
+    department          VARCHAR(100) NOT NULL,
+    grade               INTEGER NOT NULL,
+    class_name          VARCHAR(50) NOT NULL,
+    CONSTRAINT ak_classes_name UNIQUE (college, department, grade, class_name)
+);
+COMMENT ON TABLE classes IS '所属クラス';
+
+CREATE TABLE profiles (
+    user_id             BIGINT PRIMARY KEY REFERENCES users (user_id),
+    class_id            BIGINT REFERENCES classes (class_id),
+    display_name        VARCHAR(100) NOT NULL,
+    circle              VARCHAR(100),
+    club                VARCHAR(100),
+    bio                 VARCHAR(200),
+    icon_url            VARCHAR(500),
+    header_url          VARCHAR(500),
+    following_count     INTEGER NOT NULL DEFAULT 0,
+    follower_count      INTEGER NOT NULL DEFAULT 0,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    CONSTRAINT ck_profiles_following_count CHECK (following_count >= 0),
+    CONSTRAINT ck_profiles_follower_count CHECK (follower_count >= 0),
+    CONSTRAINT ck_profiles_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE profiles IS 'プロフィール';
+CREATE INDEX idx_profiles_class_id ON profiles (class_id);
+
+CREATE TABLE user_notification_settings (
+    target_user_id      BIGINT NOT NULL REFERENCES users (user_id),
+    setter_id           BIGINT NOT NULL REFERENCES users (user_id),
+    created_at          TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (target_user_id, setter_id),
+    CONSTRAINT ck_user_notification_settings_not_self CHECK (setter_id <> target_user_id)
+);
+COMMENT ON TABLE user_notification_settings IS '相手別通知設定';
+CREATE INDEX idx_user_notification_settings_setter_id ON user_notification_settings (setter_id);
+
+CREATE TABLE notification_type_settings (
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    notification_kind   INTEGER NOT NULL,
+    is_on               BOOLEAN NOT NULL,
+    PRIMARY KEY (user_id, notification_kind)
+);
+COMMENT ON TABLE notification_type_settings IS '通知種別設定';
+
+CREATE TABLE follows (
+    followee_id         BIGINT NOT NULL REFERENCES users (user_id),
+    follower_id         BIGINT NOT NULL REFERENCES users (user_id),
+    followed_at         TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (followee_id, follower_id),
+    CONSTRAINT ck_follows_not_self CHECK (follower_id <> followee_id)
+);
+COMMENT ON TABLE follows IS 'フォロー';
+CREATE INDEX idx_follows_follower_id ON follows (follower_id);
+
+CREATE TABLE search_histories (
+    search_id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    keyword             VARCHAR(255) NOT NULL,
+    searched_at         TIMESTAMPTZ NOT NULL
+);
+COMMENT ON TABLE search_histories IS '検索履歴';
+CREATE INDEX idx_search_histories_user_id ON search_histories (user_id);
+
+CREATE TABLE user_schedules (
+    schedule_id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    title               VARCHAR(255) NOT NULL,
+    category            INTEGER NOT NULL,
+    starts_at           TIMESTAMPTZ NOT NULL,
+    ends_at             TIMESTAMPTZ NOT NULL,
+    all_day             BOOLEAN NOT NULL,
+    place               VARCHAR(255),
+    memo                VARCHAR(200),
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    -- 1=授業 2=課題・試験 3=イベント 4=バイト 5=プライベート 6=その他(ADR-0029)
+    CONSTRAINT ck_user_schedules_category CHECK (category BETWEEN 1 AND 6),
+    CONSTRAINT ck_user_schedules_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE user_schedules IS 'ユーザー予定';
+CREATE INDEX idx_user_schedules_user_id ON user_schedules (user_id);
+
+-- === ダイレクトメッセージ ========================================================
+
+CREATE TABLE direct_message_rooms (
+    direct_message_room_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    member1_id          BIGINT NOT NULL REFERENCES users (user_id),
+    member2_id          BIGINT NOT NULL REFERENCES users (user_id),
+    created_at          TIMESTAMPTZ NOT NULL,
+    last_message_at     TIMESTAMPTZ,
+    CONSTRAINT ak_direct_message_rooms_members UNIQUE (member1_id, member2_id),
+    -- 小さいほうの ID を member1_id に入れる。A-B と B-A の 2 部屋、自分 1 人の部屋を作れなくする
+    CONSTRAINT ck_direct_message_rooms_member_order CHECK (member1_id < member2_id)
+);
+COMMENT ON TABLE direct_message_rooms IS 'ダイレクトメッセージルーム';
+CREATE INDEX idx_direct_message_rooms_member2_id ON direct_message_rooms (member2_id);
+
+CREATE TABLE direct_messages (
+    direct_message_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    direct_message_room_id  BIGINT NOT NULL REFERENCES direct_message_rooms (direct_message_room_id),
+    sender_id           BIGINT NOT NULL REFERENCES users (user_id),
+    body                VARCHAR(300),
+    sent_at             TIMESTAMPTZ NOT NULL,
+    is_read             BOOLEAN NOT NULL DEFAULT false,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    CONSTRAINT ck_direct_messages_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE direct_messages IS 'ダイレクトメッセージ';
+CREATE INDEX idx_direct_messages_room_id ON direct_messages (direct_message_room_id);
+CREATE INDEX idx_direct_messages_sender_id ON direct_messages (sender_id);
+
+-- === 学内マップ ==================================================================
+
+CREATE TABLE buildings (
+    building_id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name                VARCHAR(100) NOT NULL,
+    map_position        VARCHAR(100) NOT NULL,
+    CONSTRAINT ak_buildings_name UNIQUE (name)
+);
+COMMENT ON TABLE buildings IS '建物';
+
+CREATE TABLE floors (
+    building_id         BIGINT NOT NULL REFERENCES buildings (building_id),
+    floor_number        INTEGER NOT NULL,
+    PRIMARY KEY (building_id, floor_number)
+);
+COMMENT ON TABLE floors IS '階';
+
+CREATE TABLE facilities (
+    facility_id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    building_id         BIGINT NOT NULL,
+    floor_number        INTEGER NOT NULL,
+    name                VARCHAR(100) NOT NULL,
+    kind                INTEGER NOT NULL,
+    FOREIGN KEY (building_id, floor_number) REFERENCES floors (building_id, floor_number),
+    CONSTRAINT ak_facilities_floor_name UNIQUE (building_id, floor_number, name)
+);
+COMMENT ON TABLE facilities IS '施設';
+
+-- === 投稿 ========================================================================
+
+CREATE TABLE posts (
+    post_id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    author_id           BIGINT NOT NULL REFERENCES users (user_id),
+    reply_to_id         BIGINT REFERENCES posts (post_id),
+    body                VARCHAR(300) NOT NULL,
+    posted_at           TIMESTAMPTZ NOT NULL,
+    updated_at          TIMESTAMPTZ,
+    like_count          INTEGER NOT NULL DEFAULT 0,
+    share_count         INTEGER NOT NULL DEFAULT 0,
+    visibility          INTEGER NOT NULL,
+    is_published        BOOLEAN NOT NULL,
+    is_pinned           BOOLEAN NOT NULL,
+    place               VARCHAR(255),
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    CONSTRAINT ck_posts_like_count CHECK (like_count >= 0),
+    CONSTRAINT ck_posts_share_count CHECK (share_count >= 0),
+    CONSTRAINT ck_posts_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE posts IS '投稿';
+CREATE INDEX idx_posts_author_id ON posts (author_id);
+CREATE INDEX idx_posts_reply_to_id ON posts (reply_to_id);
+
+CREATE TABLE poll_options (
+    post_id             BIGINT NOT NULL REFERENCES posts (post_id),
+    sort_order          INTEGER NOT NULL,
+    option_text         VARCHAR(30) NOT NULL,
+    PRIMARY KEY (post_id, sort_order),
+    CONSTRAINT ck_poll_options_sort_order CHECK (sort_order BETWEEN 1 AND 4)   -- 選択肢は 2〜4 個
+);
+COMMENT ON TABLE poll_options IS 'アンケート選択肢';
+
+-- 削除フラグと削除日時の CHECK は付けていない(再投票のときの扱いが未決定: ADR-0034)
+CREATE TABLE poll_votes (
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    post_id             BIGINT NOT NULL,
+    sort_order          INTEGER NOT NULL,
+    voted_at            TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    PRIMARY KEY (user_id, post_id, sort_order),
+    FOREIGN KEY (post_id, sort_order) REFERENCES poll_options (post_id, sort_order),
+    CONSTRAINT ak_poll_votes_post_user UNIQUE (post_id, user_id)
+);
+COMMENT ON TABLE poll_votes IS 'アンケート投票';
+CREATE INDEX idx_poll_votes_option ON poll_votes (post_id, sort_order);
+
+-- === イベント ====================================================================
+
+CREATE TABLE events (
+    event_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organizer_id        BIGINT NOT NULL REFERENCES users (user_id),
+    facility_id         BIGINT NOT NULL REFERENCES facilities (facility_id),
+    title               VARCHAR(255) NOT NULL,
+    organizer_display_name  VARCHAR(100) NOT NULL,
+    cover_image_url     VARCHAR(500),
+    starts_at           TIMESTAMPTZ NOT NULL,
+    ends_at             TIMESTAMPTZ NOT NULL,
+    doors_open_at       TIMESTAMPTZ,
+    room                VARCHAR(100),
+    visibility          INTEGER NOT NULL,
+    has_capacity        BOOLEAN NOT NULL,
+    capacity            INTEGER,
+    entry_deadline      TIMESTAMPTZ,
+    description         VARCHAR(800),
+    status              INTEGER NOT NULL,
+    cancel_reason       VARCHAR(500),
+    canceled_at         TIMESTAMPTZ,
+    like_count          INTEGER NOT NULL DEFAULT 0,
+    share_count         INTEGER NOT NULL DEFAULT 0,
+    posted_at           TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    CONSTRAINT ck_events_status CHECK (status IN (1, 2)),                 -- 1=開催予定 2=中止(ADR-0030。番号は仮)
+    CONSTRAINT ck_events_like_count CHECK (like_count >= 0),
+    CONSTRAINT ck_events_share_count CHECK (share_count >= 0),
+    CONSTRAINT ck_events_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE events IS 'イベント';
+CREATE INDEX idx_events_organizer_id ON events (organizer_id);
+CREATE INDEX idx_events_facility_id ON events (facility_id);
+
+-- 削除フラグと削除日時の CHECK は付けていない(再参加のときの扱いが未決定: ADR-0031)
+CREATE TABLE event_participations (
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    event_id            BIGINT NOT NULL REFERENCES events (event_id),
+    status              INTEGER NOT NULL,
+    applied_at          TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    PRIMARY KEY (user_id, event_id),
+    CONSTRAINT ck_event_participations_status CHECK (status IN (1, 2))    -- 1=参加 2=取消(ADR-0014・0031。番号は仮)
+);
+COMMENT ON TABLE event_participations IS 'イベント参加';
+CREATE INDEX idx_event_participations_event_id ON event_participations (event_id);
+
+CREATE TABLE event_announcements (
+    announcement_id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id            BIGINT NOT NULL REFERENCES events (event_id),
+    author_id           BIGINT NOT NULL REFERENCES users (user_id),
+    body                VARCHAR(300) NOT NULL,
+    posted_at           TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    CONSTRAINT ck_event_announcements_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE event_announcements IS 'イベントお知らせ';
+CREATE INDEX idx_event_announcements_event_id ON event_announcements (event_id);
+CREATE INDEX idx_event_announcements_author_id ON event_announcements (author_id);
+
+CREATE TABLE event_questions (
+    question_id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id            BIGINT NOT NULL REFERENCES events (event_id),
+    author_id           BIGINT NOT NULL REFERENCES users (user_id),
+    reply_to_id         BIGINT REFERENCES event_questions (question_id),  -- 空なら質問、あれば回答(ADR-0023)
+    body                VARCHAR(300) NOT NULL,
+    posted_at           TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    CONSTRAINT ck_event_questions_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE event_questions IS 'イベント質問';
+CREATE INDEX idx_event_questions_event_id ON event_questions (event_id);
+CREATE INDEX idx_event_questions_author_id ON event_questions (author_id);
+CREATE INDEX idx_event_questions_reply_to_id ON event_questions (reply_to_id);
+
+-- === 投稿とイベントにまたがるもの =================================================
+
+CREATE TABLE notifications (
+    notification_id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    to_user_id          BIGINT NOT NULL REFERENCES users (user_id),
+    post_id             BIGINT REFERENCES posts (post_id),
+    event_id            BIGINT REFERENCES events (event_id),
+    kind                INTEGER NOT NULL,
+    detail              VARCHAR(500) NOT NULL,
+    is_read             BOOLEAN NOT NULL DEFAULT false,
+    created_at          TIMESTAMPTZ NOT NULL,
+    -- 両方は入らない。どちらも空はよい(フォローの通知は投稿もイベントも指さない)
+    CONSTRAINT ck_notifications_target CHECK (num_nonnulls(post_id, event_id) <= 1)
+);
+COMMENT ON TABLE notifications IS '通知';
+CREATE INDEX idx_notifications_to_user_id ON notifications (to_user_id);
+CREATE INDEX idx_notifications_post_id ON notifications (post_id);
+CREATE INDEX idx_notifications_event_id ON notifications (event_id);
+
+CREATE TABLE media_files (
+    file_id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    post_id             BIGINT REFERENCES posts (post_id),
+    direct_message_id   BIGINT REFERENCES direct_messages (direct_message_id),
+    file_url            VARCHAR(500) NOT NULL,
+    sort_order          INTEGER NOT NULL,
+    -- 表示順の入れ替え(UPDATE)が途中の重複で落ちないように DEFERRABLE(文の終わりに検査)
+    CONSTRAINT ak_media_files_post_order UNIQUE (post_id, sort_order) DEFERRABLE INITIALLY IMMEDIATE,
+    CONSTRAINT ak_media_files_direct_message_order UNIQUE (direct_message_id, sort_order) DEFERRABLE INITIALLY IMMEDIATE,
+    CONSTRAINT ck_media_files_owner CHECK (num_nonnulls(post_id, direct_message_id) = 1)
+);
+COMMENT ON TABLE media_files IS '写真・動画';
+
+-- 取り消しは物理削除(ADR-0009)。削除フラグは持たない
+CREATE TABLE likes (
+    like_id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    post_id             BIGINT REFERENCES posts (post_id),
+    event_id            BIGINT REFERENCES events (event_id),
+    liked_at            TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ak_likes_user_post UNIQUE (user_id, post_id),
+    CONSTRAINT ak_likes_user_event UNIQUE (user_id, event_id),
+    CONSTRAINT ck_likes_target CHECK (num_nonnulls(post_id, event_id) = 1)
+);
+COMMENT ON TABLE likes IS 'いいね';
+CREATE INDEX idx_likes_post_id ON likes (post_id);
+CREATE INDEX idx_likes_event_id ON likes (event_id);
+
+CREATE TABLE shares (
+    share_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    post_id             BIGINT REFERENCES posts (post_id),
+    event_id            BIGINT REFERENCES events (event_id),
+    shared_at           TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ak_shares_user_post UNIQUE (user_id, post_id),
+    CONSTRAINT ak_shares_user_event UNIQUE (user_id, event_id),
+    CONSTRAINT ck_shares_target CHECK (num_nonnulls(post_id, event_id) = 1)
+);
+COMMENT ON TABLE shares IS '共有';
+CREATE INDEX idx_shares_post_id ON shares (post_id);
+CREATE INDEX idx_shares_event_id ON shares (event_id);
+
+-- === 通報(reports が親、対象ごとのサブタイプが 4 つ。主キーは親と同じ) ============
+
+CREATE TABLE reports (
+    report_id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    reporter_id         BIGINT NOT NULL REFERENCES users (user_id),
+    reason              INTEGER NOT NULL,
+    detail              VARCHAR(500),
+    reported_at         TIMESTAMPTZ NOT NULL,
+    status              INTEGER NOT NULL,
+    action_detail       VARCHAR(500)
+);
+COMMENT ON TABLE reports IS '通報';
+CREATE INDEX idx_reports_reporter_id ON reports (reporter_id);
+
+CREATE TABLE post_reports (
+    report_id           BIGINT PRIMARY KEY REFERENCES reports (report_id),
+    post_id             BIGINT NOT NULL REFERENCES posts (post_id)
+);
+COMMENT ON TABLE post_reports IS '投稿通報';
+CREATE INDEX idx_post_reports_post_id ON post_reports (post_id);
+
+CREATE TABLE event_reports (
+    report_id           BIGINT PRIMARY KEY REFERENCES reports (report_id),
+    event_id            BIGINT NOT NULL REFERENCES events (event_id)
+);
+COMMENT ON TABLE event_reports IS 'イベント通報';
+CREATE INDEX idx_event_reports_event_id ON event_reports (event_id);
+
+CREATE TABLE user_reports (
+    report_id           BIGINT PRIMARY KEY REFERENCES reports (report_id),
+    reported_user_id    BIGINT NOT NULL REFERENCES users (user_id)
+);
+COMMENT ON TABLE user_reports IS 'ユーザー通報';
+CREATE INDEX idx_user_reports_reported_user_id ON user_reports (reported_user_id);
+
+CREATE TABLE question_reports (
+    report_id           BIGINT PRIMARY KEY REFERENCES reports (report_id),
+    question_id         BIGINT NOT NULL REFERENCES event_questions (question_id)
+);
+COMMENT ON TABLE question_reports IS '質問通報';
+CREATE INDEX idx_question_reports_question_id ON question_reports (question_id);
+
+-- === 施設の利用と混雑 ============================================================
+
+CREATE TABLE facility_use_plans (
+    use_plan_id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    author_id           BIGINT NOT NULL REFERENCES users (user_id),
+    facility_id         BIGINT NOT NULL REFERENCES facilities (facility_id),
+    room                VARCHAR(100),
+    use_date            DATE NOT NULL,
+    use_time            VARCHAR(50) NOT NULL,
+    comment             VARCHAR(50),
+    posted_at           TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    CONSTRAINT ck_facility_use_plans_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE facility_use_plans IS '施設利用予定';
+CREATE INDEX idx_facility_use_plans_author_id ON facility_use_plans (author_id);
+CREATE INDEX idx_facility_use_plans_facility_id ON facility_use_plans (facility_id);
+
+-- ユーザーと施設で 1 行を上書きする(ADR-0012)
+CREATE TABLE congestion_statuses (
+    facility_id         BIGINT NOT NULL REFERENCES facilities (facility_id),
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    level               INTEGER NOT NULL,
+    selected_at         TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    PRIMARY KEY (facility_id, user_id),
+    CONSTRAINT ck_congestion_statuses_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE congestion_statuses IS '混雑度状況';
+CREATE INDEX idx_congestion_statuses_user_id ON congestion_statuses (user_id);
+```
+
