@@ -88,3 +88,4 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 
 - `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた(2026-12-02)→ `pkill -x kamatta-backend` のようにプロセス名で止める
 - Dockerfile の依存キャッシュで仮の `fn main() {}` が本番イメージに残った(2026-12-02)→ COPY 後に `touch` と成果物削除を入れる(backend/Dockerfile のコメント参照)。コンテナは必ず `/health` を叩いて確かめる
+- 「提案」の ADR-0028 を別の結論に書き直した(2026-12-07)→ 提案でも main に入った ADR は本文を変えない。状態を却下か置き換えにして、新しい番号で書く
