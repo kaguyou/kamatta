@@ -1,6 +1,6 @@
 # ADR-0006: Android の画面は提供された XML レイアウト(View + Material3)で作る
 
-- 状態: 採用(プロトタイプで検証中)
+- 状態: 置き換え(→ ADR-0032)
 - 日付: 2026-12-03
 - 関係する計画: 試作リポジトリ(kaguyou/kamatta-prototype)の docs/exec-plans/completed/2026-12-03-プロトタイプ縦スライス.md
 - 出どころ: 試作リポジトリで決めたものを 2026-12-05 に本体へ写した(試作は破棄する予定なので、判断だけ残す)。本体の `android/` はまだ Compose の骨組みのまま(反映は tech-debt-tracker)

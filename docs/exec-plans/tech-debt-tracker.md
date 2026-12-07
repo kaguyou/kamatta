@@ -21,7 +21,8 @@
 | 2026-12-07 | scripts/check-deps.sh | 文字列で見る簡易版のまま。`super::super::infra` のような相対パスと、マクロが組み立てるパスは見逃す | 層をまたぐ違反が実際に起きたら cargo-modules 等で機械化する | S |
 | 2026-12-02 | admin-web/package.json | eslint 9 系(npm が非推奨と警告)。10 系は typescript-eslint の対応を確認してから | dependabot の PR が来たら上げる | S |
 | 2026-12-02 | .claude/hooks/post-edit.sh | Kotlin の整形(ktlint)が入っていないので `.kt` は整形されない | ktlint を入れるか、Android Studio の整形に任せると決める | S |
-| 2026-12-05 | android/、AGENTS.md、README.md、android/AGENTS.md、classdiag/README.md | ADR-0006(画面は View XML で作る)を試作から写したが、本体の `android/` と文書は Compose の骨組み・記述のまま | 本体で最初の画面(sd01)に着手する計画で、依存と文書を XML レイアウトに切り替える | M |
+| 2026-12-05 | android/、AGENTS.md、README.md、android/AGENTS.md、classdiag/README.md | ADR-0006 は ADR-0032 で置き換わり、方針は Compose Multiplatform になった。文書(Jetpack Compose、Android 専用の記述)と `android/` はまだ移行前 | 計画「iOS 対応のため Compose Multiplatform へ移行する」で android/ と文書を直す | M |
+| 2026-12-07 | .github/workflows/check.yml、Makefile | iOS ターゲットのビルドは Linux の CI で検査できない | macOS ランナーを足すか、対象外と決めて ADR に書く | M |
 | 2026-12-06 | README.md「Windows で動かす」、scripts/find-python.sh | Windows の手順(WSL2、Git Bash + make + Python)は Linux で Windows をまねて試しただけで、実機の Windows では確かめていない。Git Bash での `make check` 全体も未確認。`make gen-seqdiag` は `python3` のまま | Windows を使う班員が README の手順で `make lint-repo` を通したら、この行を返済済みへ。通らなければ手順を直す | S |
 | 2026-12-05 | GitHub の設定 | main にブランチ保護が無い(無料プランの private では使えない)。直接 push もレビューなしのマージもできてしまう | 公開するか Pro にしたら「PR 必須・check 必須」を有効にする。それまでは PR + レビュー 1 回を約束事にする | S |
 | 2026-12-05 | admin-web/package.json | 大きな版上げ 3 本を見送った(Dependabot の PR #18 / #20 / #21 を閉じた)。相方が未対応で `npm ci` が依存の解決で落ちる: jest-dom 8 は vitest 5 以上、vite 8 は plugin-react の対応版、TypeScript 7 は typescript-eslint の対応版が要る | 相方が対応したら組で上げる(jest-dom + vitest、vite + plugin-react、TypeScript + typescript-eslint)。Dependabot は閉じた版をもう出さないので、次の版が来たときか手で上げる | S |
@@ -61,3 +62,4 @@
 | 2026-12-05 | .github/workflows/claude.yml, claude-review.yml, doc-gardening.yml | Secrets に鍵が無く、@claude 連携・PR の自動レビュー・週 1 の文書点検が何もしなかった | 2026-12-05-PRの自動レビュー(`/install-github-app` で `CLAUDE_CODE_OAUTH_TOKEN` を登録) |
 | 2026-12-05 | .github/workflows/check.yml | CI に PlantUML が無く、クラス図の構文検査が飛んでいた | 2026-12-05-構造の手直し(版とハッシュを固定して jar を取得) |
 | 2026-12-02 | Makefile, scripts/lint-repo.sh | 技術スタック未定のため lint / test が暫定だった | 2026-12-02-プロジェクト初期設定(ADR-0003 でスタック決定、3 サブプロジェクトの本物の lint / test に置き換え) |
+| 2026-12-07 | docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md | App Store に公開しないため、iOS アプリを学生の iPhone へ配る手段が未定(ADR-0032) | 配布方法(有料登録して TestFlight 等 / PWA など)を決め、ADR に書く | H |
