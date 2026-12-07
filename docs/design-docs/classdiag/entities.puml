@@ -5,8 +5,13 @@
 title エンティティレイヤ(40 クラス)
 skinparam classAttributeIconSize 0
 hide circle
-skinparam nodesep 30
-skinparam ranksep 50
+' 配置は ELK(線を直角に引き、線ごとに枠の別の場所から出す)。graphviz の既定だと、ユーザーに集まる 20 本以上の線が
+' 枠の 1 点から出て、多重度の数字が重なって読めない。
+!pragma layout elk
+' 線が多く集まるクラスは枠を広げ、線と多重度の間隔を空ける(<<hub>> <<mid>> は幅を決めるためだけの印で、図には出さない)
+hide stereotype
+skinparam minClassWidth<<hub>> 460
+skinparam minClassWidth<<mid>> 200
 hide empty methods
 
   class "Googleアカウント" as E01 {
@@ -17,7 +22,7 @@ hide empty methods
     - 状態 : int
     - 登録日時 : Date
   }
-  class "ユーザー" as E03 {
+  class "ユーザー" as E03 <<hub>> {
     - ユーザーID : int
     - 世代番号 : int
     - 区分 : int
@@ -28,7 +33,7 @@ hide empty methods
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-  class "管理者" as E04 {
+  class "管理者" as E04 <<mid>> {
     - 管理者ID : int
     - メールアドレス : String
     - 名前 : String
@@ -93,7 +98,7 @@ hide empty methods
   class "フォロー" as E14 {
     - フォロー日時 : Date
   }
-  class "通知" as E15 {
+  class "通知" as E15 <<mid>> {
     - 種類 : int
     - 内容 : String
     - 既読 : boolean
@@ -120,7 +125,7 @@ hide empty methods
     - 作成日時 : Date
     - 最新メッセージ日時 : Date
   }
-  class "ダイレクトメッセージ" as E19 {
+  class "ダイレクトメッセージ" as E19 <<mid>> {
     - 本文 : String
     - 送信日時 : Date
     - 既読 : boolean
@@ -135,7 +140,7 @@ hide empty methods
     - 選択肢 : String
     - 表示順 : int
   }
-  class "アンケート投票" as E22 {
+  class "アンケート投票" as E22 <<mid>> {
     - 投票日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
@@ -145,7 +150,7 @@ hide empty methods
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-  class "投稿" as E24 {
+  class "投稿" as E24 <<hub>> {
     - 投稿ID : int
     - 本文 : String
     - 更新日時 : Date
@@ -159,9 +164,9 @@ hide empty methods
   abstract class "リアクション" as E25 {
     - 日時 : Date
   }
-  class "いいね" as E26 {
+  class "いいね" as E26 <<mid>> {
   }
-  class "共有" as E27 {
+  class "共有" as E27 <<mid>> {
   }
   abstract class "通報" as E28 {
     - 通報ID : int
@@ -177,7 +182,7 @@ hide empty methods
   }
   class "ユーザー通報" as E31 {
   }
-  class "イベント" as E32 {
+  class "イベント" as E32 <<hub>> {
     - イベントID : int
     - 名称 : String
     - 主催者の表示名 : String
@@ -209,7 +214,7 @@ hide empty methods
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-  class "イベント質問" as E35 {
+  class "イベント質問" as E35 <<mid>> {
     - 本文 : String
     - 投稿日時 : Date
     - 削除フラグ : boolean
@@ -227,7 +232,7 @@ hide empty methods
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
-  class "施設" as E38 {
+  class "施設" as E38 <<mid>> {
     - 施設ID : int
     - 名称 : String
     - 種類 : int
