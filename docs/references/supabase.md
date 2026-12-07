@@ -25,8 +25,11 @@ postgresql://postgres.<project-ref>:<password>@aws-0-ap-northeast-1.pooler.supab
 ## マイグレーション
 - sqlx のマイグレーション(`backend/migrations/*.sql`)を正とする。Supabase のダッシュボードでテーブルを手で作らない
 - 本番への適用は、当面は手元から `DATABASE_URL=<Session pooler> sqlx migrate run`。自動化は DB を足す計画で決める
-- RLS(行レベルセキュリティ)は使わない。アプリは backend 経由でしか DB に触らず、認可は `app` 層が行う(ARCHITECTURE.md)。
-  anon key をアプリに配らないこと
+- RLS(行レベルセキュリティ)は **全表で有効にし、ポリシーは置かない**(ADR-0036)。Supabase は public の表を Data API(PostgREST)に出すので、
+  有効にしないと URL と公開用の鍵(publishable / anon key)だけで全表を読み書きできる。ポリシーが無ければ、公開用の鍵では Data API から 1 行も見えない(service role 鍵は RLS を通らないので、漏れると全表に触れる。下の「ストレージ」の注意と同じ)
+- 認可は今までどおり `app` 層が行う(ARCHITECTURE.md)。RLS のポリシーで認可を書かない。backend は表の持ち主として直接つなぐので RLS の影響を受けない
+- 表を足すマイグレーションには、その表の `ALTER TABLE ... ENABLE ROW LEVEL SECURITY;` も書く(`make lint-repo` が見る)。
+  公開用の鍵はアプリに配らない(配る必要が無い)
 
 ## ストレージ
 - backend が `SUPABASE_SERVICE_ROLE_KEY` でアップロードし、閲覧は有効期限付きの署名 URL を返す

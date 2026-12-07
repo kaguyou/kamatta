@@ -52,14 +52,18 @@
 | 2026-12-08 | er-diagram.md(通知) | 通知に「誰が」の列が無く、いいね・フォローした相手は 内容 の文字列にしか残らない。フォロー通知から相手のプロフィールに飛べない | 通知を実装する計画で、相手のユーザーID を持つか決めて新しい ADR に書く | S |
 | 2026-12-08 | er-diagram.md(混雑度状況の 削除フラグ・削除日時) | ADR-0012 で 1 行を上書きする方式なのに削除フラグがあり、いつ立てるのかが読み取れない | 班で使い道を確かめ、不要なら ER 図とクラス図から外す | S |
 | 2026-12-08 | er-diagram.md(イベント) | 日時と中止の整合(終了は開始より後、中止のときだけ中止理由・中止日時、申込締切は開始以前)を守る CHECK が無い | #34 の「人数制限と定員」と一緒に決め、ER 図の「行の制約」に足す | S |
-| 2026-12-08 | backend/migrations/0001_init.sql、docs/references/supabase.md | 「RLS は使わない」方針のまま表を作ると、Supabase の Data API(PostgREST)から publishable key だけで全表を読み書きできる。鍵をアプリに配らなくても、URL と鍵が漏れれば backend を通らずに触れる。Supabase の診断でも重大として出る | **本番に適用する前に** 決める: 全表で RLS を有効にしてポリシーを置かない(backend の接続は RLS を通らないので影響なし)か、Data API を切るか。決めたら ADR に書き、supabase.md を直す | L |
 | 2026-12-08 | backend/migrations/0001_init.sql | イベントの状態(1=開催予定 2=中止)とイベント参加の状態(1=参加 2=取消)の番号は、ER 図に無いので並び順で仮に決めた。ほかの状態・種類・権限・公開範囲・混雑度・通報理由は値が未定で CHECK を付けていない | #34 で値の一覧を決めたら ER 図に書き、次の番号のマイグレーションで CHECK を合わせる | M |
 | 2026-12-08 | backend/migrations/、.github/workflows/check.yml | マイグレーションを流す検査が `make check` に無い(sqlx も CI の Postgres もまだ入っていない)。0001 は手元の PostgreSQL 17 に流して ER 図と突き合わせただけ | infra に DB をつなぐ計画で sqlx を入れ、CI に Postgres のサービスを立てて、マイグレーションを流すテストを足す | M |
 | 2026-12-08 | Makefile(gen-docs)、ADR-0035 | 凍結したシーケンス図の写しが `make gen-docs` で上書きされうる。gen-docs は `SEQDIAG_PDF`(既定は修正版20 の PDF)があると `docs/references/seqdiag/` を作り直すが、その PDF に PR #60 のレビューの直しが入っているかは確かめていない | gen-docs から gen-seqdiag を外すか、PDF から作り直した写しと main の写しの差分が 0 になるのを確かめる。それまで、gen-docs の後に `git status` で seqdiag/ が変わっていないのを見る | M |
+| 2026-12-08 | docs/references/seqdiag/index.md、scripts/seqdiag/to_markdown.py | 写しの目次(機械生成)が「状態: 草案(図はまだ修正中)」のまま。生成元の文言は「確定(凍結。ADR-0035)」に直したが、元の PDF が手元に無く、作り直していない | 凍結版の PDF で `make gen-seqdiag` を回し、目次の文言が変わり、ほかの写しに差分が出ないのを確かめる(上の「gen-docs で上書きされうる」の行と一緒に) | S |
+| 2026-12-08 | ADR-0036、Supabase のダッシュボード | Data API(PostgREST)は使わないのに有効のまま。RLS で表は守っているが、口そのものを切る(二重の守り)かは決めていない。service role 鍵は RLS を通らないので、漏れたときに Data API から全表に触れる経路は、切らない限り残る | 本番 DB を用意する作業(#11)で、切るかどうかを決めて supabase.md に書く | S |
+| 2026-12-08 | ADR-0036、backend/migrations/ | RLS が守るのは表だけ。public に置いたビューは持ち主の権限で動いて RLS を通らず、`SECURITY DEFINER` の関数も Data API から呼べる。0001 にはどちらも無いので今は実害なし | ビューか関数を初めて足すマイグレーションで、扱い(ビューは `security_invoker`、関数は public に置かない、など)を決めて ADR に書き、lint で止める | S |
+| 2026-12-08 | scripts/lint-repo.sh(RLS の検査) | `CREATE UNLOGGED TABLE` / `CREATE TEMP TABLE` と、引用符で囲んだ表名は拾わず、RLS の書き忘れがあっても通る。0001 は該当しない | マイグレーションを流すテストを足すとき(sqlx と CI の Postgres)に、流した後の DB で「RLS が無効な表が 0」を見る検査に置き換える | S |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
 |---|---|---|---|
+| 2026-12-08 | backend/migrations/0001_init.sql、docs/references/supabase.md | 「RLS は使わない」方針のまま表を作ると、Supabase の Data API から公開用の鍵だけで全表を読み書きできた | 2026-12-08-最初のマイグレーションを作る(ADR-0036: 全表で RLS を有効にし、ポリシーは置かない。lint で表の足し忘れを止める) |
 | 2026-12-08 | docs/references/seqdiag/ | シーケンス図が修正中で、実装が図と食い違う可能性があった | 2026-12-08-最初のマイグレーションを作る(main の写しのまま凍結した: ADR-0035。product-specs の状態を「確定」にした。写し直しはしていない) |
 | 2026-12-08 | ADR-0029 | 予定のカテゴリ(値 1〜6)に DB の CHECK 制約が無かった | 2026-12-08-最初のマイグレーションを作る(`ck_user_schedules_category`) |
 | 2026-12-08 | ADR-0033、er-diagram.md | 写真・動画・いいね・共有・通知・自動ログイントークンの「どちらか片方だけ」を DB で守る制約が未決定だった(#33) | 2026-12-08-ER図に足りない制約を足す(ADR-0034 で CHECK に決め、ER 図の「行の制約」に書いた) |
