@@ -4,8 +4,8 @@
 |---|---|
 | [core-beliefs.md](core-beliefs.md) | 判断に迷ったときの基準。迷ったらここ |
 | [adr/](adr/) | 設計判断の記録。1 判断 1 ファイル、番号順 |
-| [classdiag/](classdiag/README.md) | 詳細クラス図の PlantUML(**正**)。エンティティ 40・DM 32・ctl 41・画面 40。描画は `make gen-classdiag` → `docs/generated/classdiag/` |
-| [er-diagram.md](er-diagram.md) | ER 図(**正**)。表 37 の列・型・キー・制約を Mermaid の図と表で。migrations(#28)の元 |
+| [classdiag/](classdiag/README.md) | 詳細クラス図の PlantUML(**正**)。エンティティ 41・DM 32・ctl 41・画面 40。描画は `make gen-classdiag` → `docs/generated/classdiag/` |
+| [er-diagram.md](er-diagram.md) | ER 図(**正**)。表 38 の列・型・キー・制約を Mermaid の図と表で。migrations(#28)の元 |
 | [classdiag-review-2026-12-03.md](classdiag-review-2026-12-03.md) | 詳細クラス図(4 層・36 エンティティ)のレビュー。DM の戻り値・引数の欠落、重複メソッド、主キーの欠落、シーケンス図との食い違いと実装への対応表 |
 | [seqdiag-review-2026-12-03.md](seqdiag-review-2026-12-03.md) | シーケンス図(修正版15)のレビュー。約束にすべき決め(A)、図の直し方(B)、11/28 修正一覧との照合(C)、未決の質問(D) |
 | [../../ARCHITECTURE.md](../../ARCHITECTURE.md) | 全体の地図(設計文書の親) |
@@ -13,6 +13,7 @@
 ## ADR 一覧(新しいものを上に追記)
 | 番号 | 題名 | 状態 | 日付 |
 |---|---|---|---|
+| 0033 | [エンティティの多重度を 3 か所直し、質問・回答の通報を足す](adr/0033-エンティティの多重度を直し質問の通報を足す.md) | 採用 | 2026-12-07 |
 | 0032 | [スマホアプリは Compose Multiplatform で作り、Android と iOS で画面まで共有する](adr/0032-スマホアプリはCompose-Multiplatformで作りAndroidとiOSで画面まで共有する.md) | 採用(ADR-0006 を置き換え) | 2026-12-07 |
 | 0031 | [参加の取り消しは状態の更新のままにし、再度の参加は「なければ INSERT・あれば UPDATE」にする](adr/0031-参加の取り消しは状態の更新のままにし再参加は上書きする.md) | 採用(ADR-0028 を置き換え) | 2026-12-07 |
 | 0030 | [イベントの中止を削除と分け、中止したイベントは開催日まで「中止」の印を付けて一覧に残す](adr/0030-イベントの中止を削除と分け・中止したイベントは開催日まで一覧に残す.md) | 採用 | 2026-12-07 |
