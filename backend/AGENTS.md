@@ -19,7 +19,7 @@ kamatta の API サーバ(Rust、axum + tokio)。業務ルールはすべてこ�
 | `rustfmt.toml` | 整形設定(幅 100) |
 
 ## 依存
-- 層の向きは [../ARCHITECTURE.md](../ARCHITECTURE.md) §2。`make deps` が `use` 行を見て違反を止める
+- 層の向きは [../ARCHITECTURE.md](../ARCHITECTURE.md) §2。`make deps` が `use` 文と `crate::<層>` のフルパスを見て違反を止める
 - crate を足すときは `Cargo.toml` に 1 行コメントで「何のため」を書く
 
 ## このフォルダのルール

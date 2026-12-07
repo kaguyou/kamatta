@@ -18,7 +18,7 @@
 | 2026-12-02 | docs/references/supabase.md | 本番マイグレーションは手元から手動。自動化していない | DB を足す計画で、deploy.yml に `sqlx migrate run` を入れるか決める | S |
 | 2026-12-02 | android/app/src/main/AndroidManifest.xml | `usesCleartextTraffic=true`(開発用の平文 HTTP) | 公開前に外し、HTTPS の API にする | S |
 | 2026-12-02 | .github/workflows/check.yml | rust-toolchain / setup-node / setup-java / cache をタグ指定(SHA 固定でない) | dependabot の更新に合わせて SHA に固定する | S |
-| 2026-12-02 | scripts/check-deps.sh | `use` 行だけを見る。関数の中の `crate::infra::X` は見逃す | 層をまたぐ違反が実際に起きたら cargo-modules 等で機械化する | S |
+| 2026-12-07 | scripts/check-deps.sh | 文字列で見る簡易版のまま。`super::super::infra` のような相対パスと、マクロが組み立てるパスは見逃す | 層をまたぐ違反が実際に起きたら cargo-modules 等で機械化する | S |
 | 2026-12-02 | admin-web/package.json | eslint 9 系(npm が非推奨と警告)。10 系は typescript-eslint の対応を確認してから | dependabot の PR が来たら上げる | S |
 | 2026-12-02 | .claude/hooks/post-edit.sh | Kotlin の整形(ktlint)が入っていないので `.kt` は整形されない | ktlint を入れるか、Android Studio の整形に任せると決める | S |
 | 2026-12-03 | docs/design-docs/classdiag/entities.puml | 関連線と継承の 3 本目は PNG から追えず推測で復元した(`' ?` の箇所) | 図の作者に確認して直す | M |
@@ -46,10 +46,14 @@
 | 2026-12-06 | ADR-0025 | 図(修正版18)の sd09 に日時の条件のサーバー確認(手順 33 の前)が無く、sd08・sd09 に公開範囲の確認(参加・お知らせ・質問・返信・新イベント通知の宛先・範囲外 ID の「見つからない」)が無い | 元の図を直して次の修正版(修正版20 以降。修正版19 は ADR-0029 の予定カテゴリだけ)を作り、`make gen-seqdiag SEQDIAG_PDF=<PDF>` で写し直す | M |
 | 2026-12-07 | ADR-0029 | 予定のカテゴリを固定の 6 つ(値 1〜6)にし、図(修正版19)の sd11・sd12 に入れた。詳細クラス図・ER 図のユーザー予定のカテゴリには値の意味と CHECK 制約(1〜6)がまだ無い | 元のクラス図・ER 図を直して #27・#28 で写す。migrations で CHECK 制約を付ける | S |
 | 2026-12-07 | ADR-0030 | イベントの中止を削除と分け、開催日まで一覧に残すと決めたが、図(sd07・08・09・10・11・16・22・42、管理者のイベント画面)はまだ「削除=中止」のまま。詳細クラス図・ER 図のイベントに 状態・中止理由・中止日時 が無い。参加者がいる開催前イベントを中止せずに削除できるか、管理者による削除・退会時の削除の扱いは未決定 | 元の図を直して次の修正版で写す。クラス図・ER 図は #27・#28。未決定の 2 点は班で決めたら新しい ADR に書く | M |
+| 2026-12-07 | backend/src/entry/mod.rs | `PORT` が数字として読めないとき、黙って 8080 で待ち受ける(ADR-0002 の「黙って成功しない」と逆) | 設定の読み込みを足す計画(DB の接続文字列を読むとき)で、読めない値は起動時にエラーにする | S |
+| 2026-12-07 | .env.example、Makefile、admin-web/vite.config.ts | `.env` を読むしくみが無い。backend も Vite の設定も、シェルで export した環境変数しか見ない。`.env.example` を写して `.env` を作っても効かない | DB を足す計画で、読み込み方(`make run-*` で読ませるか、各自 export するか)を決めて `.env.example` の説明と合わせる | S |
+| 2026-12-07 | docs/generated/classdiag/dm.svg | 手元の PlantUML で `make gen-classdiag` を回すと、`dm.svg` だけコミット済みのものと差が出る(puml が新しいのか、PlantUML の版の差かは未確認) | クラス図を次に直すとき(#27)に、CI と同じ版(1.2026.10)で作り直してコミットする | S |
 
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
 |---|---|---|---|
+| 2026-12-07 | scripts/check-deps.sh | `use` 行だけを見ていて、関数の中の `crate::infra::X`、`pub use`、複数行の `use` を見逃していた | 2026-12-07-検査としくみの穴を直す(`use` 文を `;` までつないで見る。`crate::<層>` のフルパスも見る) |
 | 2026-12-06 | ADR-0021 | エンティティ名「イベント参加申請」を「イベント参加」に変えるかが未決定だった | ADR-0024 で「変える」と決定(Issue #43)。図の名前の直しは未返済の ADR-0024 の行 |
 | 2026-12-05 | .github/workflows/claude.yml, claude-review.yml, doc-gardening.yml | Secrets に鍵が無く、@claude 連携・PR の自動レビュー・週 1 の文書点検が何もしなかった | 2026-12-05-PRの自動レビュー(`/install-github-app` で `CLAUDE_CODE_OAUTH_TOKEN` を登録) |
 | 2026-12-05 | .github/workflows/check.yml | CI に PlantUML が無く、クラス図の構文検査が飛んでいた | 2026-12-05-構造の手直し(版とハッシュを固定して jar を取得) |

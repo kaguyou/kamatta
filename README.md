@@ -44,7 +44,7 @@ make lint-repo                        # 文書だけの変更なら、これが�
 
 ## 読む順番
 AI エージェントも人も [AGENTS.md](AGENTS.md) から。地図は [ARCHITECTURE.md](ARCHITECTURE.md)、
-画面の挙動は [docs/references/seqdiag/](docs/references/seqdiag/index.md)(シーケンス図 41 枚の写し、修正中)。
+画面の挙動は [docs/references/seqdiag/](docs/references/seqdiag/index.md)(シーケンス図 42 枚の写し、修正中)。
 
 ## 構成
 ```
@@ -55,11 +55,11 @@ backend/           Rust API。src/{entry,app,domain,infra} + tests/
 android/           Kotlin アプリ。app/src/main/java/jp/kamatta/app/
 admin-web/         TypeScript 管理 Web。src/{api,pages}
 docs/
-├── design-docs/   core-beliefs.md、adr/(0003 スタック、0004 構成)
+├── design-docs/   core-beliefs.md、adr/(設計判断。索引は index.md)、classdiag/(クラス図の PlantUML)
 ├── exec-plans/    active/、completed/、tech-debt-tracker.md
-├── product-specs/ 画面一覧(41 画面)と状態
+├── product-specs/ 画面一覧(図 42 枚)と状態
 ├── references/    要件定義書の写し、seqdiag/(図の写し、機械生成)
-├── generated/     db-schema.md(手で触らない、make gen-docs)
+├── generated/     db-schema.md、classdiag/*.svg(手で触らない、make gen-docs)
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh、find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
 .claude/           権限・フック・スキル・エージェント・コマンド

@@ -3,8 +3,10 @@
 #
 # 対象は backend/src/{domain,app,infra,entry}(ADR-0004)。android / admin-web は API 経由でしか backend を
 # 使えない(ソースを import する手段がない)ので、ここでは見ない。
-# Rust の `use` 行を文字列で見るだけの簡易版。`use crate::infra::...` のような行を捕まえる。
-# 見逃すもの: 関数の中のフルパス参照(crate::infra::X::new())。厳しくしたいときは cargo-modules 等を併用する
+# Rust のソースを文字列で見るだけの簡易版。捕まえるもの:
+#   - `use` 文(`pub use`・`pub(crate) use`、`;` まで複数行に渡るものも)に禁止された層の名前が出る
+#   - `use` 以外の行に `crate::infra::X::new()` のようなフルパスが出る
+# 見逃すもの: `super::super::infra` のような相対パス、マクロが組み立てるパス。コメント(`//`)は見ない
 #
 # 違反が見つかったら、場所と直し方を標準エラーに出して終了コード 1 で終える。
 set -u
@@ -28,18 +30,41 @@ hint_for() {
   esac
 }
 
+# 1 ファイルを読み、違反を「ファイル:行:禁止された層:内容」で出す
+scan() {
+  awk -v bads="$1" '
+    BEGIN { nb = split(bads, B, " ") }
+    FNR == 1 { inuse = 0 }
+    {
+      line = $0
+      sub(/\/\/.*/, "", line)
+      if (!inuse && line ~ /^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]/) { inuse = 1; start = FNR; stmt = "" }
+      if (inuse) {
+        stmt = stmt " " line
+        if (line ~ /;/) {
+          gsub(/[[:space:]]+/, " ", stmt)
+          for (i = 1; i <= nb; i++)
+            if (stmt ~ ("[^[:alnum:]_]" B[i] "([^[:alnum:]_]|$)")) printf "%s:%d:%s:%s\n", FILENAME, start, B[i], stmt
+          inuse = 0
+        }
+        next
+      }
+      for (i = 1; i <= nb; i++)
+        if (line ~ ("crate::" B[i] "([^[:alnum:]_]|$)")) printf "%s:%d:%s:%s\n", FILENAME, FNR, B[i], line
+    }' "$2"
+}
+
 status=0
 for layer in domain app infra; do
   dir="backend/src/$layer"
   [ -d "$dir" ] || continue
-  for bad in $(forbidden_for "$layer"); do
-    # `use` 行で、禁止された層の名前が単語として現れるもの(infra_x のような別名は拾わない)
-    while IFS=: read -r loc num content; do
+  while IFS= read -r file; do
+    while IFS=: read -r loc num bad content; do
       echo "[deps] ${loc}:${num}: ${layer} が ${bad} に依存している。$(hint_for "$layer")(ARCHITECTURE.md §2)" >&2
       echo "       ${content}" >&2
       status=1
-    done < <(grep -rnE --include='*.rs' "^[[:space:]]*use[[:space:]].*[^[:alnum:]_]${bad}([^[:alnum:]_]|$)" "$dir" 2>/dev/null)
-  done
+    done < <(scan "$(forbidden_for "$layer")" "$file")
+  done < <(find "$dir" -name '*.rs' | sort)
 done
 
 if [ "$status" -eq 0 ]; then
