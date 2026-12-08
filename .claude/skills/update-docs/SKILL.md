@@ -9,7 +9,7 @@ description: 実装が終わったあとに AGENTS.md / ARCHITECTURE.md / ADR / 
 
 1. **計画**: `docs/exec-plans/active/` の該当ファイルに「振り返り」を書き、`completed/` へ `git mv`
 2. **負債**: 計画の「残した負債」を `docs/exec-plans/tech-debt-tracker.md` に転記
-3. **判断**: 新しい設計判断があれば `docs/design-docs/adr/` に追加し、`index.md` の一覧に 1 行
+3. **判断**: 新しい技術・設計判断があれば `docs/design-docs/adr/` に追加し、`index.md` の一覧に 1 行。画面・機能の仕様が決まった・変わったときは `docs/product-specs/` の該当ファイルを書き換える(ADR にしない。ADR-0038)
 4. **地図**: フォルダや依存の向きが変わったら `ARCHITECTURE.md` §3 の表を更新
 5. **目次**: 置き場所やコマンドが変わったら `AGENTS.md` §3・§6 と `README.md` の「構成」を更新。AGENTS.md は 100 行を超えたら削る
 6. **生成物**: スキーマ・API が変わったら `make gen-docs` を回す(手編集しない)

@@ -25,7 +25,7 @@
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
 | `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`)、ER 図(`er-diagram.md`) | ADR は追記のみ(過去を書き換えない) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
-| `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態) | 仕様変更時 |
+| `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態、領域ごとの「今の仕様」) | 仕様が決まった・変わったとき(書き換える) |
 | `docs/references/` | 要件定義書の写し、シーケンス図 42 枚の写し(`seqdiag/`、**機械生成**)、デザインから届いた Android のレイアウト XML(`android-layout/`、手で直さない) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
 | `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
@@ -40,12 +40,12 @@
 2. **実装する**: 計画の「完了条件」を満たすまで。範囲外は触らない。画面の挙動は `docs/references/seqdiag/sdNN-*.md` に従う
 3. **確かめる**: `make check` を回し、**全部通るまで直す**。テストを消したり、通るように書き換えたりしない。
    終えるときは実行結果を見せる(停止時フックも `make check` を回し、落ちていれば差し戻す)
-4. **記録する**: 判断は ADR、負債は `tech-debt-tracker.md`、計画は `completed/` へ移動
+4. **記録する**: 技術判断は ADR、仕様の決定は product-specs、負債は `tech-debt-tracker.md`、計画は `completed/` へ移動
 5. **目次を直す**: 構造が変わったら AGENTS.md / ARCHITECTURE.md / README.md の「構成」を更新
 
 ## 5. 守ること(最小)
 - `docs/generated/` と `docs/references/seqdiag/` は編集禁止。生成元(マイグレーション / PDF)を直して再生成する
-- 設計判断は ADR に残す。チャットの中だけで決めない
+- **技術・設計の判断は ADR、画面・機能の仕様の決定は `docs/product-specs/`(書き換える)、議論は issue**(ADR-0038)。チャットの中だけで決めない
 - 既存の挙動を変える変更は、計画ファイルに理由を書いてから
 - 秘密情報(鍵・トークン・個人情報)はコミットしない。`.env` はテンプレ(`.env.example`)のみ。Supabase の service role 鍵はアプリに埋め込まない
 - 依存の向きは [ARCHITECTURE.md](ARCHITECTURE.md) §依存の向き に従う。逆流させない
@@ -69,7 +69,7 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 ## 7. 用語
 | 用語 | 意味 |
 |---|---|
-| ADR | Architecture Decision Record。1 判断 1 ファイル |
+| ADR | Architecture Decision Record。技術・設計の判断 1 件 1 ファイル(仕様の決定は含めない) |
 | exec-plan | 1 作業単位の実行計画。完了条件つき |
 | 負債 | 意図して後回しにしたもの。必ず tracker に書く |
 | sdNN | シーケンス図の番号(画面 1 枚 = 1 図)。sd01〜23 利用者、sd24〜38 管理者、sd39〜41 共通、sd42 定期実行(サーバー側) |

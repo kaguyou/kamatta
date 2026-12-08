@@ -61,7 +61,7 @@ docs/
 ├── design-docs/   core-beliefs.md、adr/(設計判断。索引は index.md)、classdiag/(クラス図の PlantUML)、
 │                  er-diagram.md(ER 図)、図のレビュー 2 本
 ├── exec-plans/    active/、completed/、tech-debt-tracker.md(計画のテンプレは README.md)
-├── product-specs/ 画面一覧(図 42 枚)と状態
+├── product-specs/ 画面一覧(図 42 枚)と状態、領域ごとの「今の仕様」(通知・イベント・予定・アカウントと設定・通報)
 ├── references/    要件定義書の写し、seqdiag/(図の写し、機械生成)、android-layout/(デザインから届いたレイアウト XML)、
 │                  deploy-cloud-run.md(GCP の準備)、supabase.md
 ├── generated/     db-schema.md、classdiag/*.svg(手で触らない、make gen-docs)
