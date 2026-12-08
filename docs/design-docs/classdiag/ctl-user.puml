@@ -90,7 +90,7 @@ class "学内マップ画面ctl" as C13 {
 class "施設の投稿画面ctl" as C14 {
   + 選べる場所を取得する()
   + 階を取得する(建物ID : int)
-  + 施設利用予定を登録する(場所 : 施設, 日付 : Date, 利用時間 : String, ひとこと : String)
+  + 施設利用予定を登録する(場所 : String, 日付 : Date, 利用時間 : String, ひとこと : String)
 }
 class "検索画面ctl" as C15 {
   + 検索前に表示する情報を取得する()
