@@ -1,6 +1,6 @@
 # ADR-0038: ADR は技術判断だけにし、画面・機能の仕様の決定は product-specs に書く
 
-- 状態: 採用
+- 状態: 採用(ADR-0001 の対象を技術・設計の判断に狭める。ADR-0035 の「図を変える前に ADR」を技術・設計の変更に限る)
 - 日付: 2026-12-08
 - 関係する計画: なし(Issue #75 の検討結果)
 
@@ -17,7 +17,10 @@ Issue #75 で、リポジトリの持ち主(kaguyou)が「仕様の決定でも�
 - 議論は issue。技術判断は ADR、仕様の決定は product-specs、議論は issue と使い分ける
 - 領域の分け方は機能ごと(通知・イベント・予定・アカウントと設定・通報)。画面ごとの一覧は今までどおり `product-specs/index.md`
 - 境目のもの(0012 混雑度を 1 行で上書き、0015 クラス図の書き方、0017 学籍番号の取り出し)は、DB・図の作りに関わるので ADR のまま残す。迷ったら ADR にせず、product-specs に書いてから、覆すと作り直しが大きいと分かった時点で ADR にする
-- 過去の ADR は消さず、本文も状態の行も変えない。次の ADR の中身を product-specs に移した。`docs/design-docs/index.md` に移し先の表を足す
+- 過去の ADR は消さず、本文は変えない。次の ADR の中身を product-specs に移し、状態の行に移し先を書き足した。`docs/design-docs/index.md` の一覧と移し先の表にも書く
+- 過去の ADR の状態の行は、置き換え・却下・product-specs へ移したときだけ書き換えてよい(ADR-0006・0028 で今までしてきたのと同じ)。読んだ人が、その ADR がまだ有効かを状態の行で分かるようにするため
+- 凍結した図(ADR-0035)を**仕様の変更で**直すときは、ADR の代わりに product-specs を先に書き換え(根拠の issue 付き)、それを根拠に図を直す。**技術・設計の変更で**図を直すときは、今までどおり先に ADR
+- tech-debt-tracker の「返す条件」も同じ使い分けにする。仕様の未決定は「決まったら product-specs の○○.md を書き換える」、技術の未決定は「新しい ADR に書く」
 
 | 移した ADR | 移し先 |
 |---|---|
@@ -38,6 +41,6 @@ Issue #75 で、リポジトリの持ち主(kaguyou)が「仕様の決定でも�
 
 ## 結果・影響
 - 良くなること: 仕様の変更が書き換えで済む。ADR は技術の「なぜ」に絞られる
-- 悪くなること: 移した後も、旧 ADR の本文には古い仕様が残る(状態の行も変えないため)。旧 ADR は履歴として読み、今の仕様は product-specs を見る
+- 悪くなること: 移した後も、旧 ADR の本文には古い仕様が残る。状態の行に移し先を書いたので、旧 ADR は履歴として読み、今の仕様は product-specs を見る
 - product-specs は図と食い違わせない。図(凍結済み、ADR-0035)と矛盾する仕様が必要なときは、AGENTS.md §5 の手順に従う
-- 変わるファイル・文書: AGENTS.md §3・§5、CLAUDE.md、ADR-0000(テンプレ)、`.claude/commands/adr.md`、core-beliefs.md、docs/design-docs/index.md、docs/product-specs/、README.md
+- 変わるファイル・文書: AGENTS.md §3・§5、CLAUDE.md、tech-debt-tracker.md、移した ADR の状態の行、ADR-0000(テンプレ)、`.claude/commands/adr.md`、core-beliefs.md、docs/design-docs/index.md、docs/product-specs/、README.md

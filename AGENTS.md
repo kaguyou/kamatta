@@ -23,7 +23,7 @@
 | `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
 | `android/` | Kotlin のスマホアプリ(Jetpack Compose)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
-| `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`)、ER 図(`er-diagram.md`) | ADR は追記のみ(過去を書き換えない) |
+| `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`)、ER 図(`er-diagram.md`) | ADR は追記のみ(本文は書き換えない。状態の行は、置き換え・却下・product-specs へ移したときだけ書き換えてよい) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
 | `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態、領域ごとの「今の仕様」) | 仕様が決まった・変わったとき(書き換える) |
 | `docs/references/` | 要件定義書の写し、シーケンス図 42 枚の写し(`seqdiag/`、**機械生成**)、デザインから届いた Android のレイアウト XML(`android-layout/`、手で直さない) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
@@ -50,7 +50,7 @@
 - 秘密情報(鍵・トークン・個人情報)はコミットしない。`.env` はテンプレ(`.env.example`)のみ。Supabase の service role 鍵はアプリに埋め込まない
 - 依存の向きは [ARCHITECTURE.md](ARCHITECTURE.md) §依存の向き に従う。逆流させない
 - 指示された範囲の外のコード(テストの期待値など)は触らない
-- シーケンス図は**凍結済み**(ADR-0035)。図と矛盾する実装が必要なら、実装を曲げずに図の修正点を計画ファイルに書き、班で決めて ADR に残してから図を直す
+- シーケンス図は**凍結済み**(ADR-0035)。図と矛盾する実装が必要なら、実装を曲げずに図の修正点を計画ファイルに書き、班で決めて記録してから図を直す(技術・設計の変更は ADR、仕様の変更は product-specs。ADR-0038)
 
 ## 6. コマンド
 ```bash
