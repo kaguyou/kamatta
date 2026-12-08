@@ -3,6 +3,7 @@
 学内SNS(kamatta)のデータベースの論理設計。**ここが正**(元: 学内SNS_ER図_v7.asta の仕様 `er_spec`)。
 2026-12-07 に、シーケンス図 修正版20 と ADR-0017〜0031・0033 の決定を入れて作り直した。
 2026-12-08 に、足りなかった重複禁止と CHECK を足した(ADR-0034、#33)。列と関連は変えていない。
+同じ日に、通知の起こした人(ADR-0039)とダイレクトメッセージ通報(ADR-0037)を足した。
 実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
 
 ## この版で入れた決定
@@ -20,6 +21,8 @@
 | ADR-0009 取り消し・解除は物理削除 | `いいね`・`共有`・`フォロー` から 削除フラグ・削除日時 を外した(取り消しは DELETE。代替キーで再いいねが弾かれないように) |
 | ADR-0033 多重度の直し | `質問通報` を追加(通報された質問・回答の質問ID)。Googleアカウントにユーザーがいなくてもよい(管理者だけのアカウント)。写真・動画は投稿か DM のどちらか片方に属し、投稿 1 つに 4 枚まで |
 | ADR-0034 足りない制約 | 重複禁止を 8 本、行の制約(CHECK)を足した。「片方だけ値が入る外部キー」「DM ルームの重複」「管理者メールの重複」を「まだ決めていないこと」から外した |
+| ADR-0037 DM の通報 | `ダイレクトメッセージ通報` を追加 |
+| ADR-0039 通知の起こした人 | `通知.起こした人ID` を追加(NULL 可。前日のお知らせなどには起こした人がいない) |
 | ADR-0031 再参加 | `イベント参加` の主キーはそのまま。状態は 参加・取消。参加者・参加人数を数えるときは状態が参加の行だけ |
 
 ## 図
@@ -132,6 +135,7 @@ erDiagram
     notifications["通知"] {
         INT notification_id PK "通知ID"
         INT to_user_id FK "宛先ユーザーID"
+        INT actor_user_id FK "起こした人ID"
         INT post_id FK "投稿ID"
         INT event_id FK "イベントID"
         INT kind "種類"
@@ -250,6 +254,10 @@ erDiagram
         INT report_id PK,FK "通報ID"
         INT question_id FK "質問ID"
     }
+    direct_message_reports["ダイレクトメッセージ通報"] {
+        INT report_id PK,FK "通報ID"
+        INT direct_message_id FK "ダイレクトメッセージID"
+    }
     events["イベント"] {
         INT event_id PK "イベントID"
         INT organizer_id FK "主催者ID"
@@ -355,6 +363,7 @@ erDiagram
     users ||--o{ follows : "フォローする人ID"
     users ||--o{ follows : "フォローされる人ID"
     users ||..o{ notifications : "宛先ユーザーID"
+    users |o..o{ notifications : "起こした人ID"
     posts |o..o{ notifications : "投稿ID"
     events |o..o{ notifications : "イベントID"
     users ||..o{ search_histories : "ユーザーID"
@@ -381,6 +390,7 @@ erDiagram
     events ||..o{ event_reports : "イベントID"
     users ||..o{ user_reports : "通報されたユーザーID"
     event_questions ||..o{ question_reports : "質問ID"
+    direct_messages ||..o{ direct_message_reports : "ダイレクトメッセージID"
     users ||..o{ events : "主催者ID"
     facilities ||..o{ events : "施設ID"
     events ||--o{ event_participations : "イベントID"
@@ -400,6 +410,7 @@ erDiagram
     reports ||--o| event_reports : "サブタイプ"
     reports ||--o| user_reports : "サブタイプ"
     reports ||--o| question_reports : "サブタイプ"
+    reports ||--o| direct_message_reports : "サブタイプ"
 ```
 
 ## 表の定義
@@ -538,6 +549,7 @@ erDiagram
 |---|---|---|---|---|
 | 通知ID | `notification_id` | INT | 不可 | PK |
 | 宛先ユーザーID | `to_user_id` | INT | 不可 | FK→ユーザー |
+| 起こした人ID | `actor_user_id` | INT | 可 | FK→ユーザー |
 | 投稿ID | `post_id` | INT | 可 | FK→投稿 |
 | イベントID | `event_id` | INT | 可 | FK→イベント |
 | 種類 | `kind` | INT | 不可 |  |
@@ -693,6 +705,14 @@ erDiagram
 |---|---|---|---|---|
 | 通報ID | `report_id` | INT | 不可 | PK FK→通報 |
 | 質問ID | `question_id` | INT | 不可 | FK→イベント質問 |
+
+### ダイレクトメッセージ通報(`direct_message_reports`)
+通報 のサブタイプ(主キーは 通報 と同じ)。
+
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| 通報ID | `report_id` | INT | 不可 | PK FK→通報 |
+| ダイレクトメッセージID | `direct_message_id` | INT | 不可 | FK→ダイレクトメッセージ |
 
 ### イベント(`events`)
 | 論理名 | 物理名 | 型 | NULL | キー |
