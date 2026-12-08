@@ -589,3 +589,10 @@ CREATE INDEX idx_direct_message_reports_direct_message_id ON direct_message_repo
 ALTER TABLE direct_message_reports ENABLE ROW LEVEL SECURITY;
 ```
 
+## 0003_events_capacity_check.sql
+
+```sql
+-- 人数制限と定員を矛盾させない: 人数制限ありなら定員が入り、なしなら空(ER 図の「行の制約」)。
+ALTER TABLE events ADD CONSTRAINT ck_events_capacity CHECK (has_capacity = (capacity IS NOT NULL));
+```
+
