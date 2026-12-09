@@ -32,10 +32,18 @@ gcloud iam workload-identity-pools providers create-oidc github \
   --location=global --workload-identity-pool=github \
   --issuer-uri=https://token.actions.githubusercontent.com \
   --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
-  --attribute-condition="assertion.repository=='kaguyou/kamatta'"
+  --attribute-condition="assertion.repository=='kaguyou/kamatta' && assertion.ref=='refs/heads/main' && assertion.workflow_ref=='kaguyou/kamatta/.github/workflows/deploy.yml@refs/heads/main'"
 gcloud iam service-accounts add-iam-policy-binding "$SA" \
   --role=roles/iam.workloadIdentityUser \
   --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/kaguyou/kamatta"
+```
+条件は「このリポジトリ」だけでなく、「main ブランチの deploy.yml」に絞る。リポジトリだけの条件だと、
+PR のブランチや別のワークフロー(check.yml・claude.yml など)からも GCP のデプロイ権限を取れてしまう(docs/SECURITY.md)。
+前の手順(リポジトリだけの条件)でプロバイダを作った場合は、条件だけ差し替える:
+```bash
+gcloud iam workload-identity-pools providers update-oidc github \
+  --location=global --workload-identity-pool=github \
+  --attribute-condition="assertion.repository=='kaguyou/kamatta' && assertion.ref=='refs/heads/main' && assertion.workflow_ref=='kaguyou/kamatta/.github/workflows/deploy.yml@refs/heads/main'"
 ```
 
 ## 4. 本番の秘密情報(Secret Manager → Cloud Run の環境変数)

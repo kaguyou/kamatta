@@ -2,3 +2,6 @@
 *.sh text eol=lf
 Makefile text eol=lf
 android/gradlew text eol=lf
+# 生成物とその元は LF に揃える(db-schema.md はマイグレーションと比べて鮮度を見る: scripts/lint-repo.sh)
+backend/migrations/*.sql text eol=lf
+docs/generated/** text eol=lf

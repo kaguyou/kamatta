@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # 停止時フック(Stop): エージェントが「終わった」と言ったときに、本当に終わっているかを確かめる。
-#   1. コード(docs/ と *.md 以外)が変わっていたら make check を回す。落ちていたら止まらせない
-#   2. 記録漏れ(計画・生成物)があれば、一度だけ知らせる
+#   1. 変わった場所に応じた検査を回す。落ちていたら止まらせない(ADR-0041)
+#      - 文書だけ(docs/、*.md): make lint-repo
+#      - backend/ admin-web/ android/: make lint-repo + そのサブプロジェクトの lint と test(backend は deps も)
+#      - それ以外(Makefile、scripts/、.github/、.claude/ など全体に効くもの): make check
+#      全体の make check は PR の CI が必ず回す
+#   2. 記録漏れ(計画・生成物)や、検査を飛ばしたこと(Android SDK が無い)があれば、一度だけ知らせる
 #
 # Claude Code のフックは、終了コード 0 のときの標準出力を Claude に渡さない(画面のログに出るだけ)。
 # 差し戻すには、標準エラーに書いて終了コード 2 で終える。
@@ -35,15 +39,33 @@ changed=$(git -c core.quotePath=false status --porcelain 2>/dev/null | cut -c4- 
 if [ -z "$changed" ]; then rm -f "$counter"; exit 0; fi
 
 msgs=()
-code_changed=$(printf '%s\n' "$changed" | grep -vE '^docs/|\.md$' || true)
-if [ -n "$code_changed" ]; then
-  if ! command -v make >/dev/null 2>&1; then
-    # make が無いのはエージェントには直せないので、知らせるのは 1 回目だけ(同じ文で 3 回差し戻さない)
-    [ "$stop_active" = "false" ] && msgs+=("make が無いので make check を回せていない(検査していない)。入れ方は README「Windows で動かす」。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。")
-  elif ! check_out=$(make check 2>&1); then
-    msgs+=("make check が落ちている。直して、通るまで終わらない(テストを消したり、通るように書き換えたりしない):")
-    msgs+=("$(printf '%s\n' "$check_out" | tail -n 40)")
-  fi
+
+# 変わった場所から、回す検査を決める
+targets=()
+add_target() { local t; for t in "$@"; do case " ${targets[*]-} " in *" $t "*) ;; *) targets+=("$t") ;; esac; done; }
+full=0
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  case "$p" in
+    docs/*|*.md)  ;;  # 文書は lint-repo で見る(下で必ず足す)
+    backend/*)    add_target lint-backend test-backend deps ;;
+    admin-web/*)  add_target lint-admin-web test-admin-web ;;
+    android/*)    add_target lint-android test-android ;;
+    *)            full=1 ;;
+  esac
+done <<< "$changed"
+# ${targets[@]+...}: 空の配列でも bash 3.2(macOS の /bin/bash)の set -u で止まらない書き方
+if [ "$full" -eq 1 ]; then targets=(check); else targets=(lint-repo ${targets[@]+"${targets[@]}"}); fi
+
+if ! command -v make >/dev/null 2>&1; then
+  # make が無いのはエージェントには直せないので、知らせるのは 1 回目だけ(同じ文で 3 回差し戻さない)
+  [ "$stop_active" = "false" ] && msgs+=("make が無いので検査(make ${targets[*]})を回せていない。入れ方は README「Windows で動かす」。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。")
+elif ! check_out=$(make "${targets[@]}" 2>&1); then
+  msgs+=("make ${targets[*]} が落ちている。直して、通るまで終わらない(テストを消したり、通るように書き換えたりしない):")
+  msgs+=("$(printf '%s\n' "$check_out" | tail -n 40)")
+elif [ "$stop_active" = "false" ] && printf '%s\n' "$check_out" | grep -q 'スキップ: Android SDK'; then
+  # 成功扱いだが、検査していない。エージェントには直せないので 1 回だけ知らせる
+  msgs+=("Android SDK が無いので android/ の lint とテストを飛ばした(検査していない)。報告にそう書き、PR の CI の結果で確かめる。")
 fi
 
 # 記録漏れの知らせは、差し戻し中でないとき(1 回目)だけ
