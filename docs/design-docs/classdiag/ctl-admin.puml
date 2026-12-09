@@ -2,133 +2,218 @@
 ' コントロールレイヤ(管理者向け sd24〜38)。sd26・36・38 は共通の 投稿表示UIctl / イベント表示UIctl(ctl-user.puml)も使う。
 ' 2026-12-07 にシーケンス図 修正版20 と ADR-0015〜0031 の決定から作り直した(元: 詳細クラス図 v11 の仕様)。
 ' ctl → DM は関連(実線矢印。ADR-0015)。1 ctl = backend/src/app の 1 モジュール、public メソッド 1 本 = API 1 本。
-title コントロールレイヤ(管理者向け)(15 クラス)
+title コントロールレイヤ(管理者向け)(15 クラス)\n<size:12>左 = ctl、右(青)= その ctl が呼び出す DM(データ管理)。同じ名前の DM は、何度出てきても同じ 1 つのクラス</size>
 skinparam classAttributeIconSize 0
 hide circle
 hide empty fields
 hide <<DM>> members
+hide stereotype
+' DM の箱は青
+skinparam class {
+  BackgroundColor<<DM>> #E8F1FB
+}
+skinparam package {
+  Style rectangle
+  BorderColor #C8C8C8
+}
+skinparam nodesep 8
+skinparam ranksep 70
 hide <<external>> members
 left to right direction
 
-class "管理者ログイン画面ctl" as C27 {
-  + 管理者としてログインする(IDトークン : String)
-  - IDトークンを検証する(IDトークン : String)
-}
-class "通報対象閲覧画面ctl" as C28 {
-  + 通報の一覧と件数を取得する()
-}
-class "通報詳細画面ctl" as C29 {
-  + 通報の詳細を取得する(通報ID : int)
-  + 通報を対応済みにする(通報ID : int, 対応 : String)
-  + アカウントを停止する(ユーザーID : int, 通報理由 : String)
-  + 通報を閉じる(通報ID : int)
-}
-class "検索画面（管理者）ctl" as C30 {
-  + 検索する(キーワード : String, 種類 : String)
-}
-class "タイムライン画面（管理者）ctl" as C31 {
-  + 投稿一覧を取得する()
-}
-class "ログ閲覧画面ctl" as C32 {
-  + ユーザーログを取得する()
-  + ログを取得する(種類 : String)
-}
-class "管理者一覧画面ctl" as C33 {
-  + 管理者一覧を取得する()
-  + 管理者の停止を申請する(管理者ID : int, 申請理由 : String)
-}
-class "管理者アカウント追加画面ctl" as C34 {
-  + 管理者の追加を申請する(名前 : String, メールアドレス : String, 権限 : int, 申請理由 : String)
-}
-class "停止済みアカウント画面ctl" as C35 {
-  + 停止済みアカウントを取得する()
-  + 停止を解除する(ユーザーID : int)
-}
-class "権限申請閲覧画面ctl" as C36 {
-  + 他の管理者の申請を取得する()
-  + 自分の申請を取得する()
-  + 申請を承認する(申請ID : int)
-}
-class "管理者プロフィール画面ctl" as C37 {
-  + 自分のプロフィールを取得する()
-  + ログアウトする()
-}
-class "管理者プロフィール編集画面ctl" as C38 {
-  + 自分のプロフィールを取得する()
-  + アップロード先を発行する(画像の種類 : String, 容量 : int)
-  - 種類・件数・容量を確認する()
-  + プロフィール画像を更新する(画像の保存先 : String)
-  - 初期画像のアドレスにする()
-}
-class "イベント画面（管理者）ctl" as C39 {
-  + イベント一覧を取得する(検索条件 : String, 状態 : int)
-}
-class "学内マップ（施設状況）画面ctl" as C40 {
-  + 建物を取得する()
-  + 建物の施設状況を取得する(建物ID : int)
-  + 施設状況の投稿を削除する(投稿ID : int, 種類 : String)
-}
-class "イベントカレンダー画面（管理者）ctl" as C41 {
-  + 全体カレンダーのイベントを取得する(年月 : Date)
-}
+' 枠 1 つ = ctl 1 つと、それが呼び出す DM。1 つの DM の箱に線を集めると重なって読めないので、
+' 同じ DM を、呼び出す ctl の数だけ描く(別名は <ctl>_<DM>)。図では下から順に並ぶので、ここでは番号の大きい ctl から、DM も逆順に書く。
 
-' ---- 呼び出す DM・外部 ----
-class "管理者DM" as D29 <<DM>>
-class "GoogleアカウントDM" as D01 <<DM>>
-class "自動ログイントークンDM" as D03 <<DM>>
-class "管理者操作ログDM" as D30 <<DM>>
-class "通報DM" as D28 <<DM>>
-class "ユーザーDM" as D02 <<DM>>
-class "管理操作権限申請DM" as D31 <<DM>>
-class "投稿DM" as D14 <<DM>>
-class "イベントDM" as D20 <<DM>>
-class "ユーザー操作ログDM" as D06 <<DM>>
-class "申請承認記録DM" as D32 <<DM>>
-class "イベント参加申請DM" as D21 <<DM>>
-class "施設DM" as D25 <<DM>>
-class "混雑度状況DM" as D26 <<DM>>
-class "施設利用予定DM" as D27 <<DM>>
-C27 --> D29
-C27 --> D01
-C27 --> D03
-C27 --> D30
-C28 --> D28
-C28 --> D02
-C28 --> D31
-C29 --> D28
-C29 --> D14
-C29 --> D20
-C29 --> D02
-C29 --> D30
-C30 --> D02
-C30 --> D14
-C31 --> D14
-C32 --> D06
-C32 --> D30
-C33 --> D29
-C33 --> D31
-C33 --> D30
-C34 --> D29
-C34 --> D31
-C34 --> D30
-C35 --> D02
-C35 --> D30
-C36 --> D31
-C36 --> D32
-C36 --> D29
-C36 --> D30
-C37 --> D29
-C37 --> D03
-C37 --> D30
-C38 --> D29
-C38 --> D30
-C39 --> D20
-C39 --> D21
-C39 --> D28
-C40 --> D25
-C40 --> D26
-C40 --> D27
-C40 --> D30
-C41 --> D20
-C41 --> D28
+package " " as P41 {
+  class "イベントカレンダー画面（管理者）ctl" as C41 {
+    + 全体カレンダーのイベントを取得する(年月 : Date)
+  }
+  class "通報DM" as C41_D28 <<DM>>
+  class "イベントDM" as C41_D20 <<DM>>
+}
+C41 --> C41_D28
+C41 --> C41_D20
+
+package " " as P40 {
+  class "学内マップ（施設状況）画面ctl" as C40 {
+    + 建物を取得する()
+    + 建物の施設状況を取得する(建物ID : int)
+    + 施設状況の投稿を削除する(投稿ID : int, 種類 : String)
+  }
+  class "管理者操作ログDM" as C40_D30 <<DM>>
+  class "施設利用予定DM" as C40_D27 <<DM>>
+  class "混雑度状況DM" as C40_D26 <<DM>>
+  class "施設DM" as C40_D25 <<DM>>
+}
+C40 --> C40_D30
+C40 --> C40_D27
+C40 --> C40_D26
+C40 --> C40_D25
+
+package " " as P39 {
+  class "イベント画面（管理者）ctl" as C39 {
+    + イベント一覧を取得する(検索条件 : String, 状態 : int)
+  }
+  class "通報DM" as C39_D28 <<DM>>
+  class "イベント参加申請DM" as C39_D21 <<DM>>
+  class "イベントDM" as C39_D20 <<DM>>
+}
+C39 --> C39_D28
+C39 --> C39_D21
+C39 --> C39_D20
+
+package " " as P38 {
+  class "管理者プロフィール編集画面ctl" as C38 {
+    + 自分のプロフィールを取得する()
+    + アップロード先を発行する(画像の種類 : String, 容量 : int)
+    - 種類・件数・容量を確認する()
+    + プロフィール画像を更新する(画像の保存先 : String)
+    - 初期画像のアドレスにする()
+  }
+  class "管理者操作ログDM" as C38_D30 <<DM>>
+  class "管理者DM" as C38_D29 <<DM>>
+}
+C38 --> C38_D30
+C38 --> C38_D29
+
+package " " as P37 {
+  class "管理者プロフィール画面ctl" as C37 {
+    + 自分のプロフィールを取得する()
+    + ログアウトする()
+  }
+  class "管理者操作ログDM" as C37_D30 <<DM>>
+  class "自動ログイントークンDM" as C37_D03 <<DM>>
+  class "管理者DM" as C37_D29 <<DM>>
+}
+C37 --> C37_D30
+C37 --> C37_D03
+C37 --> C37_D29
+
+package " " as P36 {
+  class "権限申請閲覧画面ctl" as C36 {
+    + 他の管理者の申請を取得する()
+    + 自分の申請を取得する()
+    + 申請を承認する(申請ID : int)
+  }
+  class "管理者操作ログDM" as C36_D30 <<DM>>
+  class "管理者DM" as C36_D29 <<DM>>
+  class "申請承認記録DM" as C36_D32 <<DM>>
+  class "管理操作権限申請DM" as C36_D31 <<DM>>
+}
+C36 --> C36_D30
+C36 --> C36_D29
+C36 --> C36_D32
+C36 --> C36_D31
+
+package " " as P35 {
+  class "停止済みアカウント画面ctl" as C35 {
+    + 停止済みアカウントを取得する()
+    + 停止を解除する(ユーザーID : int)
+  }
+  class "管理者操作ログDM" as C35_D30 <<DM>>
+  class "ユーザーDM" as C35_D02 <<DM>>
+}
+C35 --> C35_D30
+C35 --> C35_D02
+
+package " " as P34 {
+  class "管理者アカウント追加画面ctl" as C34 {
+    + 管理者の追加を申請する(名前 : String, メールアドレス : String, 権限 : int, 申請理由 : String)
+  }
+  class "管理者操作ログDM" as C34_D30 <<DM>>
+  class "管理操作権限申請DM" as C34_D31 <<DM>>
+  class "管理者DM" as C34_D29 <<DM>>
+}
+C34 --> C34_D30
+C34 --> C34_D31
+C34 --> C34_D29
+
+package " " as P33 {
+  class "管理者一覧画面ctl" as C33 {
+    + 管理者一覧を取得する()
+    + 管理者の停止を申請する(管理者ID : int, 申請理由 : String)
+  }
+  class "管理者操作ログDM" as C33_D30 <<DM>>
+  class "管理操作権限申請DM" as C33_D31 <<DM>>
+  class "管理者DM" as C33_D29 <<DM>>
+}
+C33 --> C33_D30
+C33 --> C33_D31
+C33 --> C33_D29
+
+package " " as P32 {
+  class "ログ閲覧画面ctl" as C32 {
+    + ユーザーログを取得する()
+    + ログを取得する(種類 : String)
+  }
+  class "管理者操作ログDM" as C32_D30 <<DM>>
+  class "ユーザー操作ログDM" as C32_D06 <<DM>>
+}
+C32 --> C32_D30
+C32 --> C32_D06
+
+package " " as P31 {
+  class "タイムライン画面（管理者）ctl" as C31 {
+    + 投稿一覧を取得する()
+  }
+  class "投稿DM" as C31_D14 <<DM>>
+}
+C31 --> C31_D14
+
+package " " as P30 {
+  class "検索画面（管理者）ctl" as C30 {
+    + 検索する(キーワード : String, 種類 : String)
+  }
+  class "投稿DM" as C30_D14 <<DM>>
+  class "ユーザーDM" as C30_D02 <<DM>>
+}
+C30 --> C30_D14
+C30 --> C30_D02
+
+package " " as P29 {
+  class "通報詳細画面ctl" as C29 {
+    + 通報の詳細を取得する(通報ID : int)
+    + 通報を対応済みにする(通報ID : int, 対応 : String)
+    + アカウントを停止する(ユーザーID : int, 通報理由 : String)
+    + 通報を閉じる(通報ID : int)
+  }
+  class "管理者操作ログDM" as C29_D30 <<DM>>
+  class "ユーザーDM" as C29_D02 <<DM>>
+  class "イベントDM" as C29_D20 <<DM>>
+  class "投稿DM" as C29_D14 <<DM>>
+  class "通報DM" as C29_D28 <<DM>>
+}
+C29 --> C29_D30
+C29 --> C29_D02
+C29 --> C29_D20
+C29 --> C29_D14
+C29 --> C29_D28
+
+package " " as P28 {
+  class "通報対象閲覧画面ctl" as C28 {
+    + 通報の一覧と件数を取得する()
+  }
+  class "管理操作権限申請DM" as C28_D31 <<DM>>
+  class "ユーザーDM" as C28_D02 <<DM>>
+  class "通報DM" as C28_D28 <<DM>>
+}
+C28 --> C28_D31
+C28 --> C28_D02
+C28 --> C28_D28
+
+package " " as P27 {
+  class "管理者ログイン画面ctl" as C27 {
+    + 管理者としてログインする(IDトークン : String)
+    - IDトークンを検証する(IDトークン : String)
+  }
+  class "管理者操作ログDM" as C27_D30 <<DM>>
+  class "自動ログイントークンDM" as C27_D03 <<DM>>
+  class "GoogleアカウントDM" as C27_D01 <<DM>>
+  class "管理者DM" as C27_D29 <<DM>>
+}
+C27 --> C27_D30
+C27 --> C27_D03
+C27 --> C27_D01
+C27 --> C27_D29
+
 @enduml
