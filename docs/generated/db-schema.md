@@ -765,7 +765,6 @@ CREATE TABLE visibility_targets (
     CONSTRAINT ck_visibility_targets_target CHECK (num_nonnulls(post_id, event_id) = 1)
 );
 COMMENT ON TABLE visibility_targets IS '公開先';
-CREATE INDEX idx_visibility_targets_event_id ON visibility_targets (event_id);
 CREATE INDEX idx_visibility_targets_department_id ON visibility_targets (department_id);
 ALTER TABLE visibility_targets ENABLE ROW LEVEL SECURITY;
 ```
