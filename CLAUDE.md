@@ -8,8 +8,10 @@ AGENTS.md がすべてのツール共通の目次。ここには **Claude Code �
 - `.claude/settings.json` に権限がある。`docs/generated/` の生成物(db-schema.md、classdiag/)への Edit/Write は deny 済み(README.md だけ手で直せる)。
   拒否されたら回避せず、生成コマンド(`make gen-docs`)を回す
 - 編集後フックが lint/format を自動で回す。問題があれば差し戻されるので、出力を読んで直す
-- 停止時フックが `make check` を回す。落ちていれば差し戻される(1 セッション最大 3 回)。
+- 停止時フックが、変わった部分の検査(文書だけなら `make lint-repo`、コードならそのサブプロジェクトの lint と test)を回す。
+  落ちていれば差し戻される(1 セッション最大 3 回)。全体の `make check` は PR の CI が回す(ADR-0041)。
   フックを止めたり、検査を弱めたりして通さない
+- PR のマージは禁止(`gh pr merge` は deny)。PR を作ったら、マージは人に任せる
 
 ## スキル・エージェント・コマンド
 | 種類 | 場所 | 使うとき |

@@ -91,11 +91,7 @@ container-run: container-build
 gen-docs: gen-classdiag
 	@if [ -f "$(SEQDIAG_PDF)" ]; then $(MAKE) --no-print-directory gen-seqdiag; \
 	 else echo "WARNING: SEQDIAG_PDF=$(SEQDIAG_PDF) が無いので docs/references/seqdiag/ は作り直さない(make gen-seqdiag SEQDIAG_PDF=<PDF>)" >&2; fi
-	@{ echo "<!-- 自動生成。手で編集しない。再生成: make gen-docs -->"; echo "# DB スキーマ"; echo; \
-	   if ls backend/migrations/*.sql >/dev/null 2>&1; then \
-	     for f in backend/migrations/*.sql; do echo "## $$(basename $$f)"; echo; echo '```sql'; cat "$$f"; echo '```'; echo; done; \
-	   else echo "まだマイグレーションがない(backend/migrations/*.sql を置くとここに写される)"; fi; \
-	 } > docs/generated/db-schema.md
+	@./scripts/gen-db-schema.sh > docs/generated/db-schema.md
 	@echo "docs/generated/db-schema.md を再生成した"
 
 # 日本語フォントの無い環境で作ると、文字の幅が狭く測られて SVG の文字がつぶれる(make lint-repo が見つけて落とす)

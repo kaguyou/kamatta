@@ -18,24 +18,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # ADR の本文が書き換えられていないかを、PR の分岐元と比べて見る(scripts/check-adr-immutable.sh)
+          fetch-depth: 0
 
-      # 下の 3 つはタグ指定。SHA に固定するときは dependabot の更新に合わせる(tech-debt-tracker)
-      - uses: dtolnay/rust-toolchain@stable
+      # アクションはすべて SHA で固定する(タグやブランチは付け替えられる)。更新は Dependabot
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable(2026-12-09 時点)
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: admin-web/package-lock.json
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
           cache: gradle
 
       - name: Rust のキャッシュ
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -55,4 +58,7 @@ jobs:
         run: make setup
 
       - name: make check
+        env:
+          # ADR の比べる相手。PR なら分岐元、main への push なら push 前の main
+          ADR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: make check
