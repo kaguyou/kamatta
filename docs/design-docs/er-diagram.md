@@ -6,6 +6,7 @@
 同じ日に、通知の起こした人(ADR-0039)とダイレクトメッセージ通報(ADR-0037)を足した。
 2026-12-09 に、所属クラスを所属学科に変え(#79)、施設利用予定の利用時間を開始・終了に分け(ADR-0040)、いいね・共有・フォローに削除フラグを戻した(ADR-0009)。
 同じ日に、操作ログのユーザーID・管理者ID を NULL 不可にした(ログは必ず、誰かの操作として残す。シーケンス図に、誰か分からない操作を記録する手順は無い)。
+2026-12-10 に、自動ログイントークンを期限つきのハッシュにし、権限申請に対象管理者ID を足した(ADR-0042、#34)。
 実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
 
 ## この版で入れた決定
@@ -31,6 +32,7 @@
 | ADR-0034 足りない制約 | 重複禁止を 8 本、行の制約(CHECK)を足した。「片方だけ値が入る外部キー」「DM ルームの重複」「管理者メールの重複」を「まだ決めていないこと」から外した |
 | ADR-0037 DM の通報 | `ダイレクトメッセージ通報` を追加 |
 | ADR-0039 通知の起こした人 | `通知.起こした人ID` を追加(NULL 可。前日のお知らせなどには起こした人がいない) |
+| ADR-0042 トークンと権限申請(#34) | `自動ログイントークン` を トークンそのものから `トークンのハッシュ`(SHA-256)に変え、`有効期限`(ログインから 30 日)を追加。`管理操作権限申請` に `対象管理者ID`(NULL 可。停止の申請で停止する管理者)を追加 |
 | ADR-0031 再参加 | `イベント参加` の主キーはそのまま。状態は 参加・取消。参加者・参加人数を数えるときは状態が参加の行だけ |
 
 ## 図
@@ -68,10 +70,11 @@ erDiagram
         TIMESTAMP last_login_at "最終ログイン日時"
     }
     auto_login_tokens["自動ログイントークン"] {
-        VARCHAR(255) token PK "トークン"
+        CHAR(64) token_hash PK "トークンのハッシュ"
         INT user_id FK "ユーザーID"
         INT admin_id FK "管理者ID"
         TIMESTAMP logged_in_at "ログイン日時"
+        TIMESTAMP expires_at "有効期限"
     }
     user_operation_logs["ユーザー操作ログ"] {
         INT log_id PK "ログID"
@@ -91,6 +94,7 @@ erDiagram
     admin_operation_permission_requests["管理操作権限申請"] {
         INT request_id PK "申請ID"
         INT requester_id FK "申請者ID"
+        INT target_admin_id FK "対象管理者ID"
         INT operation "操作種別"
         VARCHAR(500) target_detail "対象の内容"
         VARCHAR(500) reason "申請理由"
@@ -366,6 +370,7 @@ erDiagram
     users ||..o{ user_operation_logs : "ユーザーID"
     admins ||..o{ admin_operation_logs : "管理者ID"
     admins ||..o{ admin_operation_permission_requests : "申請者ID"
+    admins |o..o{ admin_operation_permission_requests : "対象管理者ID"
     admin_operation_permission_requests ||--o{ request_approvals : "申請ID"
     admins ||--o{ request_approvals : "承認者ID"
     users ||--|| profiles : "ユーザーID"
@@ -467,10 +472,11 @@ erDiagram
 ### 自動ログイントークン(`auto_login_tokens`)
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
-| トークン | `token` | VARCHAR(255) | 不可 | PK |
+| トークンのハッシュ | `token_hash` | CHAR(64) | 不可 | PK |
 | ユーザーID | `user_id` | INT | 可 | FK→ユーザー |
 | 管理者ID | `admin_id` | INT | 可 | FK→管理者 |
 | ログイン日時 | `logged_in_at` | TIMESTAMP | 不可 |  |
+| 有効期限 | `expires_at` | TIMESTAMP | 不可 |  |
 
 ### ユーザー操作ログ(`user_operation_logs`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -496,6 +502,7 @@ erDiagram
 |---|---|---|---|---|
 | 申請ID | `request_id` | INT | 不可 | PK |
 | 申請者ID | `requester_id` | INT | 不可 | FK→管理者 |
+| 対象管理者ID | `target_admin_id` | INT | 可 | FK→管理者 |
 | 操作種別 | `operation` | INT | 不可 |  |
 | 対象の内容 | `target_detail` | VARCHAR(500) | 不可 |  |
 | 申請理由 | `reason` | VARCHAR(500) | 不可 |  |
@@ -889,6 +896,8 @@ erDiagram
 | 写真・動画 | 投稿ID と ダイレクトメッセージID の **どちらか片方だけ** が入る | ADR-0033 |
 | 施設 | 建物ID と 階数 は、両方入るか両方空 | 屋外の場所は両方空 |
 | 自動ログイントークン | ユーザーID と 管理者ID の **どちらか片方だけ** が入る | トークンの持ち主は 1 人 |
+| 自動ログイントークン | 有効期限 は ログイン日時 より後 | ログインから 30 日(ADR-0042) |
+| 自動ログイントークン | トークンのハッシュ は 16 進 64 文字 | SHA-256 のハッシュだけを持ち、トークンそのものは持たない(ADR-0042) |
 | イベント | 学内なら 施設ID だけ、学外・オンラインなら 場所 だけが入る | 開催形式と場所が食い違わないようにする |
 | イベント | 人数制限ありなら 定員 が入り、なしなら空 | 2 列が食い違わないようにする |
 | 通知 | 投稿ID と イベントID の **両方は入らない**(どちらも空はよい) | フォローの通知(sd21-35・sd22-31)は投稿もイベントも指さない |
@@ -898,7 +907,7 @@ erDiagram
 | 削除フラグ・削除日時 を持つ表(イベント参加・アンケート投票 を除く) | 削除フラグが真なら 削除日時 が入り、偽なら空 | 2 列が食い違わないようにする。除いた 2 表は、再参加・再投票のときの削除フラグの扱いが未決定(ADR-0031・ADR-0034)なので、決まってから足す |
 
 ## まだ決めていないこと
-- 自動ログイントークンの有効期限・ハッシュで持つか、権限申請の対象管理者ID(#34・ADR-0010)
+- 「停止の申請なら 対象管理者ID が入り、作成の申請なら空」の CHECK。操作種別の番号(#34 の⑤)が決まってから足す(それまでは ctl で確かめる。ADR-0042)
 - プッシュ通知の端末トークンの持ち方(#29・ADR-0019)
 - 再参加で上書きするときの `イベント参加.申請日時` と削除フラグの扱い(ADR-0031)
 - 動画の長さ・容量の上限(ADR-0016)
