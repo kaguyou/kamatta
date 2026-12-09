@@ -81,7 +81,8 @@ done
 
 # 生成物を手で直していないか・生成し忘れていないか。db-schema.md はマイグレーションから決まった形で作れるので比べる
 # (Claude Code の禁止リストは、人や他のツールには効かない)
-if ! diff -q <(./scripts/gen-db-schema.sh) docs/generated/db-schema.md >/dev/null 2>&1; then
+# --strip-trailing-cr: Windows(core.autocrlf=true)で CRLF で取り出しても、改行の違いだけでは落とさない
+if ! diff -q --strip-trailing-cr <(./scripts/gen-db-schema.sh) docs/generated/db-schema.md >/dev/null 2>&1; then
   fail "docs/generated/db-schema.md がマイグレーションと合っていない。手で直さず make gen-docs を回す"
 fi
 

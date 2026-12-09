@@ -51,6 +51,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # イメージのビルドは GCP の認証より前にする。依存のビルドスクリプトが動く時点で、認証情報がまだ無い状態にする
+      - name: イメージをビルド
+        run: docker build -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" backend
+
       # GCP に触れるアクションは SHA で固定する(タグは付け替えられる)。更新は Dependabot
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
@@ -62,10 +66,8 @@ jobs:
       - name: Artifact Registry にログイン
         run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
 
-      # docker build の中のビルドには、ランナーの環境変数(トークンの取得先)は渡らない
-      - name: イメージをビルドして push
+      - name: イメージを push
         run: |
-          docker build -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" backend
           docker push "$IMAGE:${{ github.sha }}"
           docker push "$IMAGE:latest"
 
