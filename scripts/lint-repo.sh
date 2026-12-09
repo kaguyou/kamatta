@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # リポジトリ全体の lint(言語ごとの lint は Makefile の lint-backend / lint-admin-web / lint-android)。
-# 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無、マイグレーションの表の RLS。
+# 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無、マイグレーションの表の RLS、
+#       生成物(db-schema.md)の鮮度、ADR の本文の書き換え、README「構成」と AGENTS.md §3 と実物の一致。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
@@ -77,6 +78,17 @@ for f in backend/migrations/*.sql; do
   done < <(sed -nE 's/^[[:space:]]*CREATE[[:space:]]+TABLE([[:space:]]+IF[[:space:]]+NOT[[:space:]]+EXISTS)?[[:space:]]+(public\.)?([A-Za-z_0-9]+).*/\3/Ip' "$f")
   if grep -qiE 'DISABLE[[:space:]]+ROW[[:space:]]+LEVEL[[:space:]]+SECURITY' "$f"; then fail "$f: RLS を無効にしている(ADR-0036)"; fi
 done
+
+# 生成物を手で直していないか・生成し忘れていないか。db-schema.md はマイグレーションから決まった形で作れるので比べる
+# (Claude Code の禁止リストは、人や他のツールには効かない)
+# --strip-trailing-cr: Windows(core.autocrlf=true)で CRLF で取り出しても、改行の違いだけでは落とさない
+if ! diff -q --strip-trailing-cr <(./scripts/gen-db-schema.sh) docs/generated/db-schema.md >/dev/null 2>&1; then
+  fail "docs/generated/db-schema.md がマイグレーションと合っていない。手で直さず make gen-docs を回す"
+fi
+
+# 文書のしくみ: 既存 ADR の本文を書き換えていないか、README「構成」と AGENTS.md §3 が実物と合っているか
+./scripts/check-adr-immutable.sh || status=1
+./scripts/check-structure.sh || status=1
 
 [ "$status" -eq 0 ] && echo "[lint] リポジトリ全体: 問題なし"
 exit "$status"

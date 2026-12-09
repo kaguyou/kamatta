@@ -23,23 +23,24 @@
 | `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
 | `android/` | Kotlin のスマホアプリ(Jetpack Compose)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
-| `docs/design-docs/` | 設計文書、信条、ADR、クラス図の PlantUML(`classdiag/`)、ER 図(`er-diagram.md`) | ADR は追記のみ(本文は書き換えない。状態の行は、置き換え・却下・product-specs へ移したときだけ書き換えてよい) |
+| `docs/design-docs/` | 設計文書、信条、ADR、クラス図(`classdiag/`)、ER 図(`er-diagram.md`)、日付つきのレビュー(`reviews/`) | ADR は追記のみ。書き換えてよいのは状態の行だけ(`make lint-repo` が見る) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
-| `docs/product-specs/` | 何を作るかの仕様(画面一覧と状態、領域ごとの「今の仕様」) | 仕様が決まった・変わったとき(書き換える) |
-| `docs/references/` | 要件定義書の写し、シーケンス図 42 枚の写し(`seqdiag/`、**機械生成**)、デザインから届いた Android のレイアウト XML(`android-layout/`、手で直さない) | requirements.md は追加のみ。seqdiag/ は `make gen-seqdiag` |
+| `docs/product-specs/` | 画面一覧と、領域ごとの「今の仕様」(最新の仕様の決定。図より新しい) | 仕様が決まった・変わったとき(書き換える) |
+| `docs/references/` | 外から写した資料: 要件定義書・シーケンス図 42 枚(`seqdiag/`、**機械生成**)・Android のレイアウト XML(`android-layout/`) | 写しは追加のみ・手で直さない。seqdiag/ は `make gen-seqdiag` |
+| `docs/runbooks/` | 自分たちで更新する手順書(GCP の準備、Supabase の癖) | 手順や設定が変わったとき(書き換える) |
 | `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
 | `.claude/` | 権限・フック・スキル・エージェント・コマンド | 手順を繰り返したら skill 化 |
-| `.github/` | CI(`make check`)、CD(`deploy.yml` → Cloud Run)、PR テンプレ、@claude 連携(Issue から呼ぶと PR まで作る。マージは人)、PR の自動レビュー(`claude-review.yml`)、週 1 の文書点検 | 検査を足したとき |
+| `.github/` | CI(`make check`)、CD(`deploy.yml`)、@claude、PR の自動レビュー、週 1 の文書点検。マージは人 | 検査を足したとき |
 | `backend/Dockerfile` `compose.yaml` | 本番コンテナ(Cloud Run)とローカル DB(PostgreSQL 17)。本番 DB は Supabase(ADR-0005) | 構成が変わったとき |
-| `scripts/` | 検査・生成のスクリプト(`check-deps.sh` = 依存の向き、`seqdiag/` = 図の変換) | 機械で防ぐ検査を足すとき |
+| `scripts/` | 検査・生成のスクリプト(一覧は README「構成」) | 機械で防ぐ検査を足すとき。README「構成」も直す |
 
 ## 4. 作業の基本ループ
 1. **計画を書く**: `docs/exec-plans/active/YYYY-MM-DD-<題名>.md`(テンプレは `docs/exec-plans/README.md`)
-2. **実装する**: 計画の「完了条件」を満たすまで。範囲外は触らない。画面の挙動は `docs/references/seqdiag/sdNN-*.md` に従う
+2. **実装する**: 計画の「完了条件」を満たすまで。範囲外は触らない。画面の挙動は `docs/references/seqdiag/sdNN-*.md` に従う。product-specs と食い違うところは product-specs が新しい(ADR-0038)
 3. **確かめる**: `make check` を回し、**全部通るまで直す**。テストを消したり、通るように書き換えたりしない。
-   終えるときは実行結果を見せる(停止時フックも `make check` を回し、落ちていれば差し戻す)
+   終えるときは実行結果を見せる(停止時フックは変わった部分の検査を回して差し戻す。全体は CI: ADR-0041)
 4. **記録する**: 技術判断は ADR、仕様の決定は product-specs、負債は `tech-debt-tracker.md`、計画は `completed/` へ移動
 5. **目次を直す**: 構造が変わったら AGENTS.md / ARCHITECTURE.md / README.md の「構成」を更新
 
@@ -77,16 +78,15 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 
 ## 8. 困ったら
 - 判断に迷う → `docs/design-docs/core-beliefs.md`
-- 仕様が不明 → `docs/references/seqdiag/`(挙動の正)と `docs/design-docs/classdiag/`(データと API の正)、`docs/design-docs/er-diagram.md`(表の正)、`docs/product-specs/`。要件定義書は古いので根拠にしない。なければ **質問して止まる**
-- ツールの使い方 → `.claude/skills/` と `docs/references/`
+- 仕様が不明 → 上から優先: `docs/product-specs/` の「今の仕様」(最新の決定)> `seqdiag/`(挙動)> `classdiag/`(データと API)・`er-diagram.md`(表)。
+  図の直し待ちは tech-debt-tracker「仕様の未決定・図の直し待ち」。要件定義書は根拠にしない。なければ **質問して止まる**
+- ツールの使い方 → `.claude/skills/`、外部サービスの手順と癖は `docs/runbooks/`
 
 ## 9. 過去の失敗(ミスのたびに 1 行)
 - 書き方: 「何をしてしまった → 代わりにどうする」を 1 行。毎回読まれるので別ファイルに逃がさない
 - 同じミスが 2 回起きたら、lint・テスト・`scripts/` の検査に変えて機械で防ぎ、この行は消す
-- 特定の分野だけの話は、その置き場所へ移す(外部 API の癖 → `docs/references/`、設計の失敗 → ADR)
+- 特定の分野だけの話は、その置き場所へ移す(外部サービスや API の癖 → `docs/runbooks/`、設計の失敗 → ADR)
 - 10 行を超えたら、機械化できるものを洗い出す
 
 - `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた(2026-12-02)→ `pkill -x kamatta-backend` のようにプロセス名で止める
 - Dockerfile の依存キャッシュで仮の `fn main() {}` が本番イメージに残った(2026-12-02)→ COPY 後に `touch` と成果物削除を入れる(backend/Dockerfile のコメント参照)。コンテナは必ず `/health` を叩いて確かめる
-- 「提案」の ADR-0028 を別の結論に書き直した(2026-12-07)→ 提案でも main に入った ADR は本文を変えない。状態を却下か置き換えにして、新しい番号で書く
-- ファイルやフォルダを足しても README.md の「構成」を直さず、古いまま残った(2026-12-07、2 回目)→ 置き場所を変えたら AGENTS.md §3 と一緒に README の「構成」も直す(update-docs の手順 5)

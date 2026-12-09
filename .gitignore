@@ -6,3 +6,9 @@ __pycache__/
 dist/
 build/
 target/
+
+# OS と IDE が作るファイル(make lint-repo の構成の検査は、追跡していないファイルも見る)
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

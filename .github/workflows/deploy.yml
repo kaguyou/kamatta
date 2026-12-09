@@ -1,5 +1,5 @@
 # main に push されたら API を Cloud Run に出す(ADR-0005)。
-# 認証は Workload Identity Federation(鍵ファイルを置かない)。GCP 側の準備は docs/references/deploy-cloud-run.md。
+# 認証は Workload Identity Federation(鍵ファイルを置かない)。GCP 側の準備は docs/runbooks/deploy-cloud-run.md。
 # 必要な GitHub の変数(Settings → Variables): GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOY_SA, AR_REPO
 # 本番の秘密情報(DATABASE_URL など)はここでは扱わない。Cloud Run 側で Secret Manager を参照させる。
 name: deploy
@@ -12,21 +12,22 @@ on:
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
-permissions:
-  contents: read
-  id-token: write
+# 既定では何の権限も渡さない。必要な権限はジョブごとに足す
+permissions: {}
 
 concurrency:
   group: deploy-backend
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  # 検査はデプロイと別のジョブで回し、GCP の権限(id-token)を渡さない。
+  # 同じジョブだと、cargo が依存のビルドスクリプトを動かすときに、そのコードが GCP 用のトークンを取れてしまう(docs/SECURITY.md)
+  verify:
     runs-on: ubuntu-latest
     # 変数が未設定(GCP の準備前)なら何もしない。ジョブごと飛ぶのでログは出ず、Actions の一覧に「skipped」と出る
     if: vars.GCP_PROJECT_ID != ''
-    env:
-      IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.AR_REPO }}/kamatta-backend
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,23 +38,43 @@ jobs:
           rustup component add rustfmt clippy
           make lint-backend test-backend deps
 
-      - uses: google-github-actions/auth@v3
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.AR_REPO }}/kamatta-backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # このジョブには、OIDC トークンの取得先の環境変数がジョブの最初からある(id-token: write のため)。
+      # 依存のビルドスクリプトがトークンを取れないのは、docker build の中で動き、ランナーの環境変数が渡らないから。
+      # だから cargo などを docker の外で動かす手順は、このジョブに入れない(検査は verify ジョブで回す)。
+      # ビルドを認証より前に置くのは、認証情報のファイルもまだ無い状態にして守りを重ねるため
+      - name: イメージをビルド
+        run: docker build -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" backend
+
+      # GCP に触れるアクションは SHA で固定する(タグは付け替えられる)。更新は Dependabot
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SA }}
 
-      - uses: google-github-actions/setup-gcloud@v3
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: Artifact Registry にログイン
         run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
 
-      - name: イメージをビルドして push
+      - name: イメージを push
         run: |
-          docker build -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" backend
           docker push "$IMAGE:${{ github.sha }}"
           docker push "$IMAGE:latest"
 
-      - uses: google-github-actions/deploy-cloudrun@v3
+      - uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3.0.1
         id: deploy
         with:
           service: kamatta-backend

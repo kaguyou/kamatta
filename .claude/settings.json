@@ -17,8 +17,16 @@
       "Bash(npx:*)",
       "Bash(./gradlew:*)",
       "Bash(python3 -P scripts/seqdiag/*)",
-      "Bash(gh pr:*)",
-      "Bash(gh issue:*)"
+      "Bash(gh pr create:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr diff:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh pr checks:*)",
+      "Bash(gh pr comment:*)",
+      "Bash(gh issue create:*)",
+      "Bash(gh issue view:*)",
+      "Bash(gh issue list:*)",
+      "Bash(gh issue comment:*)"
     ],
     "deny": [
       "Edit(docs/generated/db-schema.md)",
@@ -29,7 +37,11 @@
       "Write(.env)",
       "Read(.env)",
       "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push --force-with-lease:*)",
+      "Bash(gh pr merge:*)",
       "Bash(rm -rf:*)",
+      "Bash(rm -fr:*)",
       "Edit(docs/references/seqdiag/**)",
       "Write(docs/references/seqdiag/**)",
       "Read(android/local.properties)"
