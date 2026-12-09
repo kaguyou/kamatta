@@ -282,7 +282,7 @@ erDiagram
         TIMESTAMP ends_at "終了日時"
         TIMESTAMP doors_open_at "開場時刻"
         INT venue_type "開催形式"
-        VARCHAR(255) place "場所"
+        VARCHAR(500) place "場所"
         INT visibility "公開範囲"
         BOOLEAN has_capacity "人数制限"
         INT capacity "定員"
@@ -745,7 +745,7 @@ erDiagram
 | 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
 | 開場時刻 | `doors_open_at` | TIMESTAMP | 可 |  |
 | 開催形式 | `venue_type` | INT | 不可 |  |
-| 場所 | `place` | VARCHAR(255) | 可 |  |
+| 場所 | `place` | VARCHAR(500) | 可 |  |
 | 公開範囲 | `visibility` | INT | 不可 |  |
 | 人数制限 | `has_capacity` | BOOLEAN | 不可 |  |
 | 定員 | `capacity` | INT | 可 |  |
