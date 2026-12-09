@@ -209,9 +209,9 @@ C19 --> C19_D04
 package " " as P18 {
   class "DMトーク画面ctl" as C18 {
     + メッセージを取得する()
-    + アップロード先を発行する(画像の種類 : String, 容量 : int)
+    + アップロード先を発行する(ファイルの種類 : String, 件数 : int, 容量 : int)
     - 種類・件数・容量を確認する()
-    + メッセージを送信する(ダイレクトメッセージルームID : int, 本文 : String, 画像の保存先 : String)
+    + メッセージを送信する(ダイレクトメッセージルームID : int, 本文 : String, 保存先一覧 : String[])
   }
   class "ユーザー操作ログDM" as C18_D06 <<DM>>
   class "写真・動画DM" as C18_D15 <<DM>>
@@ -264,7 +264,9 @@ package " " as P14 {
   class "施設の投稿画面ctl" as C14 {
     + 選べる場所を取得する()
     + 階を取得する(建物ID : int)
-    + 施設利用予定を登録する(場所 : String, 開始日時 : Date, 終了日時 : Date, ひとこと : String)
+    + 階の施設を取得する(建物ID : int, 階 : int)
+    + 屋外の施設を取得する()
+    + 施設利用予定を登録する(施設ID : int, 開始日時 : Date, 終了日時 : Date, ひとこと : String)
   }
   class "ユーザー操作ログDM" as C14_D06 <<DM>>
   class "施設利用予定DM" as C14_D27 <<DM>>
@@ -280,6 +282,7 @@ package " " as P13 {
     + 建物の情報を取得する(建物ID : int)
     + 混雑状況の選択を切り替える(共有施設ID : int, 状況 : int)
     + その階のイベント・施設利用予定を取得する(建物ID : int, 階 : int)
+    + 屋外のイベント・施設利用予定を取得する()
   }
   class "施設利用予定DM" as C13_D27 <<DM>>
   class "イベントDM" as C13_D20 <<DM>>

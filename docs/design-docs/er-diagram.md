@@ -23,6 +23,9 @@
 | ADR-0009 取り消し・解除は物理削除、アカウント削除などは論理削除 | `いいね`・`共有`・`フォロー` は、取り消し・解除なら行を消し(DELETE)、アカウントや投稿・イベントの削除なら 削除フラグ・削除日時 を入れて残す(30 日以内の復元のため。sd02・sd23)。2026-12-07 の版で誤って 2 列を外していたので戻した |
 | ADR-0040 施設利用予定の時間 | `利用日`・`利用時間` を `開始日時`・`終了日時` に変えた |
 | 所属(product-specs/アカウントと設定.md、#79) | `所属クラス` を `所属学科`(カレッジ・学科)に変え、`学年` を `プロフィール` に移した |
+| 施設の選択(product-specs/施設.md) | 部屋も屋外の場所も `施設` に持つ。屋外の場所は 建物ID・階数 が空。`イベント`・`施設利用予定` の `部屋` を外し、`施設利用予定.ひとこと` を NULL 不可にした |
+| 写真・動画の数(product-specs/投稿とDM.md) | `写真・動画.種類` を追加。投稿にも DM にも、写真 4 枚まで か 動画 1 つ |
+| 権限申請の承認 | `申請承認記録.判定` を外した(却下が無く、行があれば承認。sd33) |
 | ADR-0033 多重度の直し | `質問通報` を追加(通報された質問・回答の質問ID)。Googleアカウントにユーザーがいなくてもよい(管理者だけのアカウント)。写真・動画は投稿か DM のどちらか片方に属し、投稿 1 つに 4 枚まで |
 | ADR-0034 足りない制約 | 重複禁止を 8 本、行の制約(CHECK)を足した。「片方だけ値が入る外部キー」「DM ルームの重複」「管理者メールの重複」を「まだ決めていないこと」から外した |
 | ADR-0037 DM の通報 | `ダイレクトメッセージ通報` を追加 |
@@ -97,7 +100,6 @@ erDiagram
     request_approvals["申請承認記録"] {
         INT approver_id PK,FK "承認者ID"
         INT request_id PK,FK "申請ID"
-        BOOLEAN approved "判定"
         TIMESTAMP decided_at "日時"
     }
     departments["所属学科"] {
@@ -204,6 +206,7 @@ erDiagram
         INT file_id PK "ファイルID"
         INT post_id FK "投稿ID"
         INT direct_message_id FK "ダイレクトメッセージID"
+        INT kind "種類"
         VARCHAR(500) file_url "ファイルアドレス"
         INT sort_order "表示順"
     }
@@ -277,7 +280,6 @@ erDiagram
         TIMESTAMP starts_at "開始日時"
         TIMESTAMP ends_at "終了日時"
         TIMESTAMP doors_open_at "開場時刻"
-        VARCHAR(100) room "部屋"
         INT visibility "公開範囲"
         BOOLEAN has_capacity "人数制限"
         INT capacity "定員"
@@ -323,7 +325,6 @@ erDiagram
         INT use_plan_id PK "施設利用予定ID"
         INT author_id FK "投稿者ID"
         INT facility_id FK "施設ID"
-        VARCHAR(100) room "部屋"
         TIMESTAMP starts_at "開始日時"
         TIMESTAMP ends_at "終了日時"
         VARCHAR(50) comment "ひとこと"
@@ -414,7 +415,7 @@ erDiagram
     users ||--o{ congestion_statuses : "ユーザーID"
     facilities ||--o{ congestion_statuses : "施設ID"
     buildings ||--|{ floors : "建物ID"
-    floors ||..o{ facilities : "キー"
+    floors |o..o{ facilities : "キー"
     reports ||--o| post_reports : "サブタイプ"
     reports ||--o| event_reports : "サブタイプ"
     reports ||--o| user_reports : "サブタイプ"
@@ -504,7 +505,6 @@ erDiagram
 |---|---|---|---|---|
 | 承認者ID | `approver_id` | INT | 不可 | PK FK→管理者 |
 | 申請ID | `request_id` | INT | 不可 | PK FK→管理操作権限申請 |
-| 判定 | `approved` | BOOLEAN | 不可 |  |
 | 日時 | `decided_at` | TIMESTAMP | 不可 |  |
 
 ### 所属学科(`departments`)
@@ -635,6 +635,7 @@ erDiagram
 | ファイルID | `file_id` | INT | 不可 | PK |
 | 投稿ID | `post_id` | INT | 可 | FK→投稿 |
 | ダイレクトメッセージID | `direct_message_id` | INT | 可 | FK→ダイレクトメッセージ |
+| 種類 | `kind` | INT | 不可 |  |
 | ファイルアドレス | `file_url` | VARCHAR(500) | 不可 |  |
 | 表示順 | `sort_order` | INT | 不可 |  |
 
@@ -740,7 +741,6 @@ erDiagram
 | 開始日時 | `starts_at` | TIMESTAMP | 不可 |  |
 | 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
 | 開場時刻 | `doors_open_at` | TIMESTAMP | 可 |  |
-| 部屋 | `room` | VARCHAR(100) | 可 |  |
 | 公開範囲 | `visibility` | INT | 不可 |  |
 | 人数制限 | `has_capacity` | BOOLEAN | 不可 |  |
 | 定員 | `capacity` | INT | 可 |  |
@@ -794,10 +794,9 @@ erDiagram
 | 施設利用予定ID | `use_plan_id` | INT | 不可 | PK |
 | 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
 | 施設ID | `facility_id` | INT | 不可 | FK→施設 |
-| 部屋 | `room` | VARCHAR(100) | 可 |  |
 | 開始日時 | `starts_at` | TIMESTAMP | 不可 |  |
 | 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
-| ひとこと | `comment` | VARCHAR(50) | 可 |  |
+| ひとこと | `comment` | VARCHAR(50) | 不可 |  |
 | 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
@@ -829,8 +828,8 @@ erDiagram
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | 施設ID | `facility_id` | INT | 不可 | PK |
-| 建物ID | `building_id` | INT | 不可 | FK→階 |
-| 階数 | `floor_number` | INT | 不可 | FK→階 |
+| 建物ID | `building_id` | INT | 可 | FK→階 |
+| 階数 | `floor_number` | INT | 可 | FK→階 |
 | 名称 | `name` | VARCHAR(100) | 不可 |  |
 | 種類 | `kind` | INT | 不可 |  |
 
@@ -852,6 +851,7 @@ erDiagram
 | 所属学科 | `ak_departments_name` | カレッジ・学科 |
 | 建物 | `ak_buildings_name` | 名称 |
 | 施設 | `ak_facilities_floor_name` | 建物ID・階数・名称 |
+| 施設 | `ak_facilities_outdoor_name` | 名称(屋外の場所 = 建物ID が空の行だけ) |
 
 いいね・共有・写真・動画の代替キーは、空(NULL)の列を含む行を重複として扱わない(PostgreSQL の UNIQUE の既定)。
 投稿へのいいねは イベントID が空なので `ak_likes_user_event` には掛からない。
@@ -868,6 +868,8 @@ erDiagram
 | アンケート選択肢 | 表示順 | 1〜4(選択肢は 2〜4 個) | 詳細クラス図の多重度 |
 | 投稿・イベント | いいね数・共有数 | 0 以上 | ADR-0011 |
 | プロフィール | フォロー数・フォロワー数 | 0 以上 | ADR-0011 |
+| 写真・動画 | 種類 | 1=写真、2=動画 | product-specs/投稿とDM.md |
+| 写真・動画 | 表示順 | 1〜4(動画は 1 だけ) | 同上 |
 | プロフィール | 学年 | 1 以上(教職員と、まだ選んでいない人は空) | product-specs/アカウントと設定.md |
 | 管理操作権限申請 | 承認数 | 0 以上 | 件数は負にならない |
 
@@ -879,6 +881,7 @@ erDiagram
 | いいね | 投稿ID と イベントID の **どちらか片方だけ** が入る | 対象は投稿かイベントの 1 つ |
 | 共有 | 投稿ID と イベントID の **どちらか片方だけ** が入る | 同上 |
 | 写真・動画 | 投稿ID と ダイレクトメッセージID の **どちらか片方だけ** が入る | ADR-0033 |
+| 施設 | 建物ID と 階数 は、両方入るか両方空 | 屋外の場所は両方空 |
 | 自動ログイントークン | ユーザーID と 管理者ID の **どちらか片方だけ** が入る | トークンの持ち主は 1 人 |
 | イベント | 人数制限ありなら 定員 が入り、なしなら空 | 2 列が食い違わないようにする |
 | 通知 | 投稿ID と イベントID の **両方は入らない**(どちらも空はよい) | フォローの通知(sd21-35・sd22-31)は投稿もイベントも指さない |
@@ -891,6 +894,6 @@ erDiagram
 - 自動ログイントークンの有効期限・ハッシュで持つか、権限申請の対象管理者ID(#34・ADR-0010)
 - プッシュ通知の端末トークンの持ち方(#29・ADR-0019)
 - 再参加で上書きするときの `イベント参加.申請日時` と削除フラグの扱い(ADR-0031)
-- 投稿の 4 枚に動画も含めるか、DM で送れる枚数(ADR-0033・ADR-0016)
+- 動画の長さ・容量の上限(ADR-0016)
 - 学籍番号と学科の対応をどこに持つか(対応表を確かめてから。#79)
 - 教職員のカレッジ欄・所属・担当欄(ADR-0026)

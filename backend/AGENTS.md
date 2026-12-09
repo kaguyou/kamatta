@@ -15,7 +15,7 @@ kamatta の API サーバ(Rust、axum + tokio)。業務ルールはすべてこ�
 | `src/domain/` | 型・不変条件・リポジトリ trait → [domain/AGENTS.md](src/domain/AGENTS.md) |
 | `src/infra/` | DB / Google 認証 / Supabase の実装(図の「○○DM」) → [infra/AGENTS.md](src/infra/AGENTS.md) |
 | `tests/` | 入口から通す統合テスト(`router()` を `tower::ServiceExt::oneshot` で叩く) |
-| `migrations/` | sqlx のマイグレーション。`0001_init.sql` は ER 図(`docs/design-docs/er-diagram.md`)の 38 表、`0002` は通知の起こした人(ADR-0039)とダイレクトメッセージ通報(ADR-0037)、`0003` は人数制限と定員の CHECK、`0004` は所属学科(#79)・施設利用予定の開始と終了(ADR-0040)・いいねなどの削除フラグ、`0005` は操作ログの持ち主の NOT NULL。適用後は書き換えず、次の番号で足す。表を足すときは同じファイルで RLS も有効にする(ADR-0036) |
+| `migrations/` | sqlx のマイグレーション。`0001_init.sql` は ER 図(`docs/design-docs/er-diagram.md`)の 38 表、`0002` は通知の起こした人(ADR-0039)とダイレクトメッセージ通報(ADR-0037)、`0003` は人数制限と定員の CHECK、`0004` は所属学科(#79)・施設利用予定の開始と終了(ADR-0040)・いいねなどの削除フラグ、`0005` は操作ログの持ち主の NOT NULL、`0006` は施設の選択式・写真と動画の種類・承認の判定の削除。適用後は書き換えず、次の番号で足す。表を足すときは同じファイルで RLS も有効にする(ADR-0036) |
 | `rustfmt.toml` | 整形設定(幅 100) |
 
 ## 依存
