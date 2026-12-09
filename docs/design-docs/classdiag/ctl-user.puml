@@ -440,12 +440,15 @@ package " " as P05 {
   class "投稿詳細画面ctl" as C05 {
     + 投稿詳細を取得する(投稿ID : int)
     + コメントを登録する(投稿ID : int, 本文 : String)
+    - 元の投稿の公開範囲と公開先をコメントに写す()
   }
   class "ユーザー操作ログDM" as C05_D06 <<DM>>
   class "通知DM" as C05_D10 <<DM>>
   class "投稿DM" as C05_D14 <<DM>>
+  class "公開先DM" as C05_D33 <<DM>>
 }
 C05 --> C05_D06
+C05 --> C05_D33
 C05 --> C05_D10
 C05 --> C05_D14
 
@@ -457,7 +460,7 @@ package " " as P04 {
     - 種類・件数・容量を確認する()
     + 投稿する(投稿ID : int, 本文 : String, 保存先一覧 : String[], 公開範囲 : int, 公開先の学科ID一覧 : int[], 場所 : String, アンケート : String[])
     - 選んだ学科だけなら公開先が1つ以上あることを確認する()
-    + 下書きを保存する(入力内容 : String)
+    + 下書きを保存する(入力内容 : String, 公開範囲 : int, 公開先の学科ID一覧 : int[])
   }
   class "ユーザー操作ログDM" as C04_D06 <<DM>>
   class "通知DM" as C04_D10 <<DM>>
