@@ -71,15 +71,14 @@ hide empty methods
     - 判定 : boolean
     - 日時 : Date
   }
-  class "所属クラス" as E10 {
-    - クラスID : int
+  class "所属学科" as E10 {
+    - 学科ID : int
     - カレッジ : String
     - 学科 : String
-    - 学年 : int
-    - クラス名 : String
   }
   class "プロフィール" as E11 {
     - 表示名 : String
+    - 学年 : int
     - サークル : String
     - 部活 : String
     - 自己紹介 : String
@@ -99,6 +98,8 @@ hide empty methods
   }
   class "フォロー" as E14 {
     - フォロー日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
   }
   class "通知" as E15 <<mid>> {
     - 通知ID : int
@@ -169,6 +170,8 @@ hide empty methods
   }
   abstract class "リアクション" as E25 {
     - 日時 : Date
+    - 削除フラグ : boolean
+    - 削除日時 : Date
   }
   class "いいね" as E26 <<mid>> {
     - いいねID : int
@@ -237,8 +240,8 @@ hide empty methods
   class "施設利用予定" as E36 {
     - 施設利用予定ID : int
     - 部屋 : String
-    - 利用日 : Date
-    - 利用時間 : String
+    - 開始日時 : Date
+    - 終了日時 : Date
     - ひとこと : String
   }
   class "混雑度状況" as E37 {
@@ -269,6 +272,7 @@ note bottom of E17 : カテゴリ: 1=授業 2=課題・試験 3=イベント\n4=
 note bottom of E20 : 投稿か DM のどちらか片方に属する(ADR-0033)\n投稿 1 つに 4 枚まで
 note bottom of E01 : 管理者だけが使うアカウントにはユーザーがいない(ADR-0033)
 note bottom of E25 : いいね・共有 1 件は、投稿かイベントの\nどちらか片方に付く(ADR-0034)
+note top of E10 : 学籍番号から自動で決まる。教職員にはない(#79)
 note bottom of E15 : 起こした人: 前日のお知らせなど、\nいない通知では空(ADR-0039)
 note bottom of E35 : 返信先が空なら質問、あれば回答(ADR-0023)
 

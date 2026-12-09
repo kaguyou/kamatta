@@ -174,10 +174,10 @@ package " " as P20 {
     + 編集する情報を取得する()
     + アップロード先を発行する(画像の種類 : String, 容量 : int)
     - 種類・件数・容量を確認する()
-    + プロフィールを更新する(名前 : String, クラス : 所属クラス, 自己紹介 : String, 画像の保存先 : String)
+    + プロフィールを更新する(名前 : String, 学年 : int, 自己紹介 : String, 画像の保存先 : String)
   }
   class "ユーザー操作ログDM" as C20_D06 <<DM>>
-  class "所属クラスDM" as C20_D05 <<DM>>
+  class "所属学科DM" as C20_D05 <<DM>>
   class "プロフィールDM" as C20_D04 <<DM>>
 }
 C20 --> C20_D06
@@ -264,7 +264,7 @@ package " " as P14 {
   class "施設の投稿画面ctl" as C14 {
     + 選べる場所を取得する()
     + 階を取得する(建物ID : int)
-    + 施設利用予定を登録する(場所 : String, 日付 : Date, 利用時間 : String, ひとこと : String)
+    + 施設利用予定を登録する(場所 : String, 開始日時 : Date, 終了日時 : Date, ひとこと : String)
   }
   class "ユーザー操作ログDM" as C14_D06 <<DM>>
   class "施設利用予定DM" as C14_D27 <<DM>>
@@ -330,7 +330,7 @@ package " " as P10 {
   class "フォローDM" as C10_D08 <<DM>>
   class "イベントDM" as C10_D20 <<DM>>
   class "投稿DM" as C10_D14 <<DM>>
-  class "所属クラスDM" as C10_D05 <<DM>>
+  class "所属学科DM" as C10_D05 <<DM>>
 }
 C10 --> C10_D08
 C10 --> C10_D20
@@ -496,6 +496,7 @@ package " " as P02 {
   class "ユーザー操作ログDM" as C02_D06 <<DM>>
   class "自動ログイントークンDM" as C02_D03 <<DM>>
   class "プロフィールDM" as C02_D04 <<DM>>
+  class "所属学科DM" as C02_D05 <<DM>>
   class "ユーザーDM" as C02_D02 <<DM>>
   class "GoogleアカウントDM" as C02_D01 <<DM>>
 }
@@ -513,6 +514,7 @@ C02 --> C02_D14
 C02 --> C02_D06
 C02 --> C02_D03
 C02 --> C02_D04
+C02 --> C02_D05
 C02 --> C02_D02
 C02 --> C02_D01
 

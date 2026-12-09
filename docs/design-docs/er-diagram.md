@@ -4,6 +4,7 @@
 2026-12-07 に、シーケンス図 修正版20 と ADR-0017〜0031・0033 の決定を入れて作り直した。
 2026-12-08 に、足りなかった重複禁止と CHECK を足した(ADR-0034、#33)。列と関連は変えていない。
 同じ日に、通知の起こした人(ADR-0039)とダイレクトメッセージ通報(ADR-0037)を足した。
+2026-12-09 に、所属クラスを所属学科に変え(#79)、施設利用予定の利用時間を開始・終了に分け(ADR-0040)、いいね・共有・フォローに削除フラグを戻した(ADR-0009)。
 実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
 
 ## この版で入れた決定
@@ -18,7 +19,9 @@
 | ADR-0025 申込締切 | `イベント.申込締切` は NULL 可。空なら開始日時まで受け付ける(保存時に開始日時を入れない。開始日時を変えても締切がずれない) |
 | ADR-0029 予定のカテゴリ | `ユーザー予定.カテゴリ` を 1〜6 に制限 |
 | ADR-0030 イベントの中止 | `イベント` に 状態・中止理由・中止日時 を追加 |
-| ADR-0009 取り消し・解除は物理削除 | `いいね`・`共有`・`フォロー` から 削除フラグ・削除日時 を外した(取り消しは DELETE。代替キーで再いいねが弾かれないように) |
+| ADR-0009 取り消し・解除は物理削除、アカウント削除などは論理削除 | `いいね`・`共有`・`フォロー` は、取り消し・解除なら行を消し(DELETE)、アカウントや投稿・イベントの削除なら 削除フラグ・削除日時 を入れて残す(30 日以内の復元のため。sd02・sd23)。2026-12-07 の版で誤って 2 列を外していたので戻した |
+| ADR-0040 施設利用予定の時間 | `利用日`・`利用時間` を `開始日時`・`終了日時` に変えた |
+| 所属(product-specs/アカウントと設定.md、#79) | `所属クラス` を `所属学科`(カレッジ・学科)に変え、`学年` を `プロフィール` に移した |
 | ADR-0033 多重度の直し | `質問通報` を追加(通報された質問・回答の質問ID)。Googleアカウントにユーザーがいなくてもよい(管理者だけのアカウント)。写真・動画は投稿か DM のどちらか片方に属し、投稿 1 つに 4 枚まで |
 | ADR-0034 足りない制約 | 重複禁止を 8 本、行の制約(CHECK)を足した。「片方だけ値が入る外部キー」「DM ルームの重複」「管理者メールの重複」を「まだ決めていないこと」から外した |
 | ADR-0037 DM の通報 | `ダイレクトメッセージ通報` を追加 |
@@ -96,17 +99,16 @@ erDiagram
         BOOLEAN approved "判定"
         TIMESTAMP decided_at "日時"
     }
-    classes["所属クラス"] {
-        INT class_id PK "クラスID"
+    departments["所属学科"] {
+        INT department_id PK "学科ID"
         VARCHAR(100) college "カレッジ"
-        VARCHAR(100) department "学科"
-        INT grade "学年"
-        VARCHAR(50) class_name "クラス名"
+        VARCHAR(100) name "学科"
     }
     profiles["プロフィール"] {
         INT user_id PK,FK "ユーザーID"
-        INT class_id FK "クラスID"
+        INT department_id FK "学科ID"
         VARCHAR(100) display_name "表示名"
+        INT grade "学年"
         VARCHAR(100) circle "サークル"
         VARCHAR(100) club "部活"
         VARCHAR(200) bio "自己紹介"
@@ -131,6 +133,8 @@ erDiagram
         INT followee_id PK,FK "フォローされる人ID"
         INT follower_id PK,FK "フォローする人ID"
         TIMESTAMP followed_at "フォロー日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
     }
     notifications["通知"] {
         INT notification_id PK "通知ID"
@@ -221,6 +225,8 @@ erDiagram
         INT post_id FK "投稿ID"
         INT event_id FK "イベントID"
         TIMESTAMP liked_at "日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
     }
     shares["共有"] {
         INT share_id PK "共有ID"
@@ -228,6 +234,8 @@ erDiagram
         INT post_id FK "投稿ID"
         INT event_id FK "イベントID"
         TIMESTAMP shared_at "日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
     }
     reports["通報"] {
         INT report_id PK "通報ID"
@@ -315,8 +323,8 @@ erDiagram
         INT author_id FK "投稿者ID"
         INT facility_id FK "施設ID"
         VARCHAR(100) room "部屋"
-        DATE use_date "利用日"
-        VARCHAR(50) use_time "利用時間"
+        TIMESTAMP starts_at "開始日時"
+        TIMESTAMP ends_at "終了日時"
         VARCHAR(50) comment "ひとこと"
         TIMESTAMP posted_at "投稿日時"
         BOOLEAN is_deleted "削除フラグ"
@@ -356,7 +364,7 @@ erDiagram
     admin_operation_permission_requests ||--o{ request_approvals : "申請ID"
     admins ||--o{ request_approvals : "承認者ID"
     users ||--|| profiles : "ユーザーID"
-    classes |o..o{ profiles : "クラスID"
+    departments |o..o{ profiles : "学科ID"
     users ||--o{ user_notification_settings : "設定した人ID"
     users ||--o{ user_notification_settings : "通知対象ユーザーID"
     users ||--o{ notification_type_settings : "ユーザーID"
@@ -498,21 +506,20 @@ erDiagram
 | 判定 | `approved` | BOOLEAN | 不可 |  |
 | 日時 | `decided_at` | TIMESTAMP | 不可 |  |
 
-### 所属クラス(`classes`)
+### 所属学科(`departments`)
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
-| クラスID | `class_id` | INT | 不可 | PK |
+| 学科ID | `department_id` | INT | 不可 | PK |
 | カレッジ | `college` | VARCHAR(100) | 不可 |  |
-| 学科 | `department` | VARCHAR(100) | 不可 |  |
-| 学年 | `grade` | INT | 不可 |  |
-| クラス名 | `class_name` | VARCHAR(50) | 不可 |  |
+| 学科 | `name` | VARCHAR(100) | 不可 |  |
 
 ### プロフィール(`profiles`)
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
-| クラスID | `class_id` | INT | 可 | FK→所属クラス |
+| 学科ID | `department_id` | INT | 可 | FK→所属学科 |
 | 表示名 | `display_name` | VARCHAR(100) | 不可 |  |
+| 学年 | `grade` | INT | 可 |  |
 | サークル | `circle` | VARCHAR(100) | 可 |  |
 | 部活 | `club` | VARCHAR(100) | 可 |  |
 | 自己紹介 | `bio` | VARCHAR(200) | 可 |  |
@@ -543,6 +550,8 @@ erDiagram
 | フォローされる人ID | `followee_id` | INT | 不可 | PK FK→ユーザー |
 | フォローする人ID | `follower_id` | INT | 不可 | PK FK→ユーザー |
 | フォロー日時 | `followed_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
 ### 通知(`notifications`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -653,6 +662,8 @@ erDiagram
 | 投稿ID | `post_id` | INT | 可 | FK→投稿 |
 | イベントID | `event_id` | INT | 可 | FK→イベント |
 | 日時 | `liked_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
 ### 共有(`shares`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -662,6 +673,8 @@ erDiagram
 | 投稿ID | `post_id` | INT | 可 | FK→投稿 |
 | イベントID | `event_id` | INT | 可 | FK→イベント |
 | 日時 | `shared_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
 ### 通報(`reports`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -781,8 +794,8 @@ erDiagram
 | 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
 | 施設ID | `facility_id` | INT | 不可 | FK→施設 |
 | 部屋 | `room` | VARCHAR(100) | 可 |  |
-| 利用日 | `use_date` | DATE | 不可 |  |
-| 利用時間 | `use_time` | VARCHAR(50) | 不可 |  |
+| 開始日時 | `starts_at` | TIMESTAMP | 不可 |  |
+| 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
 | ひとこと | `comment` | VARCHAR(50) | 可 |  |
 | 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
@@ -835,7 +848,7 @@ erDiagram
 | ダイレクトメッセージルーム | `ak_direct_message_rooms_members` | 参加者1ID・参加者2ID |
 | 写真・動画 | `ak_media_files_post_order` | 投稿ID・表示順 |
 | 写真・動画 | `ak_media_files_direct_message_order` | ダイレクトメッセージID・表示順 |
-| 所属クラス | `ak_classes_name` | カレッジ・学科・学年・クラス名 |
+| 所属学科 | `ak_departments_name` | カレッジ・学科 |
 | 建物 | `ak_buildings_name` | 名称 |
 | 施設 | `ak_facilities_floor_name` | 建物ID・階数・名称 |
 
@@ -854,6 +867,7 @@ erDiagram
 | アンケート選択肢 | 表示順 | 1〜4(選択肢は 2〜4 個) | 詳細クラス図の多重度 |
 | 投稿・イベント | いいね数・共有数 | 0 以上 | ADR-0011 |
 | プロフィール | フォロー数・フォロワー数 | 0 以上 | ADR-0011 |
+| プロフィール | 学年 | 1 以上(教職員と、まだ選んでいない人は空) | product-specs/アカウントと設定.md |
 | 管理操作権限申請 | 承認数 | 0 以上 | 件数は負にならない |
 
 ## 行の制約(CHECK)
@@ -877,4 +891,5 @@ erDiagram
 - プッシュ通知の端末トークンの持ち方(#29・ADR-0019)
 - 再参加で上書きするときの `イベント参加.申請日時` と削除フラグの扱い(ADR-0031)
 - 投稿の 4 枚に動画も含めるか、DM で送れる枚数(ADR-0033・ADR-0016)
+- 学籍番号と学科の対応をどこに持つか(対応表を確かめてから。#79)
 - 教職員のカレッジ欄・所属・担当欄(ADR-0026)
