@@ -643,3 +643,11 @@ ALTER TABLE shares ADD COLUMN deleted_at TIMESTAMPTZ;
 ALTER TABLE shares ADD CONSTRAINT ck_shares_deleted CHECK (is_deleted = (deleted_at IS NOT NULL));
 ```
 
+## 0005_operation_logs_owner_not_null.sql
+
+```sql
+-- 操作ログは必ず、誰かの操作として残す(詳細クラス図の多重度 1)。
+ALTER TABLE user_operation_logs ALTER COLUMN user_id SET NOT NULL;
+ALTER TABLE admin_operation_logs ALTER COLUMN admin_id SET NOT NULL;
+```
+
