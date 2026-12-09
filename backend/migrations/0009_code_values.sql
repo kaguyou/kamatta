@@ -1,6 +1,7 @@
 -- 状態・種類などの番号の意味を決め、その番号しか入らないようにする(Issue #34 の⑤、er-diagram.md「値の制約」)。
 -- 公開範囲(posts・events の visibility)と通報理由(reports.reason)は、まだ決めていないので付けない。
 -- 操作ログの操作種別は数が多いので、DB では縛らず、実装で一覧を持つ。
+-- イベントの状態とイベント参加の状態(0001 で「番号は仮」とした CHECK)は、その番号のまま確定した。
 
 ALTER TABLE users ADD CONSTRAINT ck_users_status CHECK (status IN (1, 2));                    -- 1=利用中 2=利用停止中(削除は削除フラグ)
 ALTER TABLE admins ADD CONSTRAINT ck_admins_status CHECK (status IN (1, 2));                  -- 1=利用中 2=停止中
