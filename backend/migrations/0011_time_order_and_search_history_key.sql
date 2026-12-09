@@ -28,3 +28,5 @@ ALTER TABLE search_histories DROP CONSTRAINT search_histories_pkey;
 ALTER TABLE search_histories DROP COLUMN search_id;
 ALTER TABLE search_histories ADD PRIMARY KEY (user_id, keyword);
 DROP INDEX idx_search_histories_user_id;   -- 主キーの索引(先頭が user_id)で足りる
+-- 言葉は前後の空白を取り除いてから保存し、空は保存しない(product-specs/検索.md)。ctl の取り忘れを DB でも止める
+ALTER TABLE search_histories ADD CONSTRAINT ck_search_histories_keyword CHECK (keyword = btrim(keyword) AND keyword <> '');
