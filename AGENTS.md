@@ -26,7 +26,7 @@
 | `docs/design-docs/` | 設計文書、信条、ADR、クラス図(`classdiag/`)、ER 図(`er-diagram.md`) | ADR は追記のみ。書き換えてよいのは状態の行だけ(`make lint-repo` が見る) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
 | `docs/product-specs/` | 画面一覧と、領域ごとの「今の仕様」(最新の仕様の決定。図より新しい) | 仕様が決まった・変わったとき(書き換える) |
-| `docs/references/` | 要件定義書・シーケンス図 42 枚(`seqdiag/`、**機械生成**)・Android のレイアウト XML の写し | 追加のみ。seqdiag/ は `make gen-seqdiag` |
+| `docs/references/` | 要件定義書の写し・シーケンス図 42 枚(`seqdiag/`、**機械生成**)・Android のレイアウト XML(`android-layout/`)・外部サービスの手順 | requirements.md は追加のみ、android-layout/ は手で直さない。seqdiag/ は `make gen-seqdiag` |
 | `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |

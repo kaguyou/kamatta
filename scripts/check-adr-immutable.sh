@@ -19,7 +19,16 @@ if [ -z "$base" ]; then
   echo "WARNING: origin/main が無いので ADR の書き換えを検査していない(git fetch origin main で直る)" >&2
   exit 0
 fi
-mb=$(git merge-base "$base" HEAD 2>/dev/null || echo "$base")
+# 分岐点が取れないまま先端と比べると、分かれたあとに main で足された ADR を「削除」と誤って判定する。
+# CI(ADR_BASE を渡す)では履歴を取っているはずなので失敗させ、手元では警告して飛ばす
+if ! mb=$(git merge-base "$base" HEAD 2>/dev/null); then
+  if [ -n "${ADR_BASE:-}" ]; then
+    echo "[adr] ${base} との分岐点が取れない(履歴が浅い)。CI では actions/checkout に fetch-depth: 0 が要る" >&2
+    exit 1
+  fi
+  echo "WARNING: ${base} との分岐点が取れない(履歴が浅い)ので ADR の書き換えを検査していない" >&2
+  exit 0
+fi
 
 status=0
 fail() { echo "[adr] $*" >&2; status=1; }

@@ -42,7 +42,7 @@ msgs=()
 
 # 変わった場所から、回す検査を決める
 targets=()
-add_target() { local t; for t in "$@"; do case " ${targets[*]} " in *" $t "*) ;; *) targets+=("$t") ;; esac; done; }
+add_target() { local t; for t in "$@"; do case " ${targets[*]-} " in *" $t "*) ;; *) targets+=("$t") ;; esac; done; }
 full=0
 while IFS= read -r p; do
   [ -n "$p" ] || continue
@@ -54,7 +54,8 @@ while IFS= read -r p; do
     *)            full=1 ;;
   esac
 done <<< "$changed"
-if [ "$full" -eq 1 ]; then targets=(check); else targets=(lint-repo "${targets[@]}"); fi
+# ${targets[@]+...}: 空の配列でも bash 3.2(macOS の /bin/bash)の set -u で止まらない書き方
+if [ "$full" -eq 1 ]; then targets=(check); else targets=(lint-repo ${targets[@]+"${targets[@]}"}); fi
 
 if ! command -v make >/dev/null 2>&1; then
   # make が無いのはエージェントには直せないので、知らせるのは 1 回目だけ(同じ文で 3 回差し戻さない)

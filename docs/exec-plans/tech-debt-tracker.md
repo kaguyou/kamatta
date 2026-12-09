@@ -47,6 +47,7 @@
 | 2026-12-08 | ADR-0036、backend/migrations/ | RLS が守るのは表だけ。public に置いたビューは持ち主の権限で動いて RLS を通らず、`SECURITY DEFINER` の関数も Data API から呼べる。0001 にはどちらも無いので今は実害なし | ビューか関数を初めて足すマイグレーションで、扱い(ビューは `security_invoker`、関数は public に置かない、など)を決めて ADR に書き、lint で止める | S |
 | 2026-12-08 | scripts/lint-repo.sh(RLS の検査) | `CREATE UNLOGGED TABLE` / `CREATE TEMP TABLE` と、引用符で囲んだ表名は拾わず、RLS の書き忘れがあっても通る。0001 は該当しない | マイグレーションを流すテストを足すとき(sqlx と CI の Postgres)に、流した後の DB で「RLS が無効な表が 0」を見る検査に置き換える | S |
 | 2026-12-09 | scripts/check-structure.sh | 名前が README「構成」と AGENTS.md §3 に出てくるかだけを見る。説明文が古くなっても気づかない | 説明の食い違いは週 1 の文書点検(doc-gardening)で見る。見逃した例が出たら検査を足す | S |
+| 2026-12-09 | scripts/check-adr-immutable.sh、check-structure.sh、.claude/hooks/on-stop.sh | 自動テストが無い。手での確認(PR #89 の本文)だけ | 検査のどれかを直すときに、わざと違反するファイルを置いて落ちるかを見るテストを足す | S |
 | 2026-12-09 | GCP の WIF プロバイダ | 条件を「リポジトリ」から「main ブランチの deploy.yml」に絞る手順に変えた(deploy-cloud-run.md §3)。GCP にもう作ってあれば、古い条件(リポジトリだけ)のまま | GCP を用意するとき新しい手順で作る。作ってあれば `update-oidc` で条件を差し替える | S |
 | 2026-12-07 | docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md | App Store に公開しないため、iOS アプリを学生の iPhone へ配る手段が未定(ADR-0032) | 配布方法(有料登録して TestFlight 等 / PWA など)を決め、ADR に書く | L |
 
