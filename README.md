@@ -59,11 +59,11 @@ android/           Kotlin アプリ。app/src/main/java/jp/kamatta/app/
 admin-web/         TypeScript 管理 Web。src/api/(画面は src/pages/ に置く。まだない)
 docs/
 ├── design-docs/   core-beliefs.md、adr/(設計判断。索引は index.md)、classdiag/(クラス図の PlantUML)、
-│                  er-diagram.md(ER 図)、図のレビュー 2 本
+│                  er-diagram.md(ER 図)、reviews/(日付つきのレビュー)
 ├── exec-plans/    active/、completed/、tech-debt-tracker.md(計画のテンプレは README.md)
 ├── product-specs/ 画面一覧(図 42 枚)と状態、領域ごとの「今の仕様」(通知・イベント・予定・アカウントと設定・通報)
-├── references/    要件定義書の写し、seqdiag/(図の写し、機械生成)、android-layout/(デザインから届いたレイアウト XML)、
-│                  deploy-cloud-run.md(GCP の準備)、supabase.md
+├── references/    外から写した資料: 要件定義書、seqdiag/(図の写し、機械生成)、android-layout/(デザインから届いたレイアウト XML)
+├── runbooks/      自分たちで更新する手順書: deploy-cloud-run.md(GCP の準備)、supabase.md
 ├── generated/     db-schema.md、classdiag/*.svg(手で触らない、make gen-docs)
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査をまとめて呼ぶ)、check-svg-text.py(SVG の文字つぶれ)、

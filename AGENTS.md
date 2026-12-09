@@ -23,10 +23,11 @@
 | `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
 | `android/` | Kotlin のスマホアプリ(Jetpack Compose)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
-| `docs/design-docs/` | 設計文書、信条、ADR、クラス図(`classdiag/`)、ER 図(`er-diagram.md`) | ADR は追記のみ。書き換えてよいのは状態の行だけ(`make lint-repo` が見る) |
+| `docs/design-docs/` | 設計文書、信条、ADR、クラス図(`classdiag/`)、ER 図(`er-diagram.md`)、日付つきのレビュー(`reviews/`) | ADR は追記のみ。書き換えてよいのは状態の行だけ(`make lint-repo` が見る) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
 | `docs/product-specs/` | 画面一覧と、領域ごとの「今の仕様」(最新の仕様の決定。図より新しい) | 仕様が決まった・変わったとき(書き換える) |
-| `docs/references/` | 要件定義書の写し・シーケンス図 42 枚(`seqdiag/`、**機械生成**)・Android のレイアウト XML(`android-layout/`)・外部サービスの手順 | requirements.md は追加のみ、android-layout/ は手で直さない。seqdiag/ は `make gen-seqdiag` |
+| `docs/references/` | 外から写した資料: 要件定義書・シーケンス図 42 枚(`seqdiag/`、**機械生成**)・Android のレイアウト XML(`android-layout/`) | 写しは追加のみ・手で直さない。seqdiag/ は `make gen-seqdiag` |
+| `docs/runbooks/` | 自分たちで更新する手順書(GCP の準備、Supabase の癖) | 手順や設定が変わったとき(書き換える) |
 | `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
@@ -79,12 +80,12 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 - 判断に迷う → `docs/design-docs/core-beliefs.md`
 - 仕様が不明 → 上から優先: `docs/product-specs/` の「今の仕様」(最新の決定)> `seqdiag/`(挙動)> `classdiag/`(データと API)・`er-diagram.md`(表)。
   図の直し待ちは tech-debt-tracker「仕様の未決定・図の直し待ち」。要件定義書は根拠にしない。なければ **質問して止まる**
-- ツールの使い方 → `.claude/skills/` と `docs/references/`
+- ツールの使い方 → `.claude/skills/`、外部サービスの手順と癖は `docs/runbooks/`
 
 ## 9. 過去の失敗(ミスのたびに 1 行)
 - 書き方: 「何をしてしまった → 代わりにどうする」を 1 行。毎回読まれるので別ファイルに逃がさない
 - 同じミスが 2 回起きたら、lint・テスト・`scripts/` の検査に変えて機械で防ぎ、この行は消す
-- 特定の分野だけの話は、その置き場所へ移す(外部 API の癖 → `docs/references/`、設計の失敗 → ADR)
+- 特定の分野だけの話は、その置き場所へ移す(外部サービスや API の癖 → `docs/runbooks/`、設計の失敗 → ADR)
 - 10 行を超えたら、機械化できるものを洗い出す
 
 - `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた(2026-12-02)→ `pkill -x kamatta-backend` のようにプロセス名で止める
