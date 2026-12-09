@@ -80,12 +80,12 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 - 判断に迷う → `docs/design-docs/core-beliefs.md`
 - 仕様が不明 → 上から優先: `docs/product-specs/` の「今の仕様」(最新の決定)> `seqdiag/`(挙動)> `classdiag/`(データと API)・`er-diagram.md`(表)。
   図の直し待ちは tech-debt-tracker「仕様の未決定・図の直し待ち」。要件定義書は根拠にしない。なければ **質問して止まる**
-- ツールの使い方 → `.claude/skills/` と `docs/references/`
+- ツールの使い方 → `.claude/skills/`、外部サービスの手順と癖は `docs/runbooks/`
 
 ## 9. 過去の失敗(ミスのたびに 1 行)
 - 書き方: 「何をしてしまった → 代わりにどうする」を 1 行。毎回読まれるので別ファイルに逃がさない
 - 同じミスが 2 回起きたら、lint・テスト・`scripts/` の検査に変えて機械で防ぎ、この行は消す
-- 特定の分野だけの話は、その置き場所へ移す(外部 API の癖 → `docs/references/`、設計の失敗 → ADR)
+- 特定の分野だけの話は、その置き場所へ移す(外部サービスや API の癖 → `docs/runbooks/`、設計の失敗 → ADR)
 - 10 行を超えたら、機械化できるものを洗い出す
 
 - `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた(2026-12-02)→ `pkill -x kamatta-backend` のようにプロセス名で止める
