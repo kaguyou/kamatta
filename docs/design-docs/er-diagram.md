@@ -25,6 +25,7 @@
 | 所属(product-specs/アカウントと設定.md、#79) | `所属クラス` を `所属学科`(カレッジ・学科)に変え、`学年` を `プロフィール` に移した |
 | 施設の選択(product-specs/施設.md) | 部屋も屋外の場所も `施設` に持つ。屋外の場所は 建物ID・階数 が空。`イベント`・`施設利用予定` の `部屋` を外し、`施設利用予定.ひとこと` を NULL 不可にした |
 | 写真・動画の数(product-specs/投稿とDM.md) | `写真・動画.種類` を追加。投稿にも DM にも、写真 4 枚まで か 動画 1 つ |
+| イベントの開催形式(product-specs/イベント.md、#86) | `イベント` に 開催形式・場所 を追加し、施設ID を NULL 可に。学内は施設、学外・オンラインは場所が入る |
 | 権限申請の承認 | `申請承認記録.判定` を外した(却下が無く、行があれば承認。sd33) |
 | ADR-0033 多重度の直し | `質問通報` を追加(通報された質問・回答の質問ID)。Googleアカウントにユーザーがいなくてもよい(管理者だけのアカウント)。写真・動画は投稿か DM のどちらか片方に属し、投稿 1 つに 4 枚まで |
 | ADR-0034 足りない制約 | 重複禁止を 8 本、行の制約(CHECK)を足した。「片方だけ値が入る外部キー」「DM ルームの重複」「管理者メールの重複」を「まだ決めていないこと」から外した |
@@ -280,6 +281,8 @@ erDiagram
         TIMESTAMP starts_at "開始日時"
         TIMESTAMP ends_at "終了日時"
         TIMESTAMP doors_open_at "開場時刻"
+        INT venue_type "開催形式"
+        VARCHAR(255) place "場所"
         INT visibility "公開範囲"
         BOOLEAN has_capacity "人数制限"
         INT capacity "定員"
@@ -402,7 +405,7 @@ erDiagram
     event_questions ||..o{ question_reports : "質問ID"
     direct_messages ||..o{ direct_message_reports : "ダイレクトメッセージID"
     users ||..o{ events : "主催者ID"
-    facilities ||..o{ events : "施設ID"
+    facilities |o..o{ events : "施設ID"
     events ||--o{ event_participations : "イベントID"
     users ||--o{ event_participations : "ユーザーID"
     events ||..o{ event_announcements : "イベントID"
@@ -734,13 +737,15 @@ erDiagram
 |---|---|---|---|---|
 | イベントID | `event_id` | INT | 不可 | PK |
 | 主催者ID | `organizer_id` | INT | 不可 | FK→ユーザー |
-| 施設ID | `facility_id` | INT | 不可 | FK→施設 |
+| 施設ID | `facility_id` | INT | 可 | FK→施設 |
 | 名称 | `title` | VARCHAR(255) | 不可 |  |
 | 主催者の表示名 | `organizer_display_name` | VARCHAR(100) | 不可 |  |
 | カバー画像アドレス | `cover_image_url` | VARCHAR(500) | 可 |  |
 | 開始日時 | `starts_at` | TIMESTAMP | 不可 |  |
 | 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
 | 開場時刻 | `doors_open_at` | TIMESTAMP | 可 |  |
+| 開催形式 | `venue_type` | INT | 不可 |  |
+| 場所 | `place` | VARCHAR(255) | 可 |  |
 | 公開範囲 | `visibility` | INT | 不可 |  |
 | 人数制限 | `has_capacity` | BOOLEAN | 不可 |  |
 | 定員 | `capacity` | INT | 可 |  |
@@ -864,6 +869,7 @@ erDiagram
 | ユーザー予定 | カテゴリ | 1〜6（1=授業、2=課題・試験、3=イベント、4=バイト、5=プライベート、6=その他） | ADR-0029 |
 | イベント | 状態 | 開催予定・中止 | ADR-0030 |
 | イベント参加 | 状態 | 参加・取消 | ADR-0014・ADR-0031 |
+| イベント | 開催形式 | 1=学内、2=学外、3=オンライン | product-specs/イベント.md |
 | イベント | 定員 | 1 以上(人数制限なしなら空) | product-specs/イベント.md |
 | アンケート選択肢 | 表示順 | 1〜4(選択肢は 2〜4 個) | 詳細クラス図の多重度 |
 | 投稿・イベント | いいね数・共有数 | 0 以上 | ADR-0011 |
@@ -883,6 +889,7 @@ erDiagram
 | 写真・動画 | 投稿ID と ダイレクトメッセージID の **どちらか片方だけ** が入る | ADR-0033 |
 | 施設 | 建物ID と 階数 は、両方入るか両方空 | 屋外の場所は両方空 |
 | 自動ログイントークン | ユーザーID と 管理者ID の **どちらか片方だけ** が入る | トークンの持ち主は 1 人 |
+| イベント | 学内なら 施設ID だけ、学外・オンラインなら 場所 だけが入る | 開催形式と場所が食い違わないようにする |
 | イベント | 人数制限ありなら 定員 が入り、なしなら空 | 2 列が食い違わないようにする |
 | 通知 | 投稿ID と イベントID の **両方は入らない**(どちらも空はよい) | フォローの通知(sd21-35・sd22-31)は投稿もイベントも指さない |
 | ダイレクトメッセージルーム | 参加者1ID < 参加者2ID | 小さいほうの ID を 参加者1ID に入れる。A-B と B-A の 2 部屋、自分 1 人の部屋を作れなくする |
