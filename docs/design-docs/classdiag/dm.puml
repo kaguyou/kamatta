@@ -45,7 +45,7 @@ package "アカウント" {
     - INSERT文を実行する()
   }
   class "プロフィールDM" as D04 {
-    + プロフィールを作成する(氏名 : String)
+    + プロフィールを作成する(氏名 : String, 学科ID : int)
     - INSERT文を実行する()
     + 相手のフォロー数・フォロワー数を増やす(ユーザーID一覧 : int[])
     - UPDATE文を実行する()
@@ -53,7 +53,7 @@ package "アカウント" {
     + ユーザーを検索する(キーワード : String)
     - SELECT文を実行する()
     + プロフィールを取得する()
-    + プロフィールを更新する(名前 : String, クラス : 所属クラス, 自己紹介 : String, 画像アドレス : String)
+    + プロフィールを更新する(名前 : String, 学年 : int, 自己紹介 : String, 画像アドレス : String)
     + ユーザーの情報を取得する(ユーザーID : int, ユーザーID一覧 : int[])
     + まだフォローしていない人を取得する(絞り込み条件 : String)
     + 名前でユーザーを探す()
@@ -61,10 +61,10 @@ package "アカウント" {
     + 相手のフォロー数・フォロワー数を減らす(ユーザーID一覧 : int[])
     + プロフィールを論理削除する()
   }
-  class "所属クラスDM" as D05 {
-    + 所属クラスを取得する()
+  class "所属学科DM" as D05 {
+    + 所属学科を取得する()
     - SELECT文を実行する()
-    + 選べる所属クラスを取得する()
+    + 学籍番号から所属学科を取得する(学籍番号 : String)
   }
   class "ユーザー操作ログDM" as D06 {
     + 自動ログインを記録する()
@@ -485,7 +485,7 @@ class "相手別通知設定" as E12 <<entity>>
 class "通知" as E15 <<entity>>
 abstract class "通報" as E28 <<entity>>
 class "施設" as E38 <<entity>>
-class "所属クラス" as E10 <<entity>>
+class "所属学科" as E10 <<entity>>
 class "混雑度状況" as E37 <<entity>>
 class "施設利用予定" as E36 <<entity>>
 class "検索履歴" as E16 <<entity>>
