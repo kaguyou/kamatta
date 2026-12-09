@@ -448,7 +448,7 @@ erDiagram
 
 ## 表の定義
 キー: PK = 主キー、FK = 外部キー(参照先の表)。NULL: 「不可」は NOT NULL。
-日時の型: この図の TIMESTAMP は、DB では時差つきの TIMESTAMPTZ にする(#28。マイグレーション 0001 の読み替え)。
+型の読み替え(#28。マイグレーション 0001): この図の TIMESTAMP は、DB では時差つきの TIMESTAMPTZ にする。主キーの INT(自動採番)とそれを指す外部キーは BIGINT、それ以外の INT は INTEGER にする。
 主キー: 行が 1 つに決まる自然な列の組があれば複合キー、なければ ID(どの表がどちらかと理由は ADR-0044)。
 
 ### Googleアカウント(`google_accounts`)
@@ -595,7 +595,7 @@ erDiagram
 | 発生日時 | `created_at` | TIMESTAMP | 不可 |  |
 
 ### 検索履歴(`search_histories`)
-同じ言葉で検索し直したら、検索日時だけを上書きする(ADR-0044)。
+同じ言葉で検索し直したら、検索日時だけを上書きする(ADR-0044。「同じ言葉」は product-specs/検索.md)。
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | ユーザーID | `user_id` | INT | 不可 | PK、FK→ユーザー |
