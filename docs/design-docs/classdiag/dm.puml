@@ -3,7 +3,7 @@
 ' 2026-12-07 にシーケンス図 修正版20 と ADR-0015〜0031 の決定から作り直した(元: 詳細クラス図 v11 の仕様)。
 ' 「- ○○文を実行する()」はシーケンス図の自己呼び出しの写し。実装では sqlx の呼び出しに溶ける。
 ' DM → エンティティは依存(点線矢印・多重度なし。ADR-0015)。エンティティの中身は entities.puml。
-title DM レイヤ(32 クラス)
+title DM レイヤ(33 クラス)
 skinparam classAttributeIconSize 0
 hide circle
 hide empty fields
@@ -66,6 +66,12 @@ package "アカウント" {
     - SELECT文を実行する()
     + 選べる所属学科を取得する()
     + 学籍番号から所属学科を取得する(学籍番号 : String)
+  }
+  class "公開先DM" as D33 {
+    + 公開先を登録し直す(投稿ID : int, イベントID : int, 学科ID一覧 : int[])
+    - DELETE文とINSERT文を実行する()
+    + 公開先を取得する(投稿ID : int, イベントID : int)
+    - SELECT文を実行する()
   }
   class "ユーザー操作ログDM" as D06 {
     + 自動ログインを記録する()
@@ -502,6 +508,7 @@ class "管理操作権限申請" as E08 <<entity>>
 class "申請承認記録" as E09 <<entity>>
 class "建物" as E40 <<entity>>
 class "階" as E39 <<entity>>
+class "公開先" as E43 <<entity>>
 D03 ..> E05
 D02 ..> E03
 D06 ..> E06
@@ -536,4 +543,5 @@ D31 ..> E08
 D32 ..> E09
 D25 ..> E40
 D25 ..> E39
+D33 ..> E43
 @enduml
