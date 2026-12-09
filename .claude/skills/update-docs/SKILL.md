@@ -8,10 +8,10 @@ description: 実装が終わったあとに AGENTS.md / ARCHITECTURE.md / ADR / 
 実装が一区切りついたら、次を上から順に確かめる。該当なしなら飛ばす。
 
 1. **計画**: `docs/exec-plans/active/` の該当ファイルに「振り返り」を書き、`completed/` へ `git mv`
-2. **負債**: 計画の「残した負債」を `docs/exec-plans/tech-debt-tracker.md` に転記
+2. **負債**: 計画の「残した負債」を `docs/exec-plans/tech-debt-tracker.md` に転記。仕様の未決定・図の直し待ちは「技術的負債」と別の表に書く
 3. **判断**: 新しい技術・設計判断があれば `docs/design-docs/adr/` に追加し、`index.md` の一覧に 1 行。画面・機能の仕様が決まった・変わったときは `docs/product-specs/` の該当ファイルを書き換える(ADR にしない。ADR-0038)
 4. **地図**: フォルダや依存の向きが変わったら `ARCHITECTURE.md` §3 の表を更新
-5. **目次**: 置き場所やコマンドが変わったら `AGENTS.md` §3・§6 と `README.md` の「構成」を更新。AGENTS.md は 100 行を超えたら削る
+5. **目次**: 置き場所やコマンドが変わったら `AGENTS.md` §3・§6 と `README.md` の「構成」を更新。AGENTS.md は 100 行を超えたら削る(食い違いは `make lint-repo` が落とす)
 6. **生成物**: スキーマ・API が変わったら `make gen-docs` を回す(手編集しない)
 7. **サブフォルダ**: 触った `backend/` `android/` `admin-web/` 配下の `AGENTS.md` の記述が古くなっていないか見る
 8. **点数**: リリースなら `docs/QUALITY_SCORE.md` を更新
