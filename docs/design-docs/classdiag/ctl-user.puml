@@ -2,329 +2,534 @@
 ' コントロールレイヤ(利用者向け sd01〜23、共通 sd39〜41、定期実行 sd42)。
 ' 2026-12-07 にシーケンス図 修正版20 と ADR-0015〜0031 の決定から作り直した(元: 詳細クラス図 v11 の仕様)。
 ' ctl → DM は関連(実線矢印。ADR-0015)。1 ctl = backend/src/app の 1 モジュール、public メソッド 1 本 = API 1 本。
-title コントロールレイヤ(利用者向け・共通・定期実行)(26 クラス)
+title コントロールレイヤ(利用者向け・共通・定期実行)(26 クラス)\n<size:12>左 = ctl、右(青)= その ctl が呼び出す DM(データ管理)。同じ名前の DM は、何度出てきても同じ 1 つのクラス</size>
 skinparam classAttributeIconSize 0
 hide circle
 hide empty fields
 hide <<DM>> members
+hide stereotype
+' DM の箱は青
+skinparam class {
+  BackgroundColor<<DM>> #E8F1FB
+}
+skinparam package {
+  Style rectangle
+  BorderColor #C8C8C8
+}
+skinparam nodesep 8
+skinparam ranksep 70
 hide <<external>> members
 left to right direction
 
-class "ログイン画面ctl" as C01 {
-  + ログイン状態を確認する()
-  + ログインする(IDトークン : String)
-  - IDトークンを検証する(IDトークン : String)
-}
-class "アカウント新規登録画面ctl" as C02 {
-  + 登録できるか確認する(IDトークン : String)
-  - IDトークンを検証する(IDトークン : String)
-  - メールアドレスの@より前が学籍番号の形なら学生として学籍番号を取り出し、それ以外は教職員とする()
-  + アカウントを登録する()
-  + 選んだ方法で登録する(選択 : String)
-}
-class "タイムライン画面ctl" as C03 {
-  + 投稿一覧を取得する(絞り込み条件 : String)
-  + フォロー中の投稿を取得する()
-}
-class "投稿作成画面ctl" as C04 {
-  + 下書き一覧を取得する()
-  + アップロード先を発行する(ファイルの種類 : String, 件数 : int, 容量 : int)
-  - 種類・件数・容量を確認する()
-  + 投稿する(投稿ID : int, 本文 : String, 保存先一覧 : String[], 公開範囲 : int, 場所 : String, アンケート : String[])
-  + 下書きを保存する(入力内容 : String)
-}
-class "投稿詳細画面ctl" as C05 {
-  + 投稿詳細を取得する(投稿ID : int)
-  + コメントを登録する(投稿ID : int, 本文 : String)
-}
-class "通報画面ctl" as C06 {
-  + 通報する対象を取得する()
-  + 通報を登録する(対象の種類 : int, 対象ID : int, 理由 : int, 詳細 : String)
-}
-class "イベント一覧画面ctl" as C07 {
-  + イベント一覧を取得する(絞り込み条件 : String, 並び順 : String)
-  + 参加中のイベントを取得する()
-  + いいねを切り替える(イベントID : int)
-  + 共有を切り替える(イベントID : int)
-}
-class "イベント詳細画面ctl" as C08 {
-  + イベント詳細を取得する(イベントID : int)
-  + 参加を登録する(イベントID : int)
-  + 参加を取り消す(イベントID : int)
-  + お知らせを投稿する(イベントID : int, 本文 : String)
-  + 質問を投稿する(イベントID : int, 本文 : String)
-  + 返信する(質問ID : int, 本文 : String)
-  + 質問・回答を削除する(質問ID : int)
-  + イベントを中止する(イベントID : int, 中止理由 : String)
-  - 中止理由が空でないことを確認する()
-}
-class "イベント投稿・編集画面ctl" as C09 {
-  + 入力に必要な情報を取得する(イベントID : int)
-  + アップロード先を発行する(画像の種類 : String, 容量 : int)
-  - 種類・容量を確認する()
-  + イベントを登録・更新する(イベントID : int, 入力内容 : String, カバー画像の保存先 : String)
-  - 主催者の表示名が空なら自分の名前にする（申込締切は空のまま保存し、空なら開始日時まで受け付ける）()
-  - 必須の項目と日時の条件（終了が開始より後、開場時刻と、入力した申込締切が開始より前）を確認する()
-}
-class "絞り込み画面ctl" as C10 {
-  + 絞り込みの選択肢を取得する()
-  + 該当する件数を取得する(呼び出し元 : String, 条件 : String)
-}
-class "カレンダー画面ctl" as C11 {
-  + 個人カレンダーの予定を取得する(期間 : Date[])
-  + 全体カレンダーの予定を取得する(期間 : Date[])
-  + 予定を取得する(期間 : Date[])
-  + 予定を削除する(予定ID : int)
-}
-class "予定の追加・編集画面ctl" as C12 {
-  + 予定を取得する(予定ID : int)
-  + 予定を登録・更新する(予定ID : int, 入力内容 : String)
-  - カテゴリが6つのどれかか確認する()
-}
-class "学内マップ画面ctl" as C13 {
-  + 主要施設を取得する()
-  + 建物の情報を取得する(建物ID : int)
-  + 混雑状況の選択を切り替える(共有施設ID : int, 状況 : int)
-  + その階のイベント・施設利用予定を取得する(建物ID : int, 階 : int)
-}
-class "施設の投稿画面ctl" as C14 {
-  + 選べる場所を取得する()
-  + 階を取得する(建物ID : int)
-  + 施設利用予定を登録する(場所 : String, 日付 : Date, 利用時間 : String, ひとこと : String)
-}
-class "検索画面ctl" as C15 {
-  + 検索前に表示する情報を取得する()
-  + 検索する(キーワード : String, 並び順 : String, タブ : String)
-}
-class "通知画面ctl" as C16 {
-  + 通知一覧を取得する()
-}
-class "DM一覧画面ctl" as C17 {
-  + ダイレクトメッセージルーム一覧を取得する()
-}
-class "DMトーク画面ctl" as C18 {
-  + メッセージを取得する()
-  + アップロード先を発行する(画像の種類 : String, 容量 : int)
-  - 種類・件数・容量を確認する()
-  + メッセージを送信する(ダイレクトメッセージルームID : int, 本文 : String, 画像の保存先 : String)
-}
-class "プロフィール画面ctl" as C19 {
-  + 自分のプロフィールを取得する()
-  + 自分のイベントを取得する()
-  + 共有した投稿を取得する()
-  + 投稿を更新する(投稿ID : int, 本文 : String)
-  + 固定を切り替える(投稿ID : int)
-}
-class "プロフィール編集画面ctl" as C20 {
-  + 編集する情報を取得する()
-  + アップロード先を発行する(画像の種類 : String, 容量 : int)
-  - 種類・件数・容量を確認する()
-  + プロフィールを更新する(名前 : String, クラス : 所属クラス, 自己紹介 : String, 画像の保存先 : String)
-}
-class "フォロー一覧画面ctl" as C21 {
-  + フォロー中・フォロワーを取得する(ユーザーID : int, 絞り込み条件 : String, タブ : String)
-  + ユーザーを探す(名前 : String)
-  + フォローを切り替える(ユーザーID : int)
-}
-class "ユーザープロフィール画面ctl" as C22 {
-  + ユーザーのプロフィールを取得する(ユーザーID : int)
-  + そのユーザーのイベントを取得する(ユーザーID : int)
-  + フォローを切り替える(ユーザーID : int)
-  + 通知のオン・オフを切り替える(ユーザーID : int)
-}
-class "設定画面ctl" as C23 {
-  + 設定を取得する()
-  + 全体の通知を更新する(通知のオン・オフ : boolean)
-  + 通知の種類の設定を更新する(種別 : int, 通知のオン・オフ : boolean)
-  + ログアウトする()
-  + アカウントを削除する()
-}
-class "投稿表示UIctl" as C24 {
-  + いいねを切り替える(投稿ID : int)
-  + 共有を切り替える(投稿ID : int)
-  + 投票する(投稿ID : int, 表示順 : int)
-  + 投稿を削除する(投稿ID : int)
-}
-class "イベント表示UIctl" as C25 {
-  + イベントを削除する(イベントID : int)
-}
-class "前日のお知らせctl" as C26 {
-  + 前日のお知らせを送る()
-  - 呼び出し元が定期実行であることを確認する()
-}
+' 枠 1 つ = ctl 1 つと、それが呼び出す DM。1 つの DM の箱に線を集めると重なって読めないので、
+' 同じ DM を、呼び出す ctl の数だけ描く(別名は <ctl>_<DM>)。図では下から順に並ぶので、ここでは番号の大きい ctl から、DM も逆順に書く。
 
-' ---- 呼び出す DM・外部 ----
-class "自動ログイントークンDM" as D03 <<DM>>
-class "ユーザーDM" as D02 <<DM>>
-class "ユーザー操作ログDM" as D06 <<DM>>
-class "GoogleアカウントDM" as D01 <<DM>>
-class "プロフィールDM" as D04 <<DM>>
-class "投稿DM" as D14 <<DM>>
-class "いいねDM" as D18 <<DM>>
-class "共有DM" as D19 <<DM>>
-class "イベントDM" as D20 <<DM>>
-class "アンケート投票DM" as D17 <<DM>>
-class "ダイレクトメッセージDM" as D13 <<DM>>
-class "イベント参加申請DM" as D21 <<DM>>
-class "イベントお知らせDM" as D22 <<DM>>
-class "イベント質問DM" as D23 <<DM>>
-class "ユーザー予定DM" as D24 <<DM>>
-class "フォローDM" as D08 <<DM>>
-class "アンケート選択肢DM" as D16 <<DM>>
-class "写真・動画DM" as D15 <<DM>>
-class "相手別通知設定DM" as D09 <<DM>>
-class "通知DM" as D10 <<DM>>
-class "通報DM" as D28 <<DM>>
-class "施設DM" as D25 <<DM>>
-class "所属クラスDM" as D05 <<DM>>
-class "混雑度状況DM" as D26 <<DM>>
-class "施設利用予定DM" as D27 <<DM>>
-class "検索履歴DM" as D07 <<DM>>
-class "ダイレクトメッセージルームDM" as D12 <<DM>>
-class "通知種別設定DM" as D11 <<DM>>
-class "管理者操作ログDM" as D30 <<DM>>
-C01 --> D03
-C01 --> D02
-C01 --> D06
-C01 --> D01
-C02 --> D01
-C02 --> D02
-C02 --> D04
-C02 --> D03
-C02 --> D06
-C02 --> D14
-C02 --> D18
-C02 --> D19
-C02 --> D20
-C02 --> D17
-C02 --> D13
-C02 --> D21
-C02 --> D22
-C02 --> D23
-C02 --> D24
-C02 --> D08
-C03 --> D14
-C03 --> D13
-C03 --> D08
-C04 --> D14
-C04 --> D16
-C04 --> D15
-C04 --> D09
-C04 --> D10
-C04 --> D06
-C05 --> D14
-C05 --> D10
-C05 --> D06
-C06 --> D14
-C06 --> D20
-C06 --> D23
-C06 --> D02
-C06 --> D28
-C06 --> D06
-C07 --> D20
-C07 --> D21
-C07 --> D18
-C07 --> D10
-C07 --> D06
-C07 --> D19
-C08 --> D20
-C08 --> D21
-C08 --> D22
-C08 --> D23
-C08 --> D10
-C08 --> D06
-C09 --> D25
-C09 --> D20
-C09 --> D21
-C09 --> D09
-C09 --> D10
-C09 --> D06
-C10 --> D05
-C10 --> D14
-C10 --> D20
-C10 --> D08
-C11 --> D24
-C11 --> D21
-C11 --> D20
-C11 --> D06
-C12 --> D24
-C12 --> D06
-C13 --> D25
-C13 --> D26
-C13 --> D06
-C13 --> D20
-C13 --> D27
-C14 --> D25
-C14 --> D27
-C14 --> D06
-C15 --> D07
-C15 --> D14
-C15 --> D24
-C15 --> D25
-C15 --> D26
-C15 --> D04
-C16 --> D10
-C17 --> D12
-C17 --> D13
-C18 --> D12
-C18 --> D13
-C18 --> D15
-C18 --> D06
-C19 --> D04
-C19 --> D14
-C19 --> D21
-C19 --> D20
-C19 --> D19
-C19 --> D06
-C20 --> D04
-C20 --> D05
-C20 --> D06
-C21 --> D08
-C21 --> D04
-C21 --> D10
-C21 --> D06
-C22 --> D04
-C22 --> D08
-C22 --> D09
-C22 --> D14
-C22 --> D20
-C22 --> D10
-C22 --> D06
-C23 --> D02
-C23 --> D04
-C23 --> D01
-C23 --> D11
-C23 --> D03
-C23 --> D06
-C23 --> D14
-C23 --> D18
-C23 --> D19
-C23 --> D20
-C23 --> D17
-C23 --> D13
-C23 --> D21
-C23 --> D10
-C23 --> D22
-C23 --> D23
-C23 --> D24
-C23 --> D08
-C24 --> D18
-C24 --> D10
-C24 --> D14
-C24 --> D06
-C24 --> D19
-C24 --> D17
-C25 --> D20
-C25 --> D21
-C25 --> D10
-C25 --> D22
-C25 --> D23
-C25 --> D18
-C25 --> D19
-C25 --> D06
-C25 --> D30
-C24 --> D30
-C26 --> D20
-C26 --> D21
-C26 --> D10
+package " " as P26 {
+  class "前日のお知らせctl" as C26 {
+    + 前日のお知らせを送る()
+    - 呼び出し元が定期実行であることを確認する()
+  }
+  class "通知DM" as C26_D10 <<DM>>
+  class "イベント参加申請DM" as C26_D21 <<DM>>
+  class "イベントDM" as C26_D20 <<DM>>
+}
+C26 --> C26_D10
+C26 --> C26_D21
+C26 --> C26_D20
+
+package " " as P25 {
+  class "イベント表示UIctl" as C25 {
+    + イベントを削除する(イベントID : int)
+  }
+  class "管理者操作ログDM" as C25_D30 <<DM>>
+  class "ユーザー操作ログDM" as C25_D06 <<DM>>
+  class "共有DM" as C25_D19 <<DM>>
+  class "いいねDM" as C25_D18 <<DM>>
+  class "イベント質問DM" as C25_D23 <<DM>>
+  class "イベントお知らせDM" as C25_D22 <<DM>>
+  class "通知DM" as C25_D10 <<DM>>
+  class "イベント参加申請DM" as C25_D21 <<DM>>
+  class "イベントDM" as C25_D20 <<DM>>
+}
+C25 --> C25_D30
+C25 --> C25_D06
+C25 --> C25_D19
+C25 --> C25_D18
+C25 --> C25_D23
+C25 --> C25_D22
+C25 --> C25_D10
+C25 --> C25_D21
+C25 --> C25_D20
+
+package " " as P24 {
+  class "投稿表示UIctl" as C24 {
+    + いいねを切り替える(投稿ID : int)
+    + 共有を切り替える(投稿ID : int)
+    + 投票する(投稿ID : int, 表示順 : int)
+    + 投稿を削除する(投稿ID : int)
+  }
+  class "管理者操作ログDM" as C24_D30 <<DM>>
+  class "アンケート投票DM" as C24_D17 <<DM>>
+  class "共有DM" as C24_D19 <<DM>>
+  class "ユーザー操作ログDM" as C24_D06 <<DM>>
+  class "投稿DM" as C24_D14 <<DM>>
+  class "通知DM" as C24_D10 <<DM>>
+  class "いいねDM" as C24_D18 <<DM>>
+}
+C24 --> C24_D30
+C24 --> C24_D17
+C24 --> C24_D19
+C24 --> C24_D06
+C24 --> C24_D14
+C24 --> C24_D10
+C24 --> C24_D18
+
+package " " as P23 {
+  class "設定画面ctl" as C23 {
+    + 設定を取得する()
+    + 全体の通知を更新する(通知のオン・オフ : boolean)
+    + 通知の種類の設定を更新する(種別 : int, 通知のオン・オフ : boolean)
+    + ログアウトする()
+    + アカウントを削除する()
+  }
+  class "フォローDM" as C23_D08 <<DM>>
+  class "ユーザー予定DM" as C23_D24 <<DM>>
+  class "イベント質問DM" as C23_D23 <<DM>>
+  class "イベントお知らせDM" as C23_D22 <<DM>>
+  class "通知DM" as C23_D10 <<DM>>
+  class "イベント参加申請DM" as C23_D21 <<DM>>
+  class "ダイレクトメッセージDM" as C23_D13 <<DM>>
+  class "アンケート投票DM" as C23_D17 <<DM>>
+  class "イベントDM" as C23_D20 <<DM>>
+  class "共有DM" as C23_D19 <<DM>>
+  class "いいねDM" as C23_D18 <<DM>>
+  class "投稿DM" as C23_D14 <<DM>>
+  class "ユーザー操作ログDM" as C23_D06 <<DM>>
+  class "自動ログイントークンDM" as C23_D03 <<DM>>
+  class "通知種別設定DM" as C23_D11 <<DM>>
+  class "GoogleアカウントDM" as C23_D01 <<DM>>
+  class "プロフィールDM" as C23_D04 <<DM>>
+  class "ユーザーDM" as C23_D02 <<DM>>
+}
+C23 --> C23_D08
+C23 --> C23_D24
+C23 --> C23_D23
+C23 --> C23_D22
+C23 --> C23_D10
+C23 --> C23_D21
+C23 --> C23_D13
+C23 --> C23_D17
+C23 --> C23_D20
+C23 --> C23_D19
+C23 --> C23_D18
+C23 --> C23_D14
+C23 --> C23_D06
+C23 --> C23_D03
+C23 --> C23_D11
+C23 --> C23_D01
+C23 --> C23_D04
+C23 --> C23_D02
+
+package " " as P22 {
+  class "ユーザープロフィール画面ctl" as C22 {
+    + ユーザーのプロフィールを取得する(ユーザーID : int)
+    + そのユーザーのイベントを取得する(ユーザーID : int)
+    + フォローを切り替える(ユーザーID : int)
+    + 通知のオン・オフを切り替える(ユーザーID : int)
+  }
+  class "ユーザー操作ログDM" as C22_D06 <<DM>>
+  class "通知DM" as C22_D10 <<DM>>
+  class "イベントDM" as C22_D20 <<DM>>
+  class "投稿DM" as C22_D14 <<DM>>
+  class "相手別通知設定DM" as C22_D09 <<DM>>
+  class "フォローDM" as C22_D08 <<DM>>
+  class "プロフィールDM" as C22_D04 <<DM>>
+}
+C22 --> C22_D06
+C22 --> C22_D10
+C22 --> C22_D20
+C22 --> C22_D14
+C22 --> C22_D09
+C22 --> C22_D08
+C22 --> C22_D04
+
+package " " as P21 {
+  class "フォロー一覧画面ctl" as C21 {
+    + フォロー中・フォロワーを取得する(ユーザーID : int, 絞り込み条件 : String, タブ : String)
+    + ユーザーを探す(名前 : String)
+    + フォローを切り替える(ユーザーID : int)
+  }
+  class "ユーザー操作ログDM" as C21_D06 <<DM>>
+  class "通知DM" as C21_D10 <<DM>>
+  class "プロフィールDM" as C21_D04 <<DM>>
+  class "フォローDM" as C21_D08 <<DM>>
+}
+C21 --> C21_D06
+C21 --> C21_D10
+C21 --> C21_D04
+C21 --> C21_D08
+
+package " " as P20 {
+  class "プロフィール編集画面ctl" as C20 {
+    + 編集する情報を取得する()
+    + アップロード先を発行する(画像の種類 : String, 容量 : int)
+    - 種類・件数・容量を確認する()
+    + プロフィールを更新する(名前 : String, クラス : 所属クラス, 自己紹介 : String, 画像の保存先 : String)
+  }
+  class "ユーザー操作ログDM" as C20_D06 <<DM>>
+  class "所属クラスDM" as C20_D05 <<DM>>
+  class "プロフィールDM" as C20_D04 <<DM>>
+}
+C20 --> C20_D06
+C20 --> C20_D05
+C20 --> C20_D04
+
+package " " as P19 {
+  class "プロフィール画面ctl" as C19 {
+    + 自分のプロフィールを取得する()
+    + 自分のイベントを取得する()
+    + 共有した投稿を取得する()
+    + 投稿を更新する(投稿ID : int, 本文 : String)
+    + 固定を切り替える(投稿ID : int)
+  }
+  class "ユーザー操作ログDM" as C19_D06 <<DM>>
+  class "共有DM" as C19_D19 <<DM>>
+  class "イベントDM" as C19_D20 <<DM>>
+  class "イベント参加申請DM" as C19_D21 <<DM>>
+  class "投稿DM" as C19_D14 <<DM>>
+  class "プロフィールDM" as C19_D04 <<DM>>
+}
+C19 --> C19_D06
+C19 --> C19_D19
+C19 --> C19_D20
+C19 --> C19_D21
+C19 --> C19_D14
+C19 --> C19_D04
+
+package " " as P18 {
+  class "DMトーク画面ctl" as C18 {
+    + メッセージを取得する()
+    + アップロード先を発行する(画像の種類 : String, 容量 : int)
+    - 種類・件数・容量を確認する()
+    + メッセージを送信する(ダイレクトメッセージルームID : int, 本文 : String, 画像の保存先 : String)
+  }
+  class "ユーザー操作ログDM" as C18_D06 <<DM>>
+  class "写真・動画DM" as C18_D15 <<DM>>
+  class "ダイレクトメッセージDM" as C18_D13 <<DM>>
+  class "ダイレクトメッセージルームDM" as C18_D12 <<DM>>
+}
+C18 --> C18_D06
+C18 --> C18_D15
+C18 --> C18_D13
+C18 --> C18_D12
+
+package " " as P17 {
+  class "DM一覧画面ctl" as C17 {
+    + ダイレクトメッセージルーム一覧を取得する()
+  }
+  class "ダイレクトメッセージDM" as C17_D13 <<DM>>
+  class "ダイレクトメッセージルームDM" as C17_D12 <<DM>>
+}
+C17 --> C17_D13
+C17 --> C17_D12
+
+package " " as P16 {
+  class "通知画面ctl" as C16 {
+    + 通知一覧を取得する()
+  }
+  class "通知DM" as C16_D10 <<DM>>
+}
+C16 --> C16_D10
+
+package " " as P15 {
+  class "検索画面ctl" as C15 {
+    + 検索前に表示する情報を取得する()
+    + 検索する(キーワード : String, 並び順 : String, タブ : String)
+  }
+  class "プロフィールDM" as C15_D04 <<DM>>
+  class "混雑度状況DM" as C15_D26 <<DM>>
+  class "施設DM" as C15_D25 <<DM>>
+  class "ユーザー予定DM" as C15_D24 <<DM>>
+  class "投稿DM" as C15_D14 <<DM>>
+  class "検索履歴DM" as C15_D07 <<DM>>
+}
+C15 --> C15_D04
+C15 --> C15_D26
+C15 --> C15_D25
+C15 --> C15_D24
+C15 --> C15_D14
+C15 --> C15_D07
+
+package " " as P14 {
+  class "施設の投稿画面ctl" as C14 {
+    + 選べる場所を取得する()
+    + 階を取得する(建物ID : int)
+    + 施設利用予定を登録する(場所 : String, 日付 : Date, 利用時間 : String, ひとこと : String)
+  }
+  class "ユーザー操作ログDM" as C14_D06 <<DM>>
+  class "施設利用予定DM" as C14_D27 <<DM>>
+  class "施設DM" as C14_D25 <<DM>>
+}
+C14 --> C14_D06
+C14 --> C14_D27
+C14 --> C14_D25
+
+package " " as P13 {
+  class "学内マップ画面ctl" as C13 {
+    + 主要施設を取得する()
+    + 建物の情報を取得する(建物ID : int)
+    + 混雑状況の選択を切り替える(共有施設ID : int, 状況 : int)
+    + その階のイベント・施設利用予定を取得する(建物ID : int, 階 : int)
+  }
+  class "施設利用予定DM" as C13_D27 <<DM>>
+  class "イベントDM" as C13_D20 <<DM>>
+  class "ユーザー操作ログDM" as C13_D06 <<DM>>
+  class "混雑度状況DM" as C13_D26 <<DM>>
+  class "施設DM" as C13_D25 <<DM>>
+}
+C13 --> C13_D27
+C13 --> C13_D20
+C13 --> C13_D06
+C13 --> C13_D26
+C13 --> C13_D25
+
+package " " as P12 {
+  class "予定の追加・編集画面ctl" as C12 {
+    + 予定を取得する(予定ID : int)
+    + 予定を登録・更新する(予定ID : int, 入力内容 : String)
+    - カテゴリが6つのどれかか確認する()
+  }
+  class "ユーザー操作ログDM" as C12_D06 <<DM>>
+  class "ユーザー予定DM" as C12_D24 <<DM>>
+}
+C12 --> C12_D06
+C12 --> C12_D24
+
+package " " as P11 {
+  class "カレンダー画面ctl" as C11 {
+    + 個人カレンダーの予定を取得する(期間 : Date[])
+    + 全体カレンダーの予定を取得する(期間 : Date[])
+    + 予定を取得する(期間 : Date[])
+    + 予定を削除する(予定ID : int)
+  }
+  class "ユーザー操作ログDM" as C11_D06 <<DM>>
+  class "イベントDM" as C11_D20 <<DM>>
+  class "イベント参加申請DM" as C11_D21 <<DM>>
+  class "ユーザー予定DM" as C11_D24 <<DM>>
+}
+C11 --> C11_D06
+C11 --> C11_D20
+C11 --> C11_D21
+C11 --> C11_D24
+
+package " " as P10 {
+  class "絞り込み画面ctl" as C10 {
+    + 絞り込みの選択肢を取得する()
+    + 該当する件数を取得する(呼び出し元 : String, 条件 : String)
+  }
+  class "フォローDM" as C10_D08 <<DM>>
+  class "イベントDM" as C10_D20 <<DM>>
+  class "投稿DM" as C10_D14 <<DM>>
+  class "所属クラスDM" as C10_D05 <<DM>>
+}
+C10 --> C10_D08
+C10 --> C10_D20
+C10 --> C10_D14
+C10 --> C10_D05
+
+package " " as P09 {
+  class "イベント投稿・編集画面ctl" as C09 {
+    + 入力に必要な情報を取得する(イベントID : int)
+    + アップロード先を発行する(画像の種類 : String, 容量 : int)
+    - 種類・容量を確認する()
+    + イベントを登録・更新する(イベントID : int, 入力内容 : String, カバー画像の保存先 : String)
+    - 主催者の表示名が空なら自分の名前にする（申込締切は空のまま保存し、空なら開始日時まで受け付ける）()
+    - 必須の項目と日時の条件（終了が開始より後、開場時刻と、入力した申込締切が開始より前）を確認する()
+  }
+  class "ユーザー操作ログDM" as C09_D06 <<DM>>
+  class "通知DM" as C09_D10 <<DM>>
+  class "相手別通知設定DM" as C09_D09 <<DM>>
+  class "イベント参加申請DM" as C09_D21 <<DM>>
+  class "イベントDM" as C09_D20 <<DM>>
+  class "施設DM" as C09_D25 <<DM>>
+}
+C09 --> C09_D06
+C09 --> C09_D10
+C09 --> C09_D09
+C09 --> C09_D21
+C09 --> C09_D20
+C09 --> C09_D25
+
+package " " as P08 {
+  class "イベント詳細画面ctl" as C08 {
+    + イベント詳細を取得する(イベントID : int)
+    + 参加を登録する(イベントID : int)
+    + 参加を取り消す(イベントID : int)
+    + お知らせを投稿する(イベントID : int, 本文 : String)
+    + 質問を投稿する(イベントID : int, 本文 : String)
+    + 返信する(質問ID : int, 本文 : String)
+    + 質問・回答を削除する(質問ID : int)
+    + イベントを中止する(イベントID : int, 中止理由 : String)
+    - 中止理由が空でないことを確認する()
+  }
+  class "ユーザー操作ログDM" as C08_D06 <<DM>>
+  class "通知DM" as C08_D10 <<DM>>
+  class "イベント質問DM" as C08_D23 <<DM>>
+  class "イベントお知らせDM" as C08_D22 <<DM>>
+  class "イベント参加申請DM" as C08_D21 <<DM>>
+  class "イベントDM" as C08_D20 <<DM>>
+}
+C08 --> C08_D06
+C08 --> C08_D10
+C08 --> C08_D23
+C08 --> C08_D22
+C08 --> C08_D21
+C08 --> C08_D20
+
+package " " as P07 {
+  class "イベント一覧画面ctl" as C07 {
+    + イベント一覧を取得する(絞り込み条件 : String, 並び順 : String)
+    + 参加中のイベントを取得する()
+    + いいねを切り替える(イベントID : int)
+    + 共有を切り替える(イベントID : int)
+  }
+  class "共有DM" as C07_D19 <<DM>>
+  class "ユーザー操作ログDM" as C07_D06 <<DM>>
+  class "通知DM" as C07_D10 <<DM>>
+  class "いいねDM" as C07_D18 <<DM>>
+  class "イベント参加申請DM" as C07_D21 <<DM>>
+  class "イベントDM" as C07_D20 <<DM>>
+}
+C07 --> C07_D19
+C07 --> C07_D06
+C07 --> C07_D10
+C07 --> C07_D18
+C07 --> C07_D21
+C07 --> C07_D20
+
+package " " as P06 {
+  class "通報画面ctl" as C06 {
+    + 通報する対象を取得する()
+    + 通報を登録する(対象の種類 : int, 対象ID : int, 理由 : int, 詳細 : String)
+  }
+  class "ユーザー操作ログDM" as C06_D06 <<DM>>
+  class "通報DM" as C06_D28 <<DM>>
+  class "ユーザーDM" as C06_D02 <<DM>>
+  class "イベント質問DM" as C06_D23 <<DM>>
+  class "イベントDM" as C06_D20 <<DM>>
+  class "投稿DM" as C06_D14 <<DM>>
+}
+C06 --> C06_D06
+C06 --> C06_D28
+C06 --> C06_D02
+C06 --> C06_D23
+C06 --> C06_D20
+C06 --> C06_D14
+
+package " " as P05 {
+  class "投稿詳細画面ctl" as C05 {
+    + 投稿詳細を取得する(投稿ID : int)
+    + コメントを登録する(投稿ID : int, 本文 : String)
+  }
+  class "ユーザー操作ログDM" as C05_D06 <<DM>>
+  class "通知DM" as C05_D10 <<DM>>
+  class "投稿DM" as C05_D14 <<DM>>
+}
+C05 --> C05_D06
+C05 --> C05_D10
+C05 --> C05_D14
+
+package " " as P04 {
+  class "投稿作成画面ctl" as C04 {
+    + 下書き一覧を取得する()
+    + アップロード先を発行する(ファイルの種類 : String, 件数 : int, 容量 : int)
+    - 種類・件数・容量を確認する()
+    + 投稿する(投稿ID : int, 本文 : String, 保存先一覧 : String[], 公開範囲 : int, 場所 : String, アンケート : String[])
+    + 下書きを保存する(入力内容 : String)
+  }
+  class "ユーザー操作ログDM" as C04_D06 <<DM>>
+  class "通知DM" as C04_D10 <<DM>>
+  class "相手別通知設定DM" as C04_D09 <<DM>>
+  class "写真・動画DM" as C04_D15 <<DM>>
+  class "アンケート選択肢DM" as C04_D16 <<DM>>
+  class "投稿DM" as C04_D14 <<DM>>
+}
+C04 --> C04_D06
+C04 --> C04_D10
+C04 --> C04_D09
+C04 --> C04_D15
+C04 --> C04_D16
+C04 --> C04_D14
+
+package " " as P03 {
+  class "タイムライン画面ctl" as C03 {
+    + 投稿一覧を取得する(絞り込み条件 : String)
+    + フォロー中の投稿を取得する()
+  }
+  class "フォローDM" as C03_D08 <<DM>>
+  class "ダイレクトメッセージDM" as C03_D13 <<DM>>
+  class "投稿DM" as C03_D14 <<DM>>
+}
+C03 --> C03_D08
+C03 --> C03_D13
+C03 --> C03_D14
+
+package " " as P02 {
+  class "アカウント新規登録画面ctl" as C02 {
+    + 登録できるか確認する(IDトークン : String)
+    - IDトークンを検証する(IDトークン : String)
+    - メールアドレスの@より前が学籍番号の形なら学生として学籍番号を取り出し、それ以外は教職員とする()
+    + アカウントを登録する()
+    + 選んだ方法で登録する(選択 : String)
+  }
+  class "フォローDM" as C02_D08 <<DM>>
+  class "ユーザー予定DM" as C02_D24 <<DM>>
+  class "イベント質問DM" as C02_D23 <<DM>>
+  class "イベントお知らせDM" as C02_D22 <<DM>>
+  class "イベント参加申請DM" as C02_D21 <<DM>>
+  class "ダイレクトメッセージDM" as C02_D13 <<DM>>
+  class "アンケート投票DM" as C02_D17 <<DM>>
+  class "イベントDM" as C02_D20 <<DM>>
+  class "共有DM" as C02_D19 <<DM>>
+  class "いいねDM" as C02_D18 <<DM>>
+  class "投稿DM" as C02_D14 <<DM>>
+  class "ユーザー操作ログDM" as C02_D06 <<DM>>
+  class "自動ログイントークンDM" as C02_D03 <<DM>>
+  class "プロフィールDM" as C02_D04 <<DM>>
+  class "ユーザーDM" as C02_D02 <<DM>>
+  class "GoogleアカウントDM" as C02_D01 <<DM>>
+}
+C02 --> C02_D08
+C02 --> C02_D24
+C02 --> C02_D23
+C02 --> C02_D22
+C02 --> C02_D21
+C02 --> C02_D13
+C02 --> C02_D17
+C02 --> C02_D20
+C02 --> C02_D19
+C02 --> C02_D18
+C02 --> C02_D14
+C02 --> C02_D06
+C02 --> C02_D03
+C02 --> C02_D04
+C02 --> C02_D02
+C02 --> C02_D01
+
+package " " as P01 {
+  class "ログイン画面ctl" as C01 {
+    + ログイン状態を確認する()
+    + ログインする(IDトークン : String)
+    - IDトークンを検証する(IDトークン : String)
+  }
+  class "GoogleアカウントDM" as C01_D01 <<DM>>
+  class "ユーザー操作ログDM" as C01_D06 <<DM>>
+  class "ユーザーDM" as C01_D02 <<DM>>
+  class "自動ログイントークンDM" as C01_D03 <<DM>>
+}
+C01 --> C01_D01
+C01 --> C01_D06
+C01 --> C01_D02
+C01 --> C01_D03
+
 @enduml
