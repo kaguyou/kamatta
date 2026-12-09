@@ -570,3 +570,30 @@ ALTER TABLE facility_use_plans ENABLE ROW LEVEL SECURITY;
 ALTER TABLE congestion_statuses ENABLE ROW LEVEL SECURITY;
 ```
 
+## 0002_notification_actor_and_direct_message_reports.sql
+
+```sql
+-- 通知に「起こした人」を足し(ADR-0039)、ダイレクトメッセージ通報の表を足す(ADR-0037)。
+
+-- 起こした人がいない通知(前日のお知らせなど)があるので NULL 可
+ALTER TABLE notifications ADD COLUMN actor_user_id BIGINT REFERENCES users (user_id);
+CREATE INDEX idx_notifications_actor_user_id ON notifications (actor_user_id);
+
+CREATE TABLE direct_message_reports (
+    report_id           BIGINT PRIMARY KEY REFERENCES reports (report_id),
+    direct_message_id   BIGINT NOT NULL REFERENCES direct_messages (direct_message_id)
+);
+COMMENT ON TABLE direct_message_reports IS 'ダイレクトメッセージ通報';
+CREATE INDEX idx_direct_message_reports_direct_message_id ON direct_message_reports (direct_message_id);
+
+ALTER TABLE direct_message_reports ENABLE ROW LEVEL SECURITY;
+```
+
+## 0003_events_capacity_check.sql
+
+```sql
+-- 人数制限と定員を矛盾させない: 人数制限ありなら定員が入り、なしなら空。定員は 1 以上(ER 図の「行の制約」「値の制約」)。
+ALTER TABLE events ADD CONSTRAINT ck_events_capacity CHECK (has_capacity = (capacity IS NOT NULL));
+ALTER TABLE events ADD CONSTRAINT ck_events_capacity_min CHECK (capacity >= 1);
+```
+

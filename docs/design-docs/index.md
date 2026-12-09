@@ -4,8 +4,8 @@
 |---|---|
 | [core-beliefs.md](core-beliefs.md) | 判断に迷ったときの基準。迷ったらここ |
 | [adr/](adr/) | 技術・設計判断の記録(仕様の決定は product-specs)。1 判断 1 ファイル、番号順 |
-| [classdiag/](classdiag/README.md) | 詳細クラス図の PlantUML(**正**)。エンティティ 41・DM 32・ctl 41・画面 40。描画は `make gen-classdiag` → `docs/generated/classdiag/` |
-| [er-diagram.md](er-diagram.md) | ER 図(**正**)。表 38 の列・型・キー・制約を Mermaid の図と表で。migrations(#28)の元 |
+| [classdiag/](classdiag/README.md) | 詳細クラス図の PlantUML(**正**)。エンティティ 42・DM 32・ctl 41・画面 40。描画は `make gen-classdiag` → `docs/generated/classdiag/` |
+| [er-diagram.md](er-diagram.md) | ER 図(**正**)。表 39 の列・型・キー・制約を Mermaid の図と表で。migrations(#28)の元 |
 | [classdiag-review-2026-12-03.md](classdiag-review-2026-12-03.md) | 詳細クラス図(4 層・36 エンティティ)のレビュー。DM の戻り値・引数の欠落、重複メソッド、主キーの欠落、シーケンス図との食い違いと実装への対応表 |
 | [seqdiag-review-2026-12-03.md](seqdiag-review-2026-12-03.md) | シーケンス図(修正版15)のレビュー。約束にすべき決め(A)、図の直し方(B)、11/28 修正一覧との照合(C)、未決の質問(D) |
 | [../../ARCHITECTURE.md](../../ARCHITECTURE.md) | 全体の地図(設計文書の親) |
@@ -13,6 +13,7 @@
 ## ADR 一覧(新しいものを上に追記)
 | 番号 | 題名 | 状態 | 日付 |
 |---|---|---|---|
+| 0039 | [通知に「起こした人」を持たせる](adr/0039-通知に起こした人を持たせる.md) | 採用 | 2026-12-08 |
 | 0038 | [ADR は技術判断だけにし、画面・機能の仕様の決定は product-specs に書く](adr/0038-ADRは技術判断だけにし仕様の決定はproduct-specsに書く.md) | 採用 | 2026-12-08 |
 | 0037 | [ダイレクトメッセージを通報の対象に足す](adr/0037-ダイレクトメッセージを通報の対象に足す.md) | 採用 → [通報](../product-specs/通報.md) | 2026-12-07 |
 | 0036 | [全表で RLS を有効にし、ポリシーは置かない](adr/0036-全表でRLSを有効にしポリシーは置かない.md) | 採用 | 2026-12-08 |

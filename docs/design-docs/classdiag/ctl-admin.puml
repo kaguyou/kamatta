@@ -12,7 +12,7 @@ left to right direction
 
 class "管理者ログイン画面ctl" as C27 {
   + 管理者としてログインする(IDトークン : String)
-  - IDトークンを検証する(署名 : String, 有効期限 : String, 発行先 : String)
+  - IDトークンを検証する(IDトークン : String)
 }
 class "通報対象閲覧画面ctl" as C28 {
   + 通報の一覧と件数を取得する()
@@ -38,7 +38,7 @@ class "管理者一覧画面ctl" as C33 {
   + 管理者の停止を申請する(管理者ID : int, 申請理由 : String)
 }
 class "管理者アカウント追加画面ctl" as C34 {
-  + 管理者の追加を申請する(名前 : String, メールアドレス : String, 権限 : String, 申請理由 : String)
+  + 管理者の追加を申請する(名前 : String, メールアドレス : String, 権限 : int, 申請理由 : String)
 }
 class "停止済みアカウント画面ctl" as C35 {
   + 停止済みアカウントを取得する()
@@ -55,7 +55,7 @@ class "管理者プロフィール画面ctl" as C37 {
 }
 class "管理者プロフィール編集画面ctl" as C38 {
   + 自分のプロフィールを取得する()
-  + アップロード先を発行する(画像の種類 : String, 容量 : String)
+  + アップロード先を発行する(画像の種類 : String, 容量 : int)
   - 種類・件数・容量を確認する()
   + プロフィール画像を更新する(画像の保存先 : String)
   - 初期画像のアドレスにする()

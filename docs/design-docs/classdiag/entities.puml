@@ -2,7 +2,7 @@
 ' エンティティレイヤ(DB のテーブルに対応)。
 ' 2026-12-07 にシーケンス図 修正版20 と ADR-0015〜0031 の決定から作り直した(元: 詳細クラス図 v11 の仕様)。
 ' パッケージ枠は付けない(ユーザーを中心に関連が集まり、枠で区切ると線が読めなくなる)。
-title エンティティレイヤ(41 クラス)
+title エンティティレイヤ(42 クラス)
 skinparam classAttributeIconSize 0
 hide circle
 ' 配置は ELK(線を直角に引き、線ごとに枠の別の場所から出す)。graphviz の既定だと、ユーザーに集まる 20 本以上の線が
@@ -46,11 +46,13 @@ hide empty methods
     - ログイン日時 : Date
   }
   class "ユーザー操作ログ" as E06 {
+    - ログID : int
     - 日時 : Date
     - 操作種別 : int
     - 内容 : String
   }
   class "管理者操作ログ" as E07 {
+    - ログID : int
     - 日時 : Date
     - 操作種別 : int
     - 対象 : String
@@ -99,12 +101,14 @@ hide empty methods
     - フォロー日時 : Date
   }
   class "通知" as E15 <<mid>> {
+    - 通知ID : int
     - 種類 : int
     - 内容 : String
     - 既読 : boolean
     - 発生日時 : Date
   }
   class "検索履歴" as E16 {
+    - 検索履歴ID : int
     - キーワード : String
     - 検索日時 : Date
   }
@@ -126,6 +130,7 @@ hide empty methods
     - 最新メッセージ日時 : Date
   }
   class "ダイレクトメッセージ" as E19 <<mid>> {
+    - ダイレクトメッセージID : int
     - 本文 : String
     - 送信日時 : Date
     - 既読 : boolean
@@ -133,6 +138,7 @@ hide empty methods
     - 削除日時 : Date
   }
   class "写真・動画" as E20 {
+    - ファイルID : int
     - ファイルアドレス : String
     - 表示順 : int
   }
@@ -165,8 +171,10 @@ hide empty methods
     - 日時 : Date
   }
   class "いいね" as E26 <<mid>> {
+    - いいねID : int
   }
   class "共有" as E27 <<mid>> {
+    - 共有ID : int
   }
   abstract class "通報" as E28 {
     - 通報ID : int
@@ -181,6 +189,8 @@ hide empty methods
   class "イベント通報" as E30 {
   }
   class "質問通報" as E41 {
+  }
+  class "ダイレクトメッセージ通報" as E42 {
   }
   class "ユーザー通報" as E31 {
   }
@@ -211,18 +221,21 @@ hide empty methods
     - 削除日時 : Date
   }
   class "イベントお知らせ" as E34 {
+    - お知らせID : int
     - 本文 : String
     - 投稿日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
   class "イベント質問" as E35 <<mid>> {
+    - 質問ID : int
     - 本文 : String
     - 投稿日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
   class "施設利用予定" as E36 {
+    - 施設利用予定ID : int
     - 部屋 : String
     - 利用日 : Date
     - 利用時間 : String
@@ -243,17 +256,20 @@ hide empty methods
     - 階数 : int
   }
   class "建物" as E40 {
+    - 建物ID : int
     - 名称 : String
     - マップ上の位置 : String
   }
 
 note bottom of E03 : 区分: 1=学生 2=教職員(メールで自動判定。ADR-0026)\n学籍番号: 学生だけ。教職員は空(ADR-0017・0026)\n通知オン: 通知の全体スイッチ(ADR-0019)
 note bottom of E13 : 主キー: ユーザーID + 通知種別\n既定(オン)から変えた種別だけ行を持つ(ADR-0019)
-note bottom of E32 : 状態: 開催予定・中止(ADR-0030)\n公開範囲・申込締切・開場時刻など(ADR-0025)\nカテゴリは持たない(ADR-0025)
+note bottom of E32 : 定員: 人数制限ありのときだけ入る\n状態: 開催予定・中止(ADR-0030)\n公開範囲・申込締切・開場時刻など(ADR-0025)\nカテゴリは持たない(ADR-0025)
 note bottom of E33 : 状態: 参加・取消\n主キー: イベントID + ユーザーID\n再参加は取消の行を参加に戻す(ADR-0031)
 note bottom of E17 : カテゴリ: 1=授業 2=課題・試験 3=イベント\n4=バイト 5=プライベート 6=その他(ADR-0029)
 note bottom of E20 : 投稿か DM のどちらか片方に属する(ADR-0033)\n投稿 1 つに 4 枚まで
 note bottom of E01 : 管理者だけが使うアカウントにはユーザーがいない(ADR-0033)
+note bottom of E25 : いいね・共有 1 件は、投稿かイベントの\nどちらか片方に付く(ADR-0034)
+note bottom of E15 : 起こした人: 前日のお知らせなど、\nいない通知では空(ADR-0039)
 note bottom of E35 : 返信先が空なら質問、あれば回答(ADR-0023)
 
 ' ---- 継承 ----
@@ -268,6 +284,7 @@ E28 <|-- E29
 E28 <|-- E30
 E28 <|-- E31
 E28 <|-- E41
+E28 <|-- E42
 
 ' ---- 関連 ----
 E01 "1" -- "0..*" E03 : 世代 >
@@ -285,7 +302,8 @@ E03 "1" -- "0..*" E12 : 通知対象 <
 E03 "1" -- "0..*" E13
 E03 "1" -- "0..*" E14 : フォローする人 <
 E03 "1" -- "0..*" E14 : フォローされる人 <
-E03 "1" -- "0..*" E15
+E03 "1" -- "0..*" E15 : 宛先 <
+E03 "0..1" -- "0..*" E15 : 起こした人 <
 E24 "0..1" -- "0..*" E15
 E32 "0..1" -- "0..*" E15
 E03 "1" -- "0..*" E16
@@ -322,5 +340,6 @@ E24 "1" -- "0..*" E29
 E32 "1" -- "0..*" E30
 E03 "1" -- "0..*" E31 : 通報されたユーザー <
 E35 "1" -- "0..*" E41 : 通報された質問・回答 <
+E19 "1" -- "0..*" E42 : 通報されたメッセージ <
 E03 "1" -- "0..*" E28 : 通報者 <
 @enduml
