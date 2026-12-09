@@ -5,6 +5,7 @@
 2026-12-08 に、足りなかった重複禁止と CHECK を足した(ADR-0034、#33)。列と関連は変えていない。
 同じ日に、通知の起こした人(ADR-0039)とダイレクトメッセージ通報(ADR-0037)を足した。
 2026-12-09 に、所属クラスを所属学科に変え(#79)、施設利用予定の利用時間を開始・終了に分け(ADR-0040)、いいね・共有・フォローに削除フラグを戻した(ADR-0009)。
+同じ日に、操作ログのユーザーID・管理者ID を NULL 不可にした(ログは必ず、誰かの操作として残す。シーケンス図に、誰か分からない操作を記録する手順は無い)。
 実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
 
 ## この版で入れた決定
@@ -358,8 +359,8 @@ erDiagram
     google_accounts |o..o| admins : "GoogleアカウントID"
     users |o..o{ auto_login_tokens : "ユーザーID"
     admins |o..o{ auto_login_tokens : "管理者ID"
-    users |o..o{ user_operation_logs : "ユーザーID"
-    admins |o..o{ admin_operation_logs : "管理者ID"
+    users ||..o{ user_operation_logs : "ユーザーID"
+    admins ||..o{ admin_operation_logs : "管理者ID"
     admins ||..o{ admin_operation_permission_requests : "申請者ID"
     admin_operation_permission_requests ||--o{ request_approvals : "申請ID"
     admins ||--o{ request_approvals : "承認者ID"
@@ -471,7 +472,7 @@ erDiagram
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | ログID | `log_id` | INT | 不可 | PK |
-| ユーザーID | `user_id` | INT | 可 | FK→ユーザー |
+| ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
 | 日時 | `logged_at` | TIMESTAMP | 不可 |  |
 | 操作種別 | `operation` | INT | 不可 |  |
 | 内容 | `detail` | VARCHAR(2000) | 可 |  |
@@ -480,7 +481,7 @@ erDiagram
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | ログID | `log_id` | INT | 不可 | PK |
-| 管理者ID | `admin_id` | INT | 可 | FK→管理者 |
+| 管理者ID | `admin_id` | INT | 不可 | FK→管理者 |
 | 日時 | `logged_at` | TIMESTAMP | 不可 |  |
 | 操作種別 | `operation` | INT | 不可 |  |
 | 対象 | `target` | VARCHAR(255) | 可 |  |
