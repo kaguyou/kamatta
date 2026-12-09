@@ -1,8 +1,8 @@
 -- 学外・オンラインのイベントを登録できるようにする(product-specs/イベント.md、Issue #86)。
--- 業務機能がまだ無く、events に行が無い前提。
 
--- 開催形式: 1=学内 2=学外 3=オンライン
-ALTER TABLE events ADD COLUMN venue_type INTEGER NOT NULL;
+-- 開催形式: 1=学内 2=学外 3=オンライン。すでにある行は施設が入っているので学内にする
+ALTER TABLE events ADD COLUMN venue_type INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE events ALTER COLUMN venue_type DROP DEFAULT;
 ALTER TABLE events ADD COLUMN place VARCHAR(255);
 ALTER TABLE events ALTER COLUMN facility_id DROP NOT NULL;
 ALTER TABLE events ADD CONSTRAINT ck_events_venue_type CHECK (venue_type IN (1, 2, 3));
