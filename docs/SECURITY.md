@@ -21,7 +21,7 @@
 3. **人のレビュー**: 自動レビュー(`claude-review.yml`)は指摘だけ。マージを決めるのは人
 
 本番に触れる権限は CD のジョブ(`deploy.yml` の `deploy`)だけが持つ。検査のジョブには GCP の権限を渡さない。
-GCP 側では、WIF の条件で「このリポジトリの main の deploy.yml」以外からは使えないようにする(`docs/references/deploy-cloud-run.md` §3)。
+GCP 側では、WIF の条件で「このリポジトリの main の deploy.yml」以外からは使えないようにする(`docs/runbooks/deploy-cloud-run.md` §3)。
 
 ## 確認の手順(リリース前)
 - [ ] 秘密情報の混入検査(`git log -p | grep -i -E 'key|token|secret'` などの簡易検査)

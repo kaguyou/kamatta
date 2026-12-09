@@ -16,7 +16,7 @@
 | 2026-12-02 | backend/ | DB(PostgreSQL + sqlx)・Google 認証・Supabase がまだ無い。infra が空。置き場所は決まった(ADR-0005) | 最初の画面(sd01 ログイン)の計画で足す。DB テストは `DATABASE_URL` 無しなら失敗させる | L |
 | 2026-12-02 | ADR-0005 | 管理 Web の置き場所、Android の配布と署名鍵、チャットの即時性が未決定(学内アカウント判定は ADR-0007 / 0008、プッシュ通知を入れることは ADR-0019 で決定) | それぞれ決めたら ADR に追記 | M |
 | 2026-12-02 | .github/workflows/deploy.yml | 一度も動いていない。GCP の変数が未設定のあいだはジョブがスキップされる(アクションの SHA 固定とジョブの分割は 2026-12-09 に済んだ) | GCP の準備(deploy-cloud-run.md)が済んだら workflow_dispatch で 1 回動かして確かめる | S |
-| 2026-12-02 | docs/references/supabase.md | 本番マイグレーションは手元から手動。自動化していない | DB を足す計画で、deploy.yml に `sqlx migrate run` を入れるか決める | S |
+| 2026-12-02 | docs/runbooks/supabase.md | 本番マイグレーションは手元から手動。自動化していない | DB を足す計画で、deploy.yml に `sqlx migrate run` を入れるか決める | S |
 | 2026-12-02 | android/app/src/main/AndroidManifest.xml | `usesCleartextTraffic=true`(開発用の平文 HTTP) | 公開前に外し、HTTPS の API にする | S |
 | 2026-12-07 | scripts/check-deps.sh | 文字列で見る簡易版のまま。`super::super::infra` のような相対パスと、マクロが組み立てるパスは見逃す | 層をまたぐ違反が実際に起きたら cargo-modules 等で機械化する | S |
 | 2026-12-02 | admin-web/package.json | eslint 9 系(npm が非推奨と警告)。10 系は typescript-eslint の対応を確認してから | dependabot の PR が来たら上げる | S |

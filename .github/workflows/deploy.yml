@@ -1,5 +1,5 @@
 # main に push されたら API を Cloud Run に出す(ADR-0005)。
-# 認証は Workload Identity Federation(鍵ファイルを置かない)。GCP 側の準備は docs/references/deploy-cloud-run.md。
+# 認証は Workload Identity Federation(鍵ファイルを置かない)。GCP 側の準備は docs/runbooks/deploy-cloud-run.md。
 # 必要な GitHub の変数(Settings → Variables): GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOY_SA, AR_REPO
 # 本番の秘密情報(DATABASE_URL など)はここでは扱わない。Cloud Run 側で Secret Manager を参照させる。
 name: deploy
