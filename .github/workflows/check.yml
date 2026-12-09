@@ -22,6 +22,8 @@ jobs:
           fetch-depth: 0
 
       # アクションはすべて SHA で固定する(タグやブランチは付け替えられる)。更新は Dependabot
+      # ブランチ stable の SHA。Dependabot はブランチの固定を更新しないことがあるので、古くなったら手で更新する
+      # (toolchain: stable を渡しているので、入る Rust の版は古くならない)
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable(2026-12-09 時点)
         with:
           toolchain: stable

@@ -20,7 +20,8 @@ sec3=$(awk '/^## 3\./{s=1; next} s && /^## /{exit} s' AGENTS.md)
 # 構成に書かなくてよいもの(README 自身と、git の設定ファイル)
 skip_top='^(README\.md|\.gitignore|\.gitattributes|LICENSE)$'
 
-tracked=$(git -c core.quotePath=false ls-files)
+# まだ git add していない新しいファイルも見る(停止時フックは普通 add の前に動く)。.gitignore されたものは見ない
+tracked=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard)
 top_dirs=$(printf '%s\n' "$tracked" | grep / | cut -d/ -f1 | sort -u)
 top_files=$(printf '%s\n' "$tracked" | grep -v / | sort -u)
 
