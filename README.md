@@ -8,6 +8,24 @@
 | 学生向けアプリ | Kotlin(Jetpack Compose) | `android/` | `make run-android`(エミュレータ or 実機) |
 | 管理者向け Web | TypeScript(Vite + React) | `admin-web/` | `make run-admin-web` → http://localhost:5173 |
 
+## 設計の成果物
+設計はウォーターフォールで進めている(要件定義 → 基本設計 → 詳細設計 → 実装)。各工程の成果物は次のとおり。
+**「正」** と書いたものが今の設計で、写し・生成物は手で直さない(直すときは「更新のしかた」の元を直す)。
+
+| 工程 | 成果物 | 場所 | 状態 | 更新のしかた |
+|---|---|---|---|---|
+| 要件定義 | 要件定義書 | [docs/references/requirements.md](docs/references/requirements.md) | 2026-10-06 版の写し。**古い**(背景として読むだけ) | 元 PDF が変わったら写し直す |
+| 要件定義 | 製品仕様(領域ごとの「今の仕様」・画面一覧と状態) | [docs/product-specs/](docs/product-specs/index.md) | **正**。図と食い違うときはこちらが優先(ADR-0038) | 手で書き換える |
+| 基本設計 | 画面レイアウト(利用者向け 57 画面、Android の XML) | [docs/references/android-layout/](docs/references/android-layout/README.md) | デザイン側から届いた写し(2026-12-07 版) | 新しい版が届いたら上書き |
+| 基本設計 | シーケンス図(画面ごとの挙動、42 枚) | [docs/references/seqdiag/](docs/references/seqdiag/index.md) | **正**(挙動)。2026-12-08 に凍結(ADR-0035) | `make gen-seqdiag SEQDIAG_PDF=<PDF>` |
+| 詳細設計 | クラス図(エンティティ・DM・ctl・画面、6 枚) | [docs/design-docs/classdiag/](docs/design-docs/classdiag/README.md)(PlantUML)、図は [docs/generated/classdiag/](docs/generated/classdiag/) | **正**(データと API) | `.puml` を直して `make gen-classdiag` |
+| 詳細設計 | ER 図と表の定義 | [docs/design-docs/er-diagram.md](docs/design-docs/er-diagram.md)(Mermaid) | **正**(表) | 手で書き換える。表を変えるときは先にここ |
+| 詳細設計 | テーブル定義(実装) | [backend/migrations/](backend/migrations/)、一覧は [docs/generated/db-schema.md](docs/generated/db-schema.md) | ER 図から写したもの | 次の番号のマイグレーションを足し、`make gen-docs` |
+| 全工程 | 設計判断の記録(ADR) | [docs/design-docs/index.md](docs/design-docs/index.md) | 追記のみ(過去は書き換えない) | `/adr` で新しい番号を足す |
+| 全工程 | 設計レビューの記録 | [docs/design-docs/reviews/](docs/design-docs/reviews/) | 日付つき | レビューのたびに足す |
+
+食い違うときの優先: 製品仕様の「今の仕様」> シーケンス図 > 要件定義書(新しいものが優先。ADR-0038)。どこにも書いていないことは、決めて ADR に残してから作る。
+
 ## はじめかた
 ```bash
 make setup     # cargo fetch / npm ci / Android SDK の場所
