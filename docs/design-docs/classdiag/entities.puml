@@ -16,11 +16,11 @@ hide empty methods
 
   class "Googleアカウント" as E01 {
     - GoogleアカウントID : String
-    - メールアドレス : String
+    - Googleメールアドレス : String
   }
   abstract class "アカウント" as E02 {
-    - 状態 : int
-    - 登録日時 : Date
+    - アカウント状態 : int
+    - アカウント登録日時 : Date
   }
   class "ユーザー" as E03 <<hub>> {
     - ユーザーID : int
@@ -35,7 +35,7 @@ hide empty methods
   }
   class "管理者" as E04 <<mid>> {
     - 管理者ID : int
-    - メールアドレス : String
+    - 管理者メールアドレス : String
     - 名前 : String
     - 権限 : int
     - 画像アドレス : String
@@ -47,29 +47,29 @@ hide empty methods
     - 有効期限 : Date
   }
   class "ユーザー操作ログ" as E06 {
-    - ログID : int
-    - 日時 : Date
-    - 操作種別 : int
-    - 内容 : String
+    - ユーザー操作ログID : int
+    - ユーザー操作日時 : Date
+    - ユーザー操作種別 : int
+    - ユーザー操作内容 : String
   }
   class "管理者操作ログ" as E07 {
-    - ログID : int
-    - 日時 : Date
-    - 操作種別 : int
+    - 管理者操作ログID : int
+    - 管理者操作日時 : Date
+    - 管理者操作種別 : int
     - 対象 : String
-    - 内容 : String
+    - 管理者操作内容 : String
   }
   class "管理操作権限申請" as E08 {
     - 申請ID : int
-    - 操作種別 : int
+    - 申請操作種別 : int
     - 対象の内容 : String
     - 申請理由 : String
-    - 申請日時 : Date
+    - 権限申請日時 : Date
     - ステータス : int
     - 承認数 : int
   }
   class "申請承認記録" as E09 {
-    - 日時 : Date
+    - 承認日時 : Date
   }
   class "所属学科" as E10 {
     - 学科ID : int
@@ -90,7 +90,7 @@ hide empty methods
     - 削除日時 : Date
   }
   class "相手別通知設定" as E12 {
-    - 登録日時 : Date
+    - 設定登録日時 : Date
   }
   class "通知種別設定" as E13 {
     - 通知種別 : int
@@ -103,9 +103,9 @@ hide empty methods
   }
   class "通知" as E15 <<mid>> {
     - 通知ID : int
-    - 種類 : int
-    - 内容 : String
-    - 既読 : boolean
+    - 通知種類 : int
+    - 通知内容 : String
+    - 通知既読 : boolean
     - 発生日時 : Date
   }
   class "検索履歴" as E16 {
@@ -119,7 +119,7 @@ hide empty methods
     - 開始日時 : Date
     - 終了日時 : Date
     - 終日 : boolean
-    - 場所 : String
+    - 予定場所 : String
     - メモ : String
     - 削除フラグ : boolean
     - 削除日時 : Date
@@ -131,21 +131,21 @@ hide empty methods
   }
   class "ダイレクトメッセージ" as E19 <<mid>> {
     - ダイレクトメッセージID : int
-    - 本文 : String
+    - メッセージ本文 : String
     - 送信日時 : Date
-    - 既読 : boolean
+    - メッセージ既読 : boolean
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
   class "写真・動画" as E20 {
     - ファイルID : int
-    - 種類 : int
+    - ファイル種類 : int
     - ファイルアドレス : String
-    - 表示順 : int
+    - ファイル表示順 : int
   }
   class "アンケート選択肢" as E21 {
     - 選択肢 : String
-    - 表示順 : int
+    - 選択肢表示順 : int
   }
   class "アンケート投票" as E22 <<mid>> {
     - 投票日時 : Date
@@ -159,17 +159,17 @@ hide empty methods
   }
   class "投稿" as E24 <<hub>> {
     - 投稿ID : int
-    - 本文 : String
+    - 投稿本文 : String
     - 更新日時 : Date
     - いいね数 : int
     - 共有数 : int
     - 公開範囲 : int
     - 公開フラグ : boolean
     - 固定フラグ : boolean
-    - 場所 : String
+    - 投稿場所 : String
   }
   abstract class "リアクション" as E25 {
-    - 日時 : Date
+    - リアクション日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
@@ -199,14 +199,14 @@ hide empty methods
   }
   class "イベント" as E32 <<hub>> {
     - イベントID : int
-    - 名称 : String
+    - イベント名 : String
     - 主催者の表示名 : String
     - カバー画像アドレス : String
     - 開始日時 : Date
     - 終了日時 : Date
     - 開場時刻 : Date
     - 開催形式 : int
-    - 場所 : String
+    - 開催場所 : String
     - 公開範囲 : int
     - 人数制限 : boolean
     - 定員 : int
@@ -219,21 +219,21 @@ hide empty methods
     - 共有数 : int
   }
   class "イベント参加" as E33 {
-    - 状態 : int
-    - 申請日時 : Date
+    - 参加状態 : int
+    - 参加申請日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
   class "イベントお知らせ" as E34 {
     - お知らせID : int
-    - 本文 : String
+    - お知らせ本文 : String
     - 投稿日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
   class "イベント質問" as E35 <<mid>> {
     - 質問ID : int
-    - 本文 : String
+    - 質問本文 : String
     - 投稿日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
@@ -255,22 +255,22 @@ hide empty methods
   }
   class "施設" as E38 <<mid>> {
     - 施設ID : int
-    - 名称 : String
-    - 種類 : int
+    - 施設名 : String
+    - 施設種類 : int
   }
   class "階" as E39 {
     - 階数 : int
   }
   class "建物" as E40 {
     - 建物ID : int
-    - 名称 : String
+    - 建物名 : String
     - マップ上の位置 : String
   }
 
 note bottom of E03 : 区分: 1=学生 2=教職員(メールで自動判定。ADR-0026)\n学籍番号: 学生だけ。教職員は空(ADR-0017・0026)\n通知オン: 通知の全体スイッチ(ADR-0019)
 note bottom of E13 : 主キー: ユーザーID + 通知種別\n既定(オン)から変えた種別だけ行を持つ(ADR-0019)
 note bottom of E32 : 開催形式: 1=学内 2=学外 3=オンライン\n学内なら施設を選び、学外・オンラインなら場所に入力する\n定員: 人数制限ありのときだけ入る\n状態: 開催予定・中止(ADR-0030)\n公開範囲・申込締切・開場時刻など(ADR-0025)\nカテゴリは持たない(ADR-0025)
-note bottom of E33 : 状態: 参加・取消\n主キー: イベントID + ユーザーID\n再参加は取消の行を参加に戻す(ADR-0031)
+note bottom of E33 : 参加状態: 1=参加 2=取消\n主キー: イベントID + ユーザーID\n再参加は取消の行を参加に戻す(ADR-0031)
 note bottom of E17 : カテゴリ: 1=授業 2=課題・試験 3=イベント\n4=バイト 5=プライベート 6=その他(ADR-0029)
 note top of E16 : 主キー: ユーザーID + キーワード\n検索し直すと検索日時を上書きする(ADR-0044)
 note top of E43 : 公開範囲が「選んだ学科だけ」のとき\n見られる学科(カレッジなら学科を全部)
