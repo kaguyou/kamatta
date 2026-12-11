@@ -3,7 +3,9 @@
 > 親: [../AGENTS.md](../AGENTS.md)。ここには Android 固有のことだけ書く。
 
 ## 責務
-学生が使うスマホアプリ(Kotlin、Jetpack Compose)。シーケンス図 sd01〜sd23 と共通の sd39〜41 の「○○画面」を実装する。
+学生が使うスマホアプリ(Kotlin)。Compose Multiplatform で Android と iOS の画面まで共有すると決めた(ADR-0032)が、
+移行はまだで、今のコードは Android だけの Jetpack Compose。移行の計画は `docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md`
+(iOS の配布方法が決まるまで、計画の手順 3 以降には進まない。共有モジュールへの API 層・画面の移行も含む)。シーケンス図 sd01〜sd23 と共通の sd39〜41 の「○○画面」を実装する。
 業務ルールは持たない。backend の API を呼んで表示する。
 
 ## 中身
