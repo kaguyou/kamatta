@@ -21,7 +21,7 @@
 | `AGENTS.md` / `CLAUDE.md` | 目次と AI 向け指示 | 構造が変わったときのみ |
 | `ARCHITECTURE.md` | 全体の地図・依存の向き | 境界が変わったときのみ |
 | `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
-| `android/` | Kotlin のスマホアプリ(Jetpack Compose)。利用者向け 23 画面 | 通常の作業 |
+| `android/` | Kotlin のスマホアプリ(Compose Multiplatform に移行する。今は Android だけ: ADR-0032)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
 | `docs/design-docs/` | 設計文書、信条、ADR、クラス図(`classdiag/`)、ER 図(`er-diagram.md`)、日付つきのレビュー(`reviews/`) | ADR は追記のみ。書き換えてよいのは状態の行だけ(`make lint-repo` が見る) |
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |

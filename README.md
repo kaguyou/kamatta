@@ -5,7 +5,7 @@
 | 部品 | 言語 | 場所 | 起動 |
 |---|---|---|---|
 | API サーバ | Rust(axum) | `backend/` | `make run-backend` → http://localhost:8080/health |
-| 学生向けアプリ | Kotlin(Jetpack Compose) | `android/` | `make run-android`(エミュレータ or 実機) |
+| 学生向けアプリ | Kotlin(Compose Multiplatform に移行する。今は Android だけ: ADR-0032) | `android/` | `make run-android`(エミュレータ or 実機) |
 | 管理者向け Web | TypeScript(Vite + React) | `admin-web/` | `make run-admin-web` → http://localhost:5173 |
 
 ## 設計の成果物
