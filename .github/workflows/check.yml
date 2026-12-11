@@ -56,7 +56,7 @@ jobs:
             https://github.com/plantuml/plantuml/releases/download/v1.2026.10/plantuml-1.2026.10.jar
           echo "e9bc9e6b2eb715e8c0c929f3dcb5fc1923be13f37599b09c293c66d354e88686  $HOME/.local/share/plantuml/plantuml.jar" | sha256sum -c -
 
-      # シェルの静的検査に使う。ランナーに入っているかどうかに任せない(無いと lint-repo が CI では落とす)。版とハッシュを固定する
+      # シェルの静的検査に使う。ランナーに入っているかどうかに任せない(無いと下の LINT_REQUIRE_TOOLS で lint-repo が落ちる)。版とハッシュを固定する
       - name: shellcheck を入れる
         run: |
           mkdir -p "$HOME/.local/bin"
@@ -74,4 +74,6 @@ jobs:
         env:
           # ADR の比べる相手。PR なら分岐元、main への push なら push 前の main
           ADR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # shellcheck・PlantUML が無ければ落とす(scripts/lint-repo.sh)。ほかの Actions では立てない
+          LINT_REQUIRE_TOOLS: "1"
         run: make check

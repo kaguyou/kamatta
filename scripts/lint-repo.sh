@@ -6,10 +6,12 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
 fail() { echo "[lint] $*" >&2; status=1; }
-# 検査に使う道具が無いとき。CI(GitHub Actions は CI=true を渡す)では落とす: 入れ忘れると、走ったかどうか分からないまま通るため。
-# 手元では目立つ形で言って飛ばす(入れられない環境でも、文書の検査は回せるように)
+# 検査に使う道具が無いとき。LINT_REQUIRE_TOOLS=1(check.yml の make check だけが立てる)なら落とす:
+# 入れ忘れると、走ったかどうか分からないまま通るため。CI=true は使わない(@claude や文書点検の Actions でも立ち、
+# そこには道具を入れていないので、停止時フックが直せない失敗で差し戻し続ける)。
+# それ以外(手元・ほかの Actions)では目立つ形で言って飛ばす
 missing_tool() {  # $1 = 何を検査できないか、$2 = 入れ方
-  if [ "${CI:-}" = "true" ]; then fail "$1。CI では必ず回す: $2"
+  if [ "${LINT_REQUIRE_TOOLS:-}" = "1" ]; then fail "$1。CI では必ず回す: $2"
   else echo "[lint] !!! スキップ: $1(CI では回す)。入れるなら: $2 !!!" >&2; fi
 }
 
