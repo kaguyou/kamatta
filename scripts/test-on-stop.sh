@@ -99,6 +99,14 @@ FAKE_MAKE_OUT='boom'; FAKE_MAKE_RC=1
 run s1 false; expect 2 '落ちている' '検査が落ちていれば差し戻す'
 run s1 true;  expect 2 '落ちている' '差し戻し中でも、落ちていれば差し戻す'
 
+#    マイグレーションを変えたら、そのテスト(test-db)も回す。落ちた検査の並びに出る
+FAKE_GIT_STATUS=' M backend/migrations/0099_x.sql'
+run s5 false; expect 2 'test-db' 'マイグレーションを変えたら test-db を回す'
+FAKE_GIT_STATUS=' M backend/src/main.rs'
+run s6 false
+case "$out" in *test-db*) fail "backend/src だけの変更で test-db を回している: $out" ;; esac
+FAKE_GIT_STATUS=' M Makefile'  # 下のテストは、上で決めた変更(Makefile だけ)の前提で書いてある
+
 # 4. セッションが分からないとき(入力が読めない)は記録しない。ずっと出なくなるのを防ぐ
 FAKE_MAKE_OUT="$sdk_out"; FAKE_MAKE_RC=0
 run_raw 'JSON ではない'; expect 2 'Android SDK が無い' 'セッションが分からない 1 回目'

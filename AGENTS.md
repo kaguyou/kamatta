@@ -57,7 +57,7 @@
 ```bash
 make check          # 完了の判定はこれ 1 本(lint → 依存の向き → テスト。3 サブプロジェクト全部)
 make setup          # 初期セットアップ(cargo fetch / npm ci / Android SDK の場所)
-make test           # テスト(test-backend / test-admin-web / test-android を個別にも呼べる)
+make test           # テスト(test-backend / test-db / test-admin-web / test-android を個別にも呼べる。test-db はマイグレーションと制約)
 make lint           # lint + 型検査(lint-repo / lint-backend / lint-admin-web / lint-android)
 make deps           # 依存の向き(scripts/check-deps.sh、backend/src の 4 層)
 make gen-docs       # docs/generated/(DB スキーマ、クラス図 SVG)と docs/references/seqdiag/ を再生成

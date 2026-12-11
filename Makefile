@@ -1,7 +1,7 @@
 # AGENTS.md §6 と一致させる。完了の判定は `make check` 1 本(ADR-0002)。
 # 3 つのサブプロジェクト(ADR-0004): backend(Rust) / admin-web(TypeScript) / android(Kotlin)
 .PHONY: setup check lint deps test gen-docs gen-seqdiag gen-classdiag run-backend run-admin-web run-android \
-        lint-repo lint-backend lint-admin-web lint-android test-backend test-admin-web test-android \
+        lint-repo lint-backend lint-admin-web lint-android test-backend test-db test-admin-web test-android \
         db-up db-down container-socket container-build container-run
 
 # シーケンス図の元 PDF。図を直したら `make gen-seqdiag SEQDIAG_PDF=<新しい PDF>` で写しを作り直す
@@ -25,7 +25,7 @@ setup:
 check: lint deps test
 
 lint: lint-repo lint-backend lint-admin-web lint-android
-test: test-backend test-admin-web test-android
+test: test-backend test-db test-admin-web test-android
 
 deps:
 	@./scripts/check-deps.sh
@@ -40,6 +40,11 @@ lint-backend:
 
 test-backend:
 	cd backend && cargo test
+
+# マイグレーションを使い捨ての PostgreSQL 17 に全部流し、RLS と制約を確かめる(backend/db-tests/)。
+# 手元の DB(make db-up)には触らない。docker / podman が無ければ大きく言って飛ばす(CI では落とす)
+test-db:
+	@CONTAINER=$(CONTAINER) ./scripts/test-migrations.sh
 
 run-backend:
 	cd backend && RUST_LOG=$${RUST_LOG:-info} cargo run
