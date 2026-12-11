@@ -2,7 +2,8 @@
 # 停止時フック(Stop): エージェントが「終わった」と言ったときに、本当に終わっているかを確かめる。
 #   1. 変わった場所に応じた検査を回す。落ちていたら止まらせない(ADR-0041)
 #      - 文書だけ(docs/、*.md): make lint-repo
-#      - backend/ admin-web/ android/: make lint-repo + そのサブプロジェクトの lint と test(backend は deps も)
+#      - backend/ admin-web/ android/: make lint-repo + そのサブプロジェクトの lint と test(backend は deps も。
+#        マイグレーションと backend/db-tests/ を変えたときは test-db も)
 #      - それ以外(Makefile、scripts/、.github/、.claude/ など全体に効くもの): make check
 #      全体の make check は PR の CI が必ず回す
 #   2. 記録漏れ(計画・生成物)があれば、止まろうとするたびに一度だけ知らせる
@@ -51,6 +52,7 @@ while IFS= read -r p; do
   [ -n "$p" ] || continue
   case "$p" in
     docs/*|*.md)  ;;  # 文書は lint-repo で見る(下で必ず足す)
+    backend/migrations/*|backend/db-tests/*) add_target lint-backend test-backend deps test-db ;;
     backend/*)    add_target lint-backend test-backend deps ;;
     admin-web/*)  add_target lint-admin-web test-admin-web ;;
     android/*)    add_target lint-android test-android ;;

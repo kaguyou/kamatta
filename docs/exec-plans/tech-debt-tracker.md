@@ -36,12 +36,10 @@
 | 2026-12-07 | docs/references/android-layout/ | デザインから利用者向け 57 画面のレイアウト XML が届いたが、`android/` はまだ Compose の骨組みで Material・Flexbox の依存も無いため、アプリには入れずに参照として置いた。README が言う `画面一覧.md`(画面と XML の対応)が届いていない。Android Studio でのビルドも未確認(デザイン側の README による) | 本体で最初の画面(sd01)に着手する計画(ADR-0006 の行)で `android/app/src/main/res/` に重ね、依存を足してビルドを確かめる。`画面一覧.md` はデザイン側に頼む | M |
 | 2026-12-09 | follows・likes・shares の削除フラグ(sd02 の復元) | 削除フラグは 1 行に 1 つなので、フォローの両側(または、投稿といいねした人)が続けて削除されたあと片方だけを復元すると、まだ削除中の側の行まで表に出る | アカウントの復元(sd02)を実装する計画で、相手側(投稿・イベント・ユーザー)が削除中でないことを確かめてから戻す | S |
 | 2026-12-08 | backend/migrations/ | 通報理由の番号が未定で CHECK を付けていない(公開範囲は 0010 で決めた)。操作ログの操作種別は DB では縛らない | 班で通報理由の選択肢を決めてから、次の番号のマイグレーションで CHECK を足す | S |
-| 2026-12-08 | backend/migrations/、.github/workflows/check.yml | マイグレーションを流す検査が `make check` に無い(sqlx も CI の Postgres もまだ入っていない)。0001 は手元の PostgreSQL 17 に流して ER 図と突き合わせただけ | infra に DB をつなぐ計画で sqlx を入れ、CI に Postgres のサービスを立てて、マイグレーションを流すテストを足す | M |
 | 2026-12-08 | Makefile(gen-docs)、ADR-0035 | 凍結したシーケンス図の写しが `make gen-docs` で上書きされうる。gen-docs は `SEQDIAG_PDF`(既定は修正版20 の PDF)があると `docs/references/seqdiag/` を作り直すが、その PDF に PR #60 のレビューの直しが入っているかは確かめていない | gen-docs から gen-seqdiag を外すか、PDF から作り直した写しと main の写しの差分が 0 になるのを確かめる。それまで、gen-docs の後に `git status` で seqdiag/ が変わっていないのを見る | M |
 | 2026-12-08 | docs/references/seqdiag/index.md、scripts/seqdiag/to_markdown.py | 写しの目次(機械生成)が「状態: 草案(図はまだ修正中)」のまま。生成元の文言は「確定(凍結。ADR-0035)」に直したが、元の PDF が手元に無く、作り直していない | 凍結版の PDF で `make gen-seqdiag` を回し、目次の文言が変わり、ほかの写しに差分が出ないのを確かめる(上の「gen-docs で上書きされうる」の行と一緒に) | S |
 | 2026-12-08 | ADR-0036、Supabase のダッシュボード | Data API(PostgREST)は使わないのに有効のまま。RLS で表は守っているが、口そのものを切る(二重の守り)かは決めていない。service role 鍵は RLS を通らないので、漏れたときに Data API から全表に触れる経路は、切らない限り残る | 本番 DB を用意する作業(#11)で、切るかどうかを決めて supabase.md に書く | S |
 | 2026-12-08 | ADR-0036、backend/migrations/ | RLS が守るのは表だけ。public に置いたビューは持ち主の権限で動いて RLS を通らず、`SECURITY DEFINER` の関数も Data API から呼べる。0001 にはどちらも無いので今は実害なし | ビューか関数を初めて足すマイグレーションで、扱い(ビューは `security_invoker`、関数は public に置かない、など)を決めて ADR に書き、lint で止める | S |
-| 2026-12-08 | scripts/lint-repo.sh(RLS の検査) | `CREATE UNLOGGED TABLE` / `CREATE TEMP TABLE` と、引用符で囲んだ表名は拾わず、RLS の書き忘れがあっても通る。0001 は該当しない | マイグレーションを流すテストを足すとき(sqlx と CI の Postgres)に、流した後の DB で「RLS が無効な表が 0」を見る検査に置き換える | S |
 | 2026-12-09 | scripts/check-structure.sh | 名前が README「構成」と AGENTS.md §3 に出てくるかだけを見る。説明文が古くなっても気づかない | 説明の食い違いは週 1 の文書点検(doc-gardening)で見る。見逃した例が出たら検査を足す | S |
 | 2026-12-09 | scripts/check-adr-immutable.sh、check-structure.sh | 自動テストが無い。手での確認(PR #89 の本文)だけ(on-stop.sh のテストは 2026-12-11 に足した: scripts/test-on-stop.sh) | 検査のどれかを直すときに、わざと違反するファイルを置いて落ちるかを見るテストを足す | S |
 | 2026-12-11 | .claude/hooks/on-stop.sh、scripts/test-on-stop.sh | make が無いときの知らせの枝は自動テストに入っていない(make を外した PATH を作るのが環境で壊れやすい。Linux で手で確かめただけ)。テスト自体も Linux でしか動かしていない(Windows の Git Bash・macOS の bash 3.2 では未確認。`make lint-repo` のたびにフックを 20 回ほど動かすので、Windows でかかる時間も見ていない)。Python が無い環境ではセッションが分からず、直す前と同じく毎回知らせる。知らせた記録(一時フォルダの `claude-stop-hook-<セッション>.told`)は消さないので、1 セッションに 1 つ残る。同じセッションで文脈が要約された後は、知らせが文脈から消えていても出し直さない。make が無いときは、回せなかった検査の並びが減っただけでも(初めての並びなら)もう一度知らせる | make が無い環境(Windows の Git Bash など)で `make lint-repo` 相当のテストと、知らせが 1 回だけ出るのを確かめたら、その件を消す。記録が邪魔になったら、古いものを消す処理を足す。make が無いときの知らせを「まだ知らせていない検査があるときだけ」にするなら、その枝のテストと一緒に直す | S |
@@ -49,6 +47,8 @@
 | 2026-12-09 | GCP の WIF プロバイダ | 条件を「リポジトリ」から「main ブランチの deploy.yml」に絞る手順に変えた(deploy-cloud-run.md §3)。GCP にもう作ってあれば、古い条件(リポジトリだけ)のまま | GCP を用意するとき新しい手順で作る。作ってあれば `update-oidc` で条件を差し替える | S |
 | 2026-12-07 | docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md | App Store に公開しないため、iOS アプリを学生の iPhone へ配る手段が未定(ADR-0032) | 配布方法(有料登録して TestFlight 等 / PWA など)を決め、ADR に書く | L |
 | 2026-12-10 | backend/migrations/0008(自動ログイントークン) | 期限を過ぎたトークンの行を消す手順が無く、ログインのたびに行が増え続ける。ADR-0009 の「自動ログイントークンを物理削除か論理削除か」の未決定とも関係する | 班で、定期実行(sd42)でまとめて消すか、ログイン時に同じ持ち主の期限切れを消すかを決め、ADR に書く | S |
+| 2026-12-12 | scripts/test-migrations.sh、.claude/hooks/on-stop.sh | docker / podman が無くてマイグレーションのテスト(make test-db)を飛ばしても、停止時フックは知らせない(手元の出力に「スキップ」と出るだけ)。CI では必ず回る(無ければ落とす) | 停止時フックの「飛ばした検査」の知らせに足す | S |
+| 2026-12-12 | backend/db-tests/ | 違反の例が全部そろうのは CHECK と重複禁止だけ。外部キーは「無い階」の 1 件、NOT NULL は試していない。RLS は「有効か」だけで、ポリシー(誰がどの行を読めるか)は試していない(ポリシーはまだ無い) | RLS のポリシーを書く計画で、ロールごとに読める行・読めない行のテストを db-tests に足す | M |
 
 ## 未返済: 仕様の未決定・図の直し待ち
 班で決めることと、決まった仕様を図・レイアウトに写す作業。議論は issue、決まったら product-specs を書き換え、それを根拠に図を直す(ADR-0038)。
@@ -79,6 +79,8 @@
 ## 返済済み
 | 返済日 | 場所 | 内容 | 計画 |
 |---|---|---|---|
+| 2026-12-12 | backend/migrations/、.github/workflows/check.yml | マイグレーションを流す検査が `make check` に無かった。0001 は手元の PostgreSQL 17 に流して ER 図と突き合わせただけだった | 2026-12-12-マイグレーションのテストを足す(make test-db。使い捨ての PostgreSQL 17 をコンテナで立てて全部流す。sqlx はまだ無いので psql で、1 本を 1 トランザクションで流す) |
+| 2026-12-12 | scripts/lint-repo.sh(RLS の検査) | `CREATE UNLOGGED TABLE` / `CREATE TEMP TABLE` と、引用符で囲んだ表名は拾わず、RLS の書き忘れがあっても通った | 2026-12-12-マイグレーションのテストを足す(流した後の DB で「RLS が無効な表が 0」を見る。文字で見る検査はコンテナの無い手元でも動くので残した) |
 | 2026-12-11 | .claude/hooks/on-stop.sh | Android SDK が無い・make が無いの知らせが、ADR-0041 の「1 回だけ」ではなく返事のたびに出て、そのたびに差し戻していた。フックの自動テストも無かった | 2026-12-11-停止時フックの知らせを1セッション1回にする(知らせた記録をセッションごとに残す。scripts/test-on-stop.sh を足した) |
 | 2026-12-10 | ADR-0046、docs/design-docs/er-diagram.md | ユーザーと管理者を 2 表で持つ判断が班で未決定だった(#99 を #101 で提案に戻した)。「採用 → 提案」に戻すことがルールに無かった | 班で合意し、ADR-0046 を採用に戻し、er-diagram.md に行と補足(共通部分は Googleアカウント 表など)を足した。ルールは #103 で足した |
 | 2026-12-10 | er-diagram.md(イベント・施設利用予定) | 日時と中止の整合(終了は開始より後、中止のときだけ中止理由・中止日時、申込締切は開始より前)を守る CHECK が無かった | 2026-12-10-ER図のチェックと複合キー(0011 と ER 図の「行の制約」) |
