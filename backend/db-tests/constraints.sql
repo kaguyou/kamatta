@@ -77,15 +77,14 @@ INSERT INTO event_questions (question_id, event_id, author_id, reply_to_id, body
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 2, NULL, '質問です', '2026-12-01 10:00+09');
 INSERT INTO notifications (notification_id, to_user_id, post_id, event_id, kind, detail, created_at, actor_user_id)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, NULL, 1, 'いいねされた', '2026-12-01 10:00+09', 2);
-INSERT INTO media_files (file_id, post_id, direct_message_id, file_url, sort_order, kind)
-  OVERRIDING SYSTEM VALUE VALUES
-  (1, 1, NULL, 'https://example.com/1.jpg', 1, 1),
-  (2, 1, NULL, 'https://example.com/2.jpg', 2, 1),
-  (3, NULL, 1, 'https://example.com/3.jpg', 1, 1);
-INSERT INTO likes (like_id, user_id, post_id, event_id, liked_at) OVERRIDING SYSTEM VALUE VALUES
-  (1, 1, 1, NULL, '2026-12-01 10:00+09'), (2, 1, NULL, 1, '2026-12-01 10:00+09');
-INSERT INTO shares (share_id, user_id, post_id, event_id, shared_at) OVERRIDING SYSTEM VALUE VALUES
-  (1, 1, 1, NULL, '2026-12-01 10:00+09'), (2, 1, NULL, 1, '2026-12-01 10:00+09');
+INSERT INTO post_media_files (post_id, sort_order, kind, file_url) VALUES
+  (1, 1, 1, 'https://example.com/1.jpg'), (1, 2, 1, 'https://example.com/2.jpg');
+INSERT INTO direct_message_media_files (direct_message_id, sort_order, kind, file_url) VALUES
+  (1, 1, 1, 'https://example.com/3.jpg');
+INSERT INTO post_likes (user_id, post_id, liked_at) VALUES (1, 1, '2026-12-01 10:00+09');
+INSERT INTO event_likes (user_id, event_id, liked_at) VALUES (1, 1, '2026-12-01 10:00+09');
+INSERT INTO post_shares (user_id, post_id, shared_at) VALUES (1, 1, '2026-12-01 10:00+09');
+INSERT INTO event_shares (user_id, event_id, shared_at) VALUES (1, 1, '2026-12-01 10:00+09');
 INSERT INTO reports (report_id, reporter_id, reason, reported_at, status) OVERRIDING SYSTEM VALUE VALUES
   (1, 1, 1, '2026-12-01 10:00+09', 1), (2, 1, 1, '2026-12-01 10:00+09', 1), (3, 1, 1, '2026-12-01 10:00+09', 1),
   (4, 1, 1, '2026-12-01 10:00+09', 1), (5, 1, 1, '2026-12-01 10:00+09', 1);
@@ -98,8 +97,8 @@ INSERT INTO facility_use_plans (use_plan_id, author_id, facility_id, comment, po
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, 'ゼミで使う', '2026-12-01 10:00+09', '2026-12-10 10:00+09', '2026-12-10 11:00+09');
 INSERT INTO congestion_statuses (facility_id, user_id, level, selected_at) VALUES (1, 1, 1, '2026-12-01 10:00+09');
 INSERT INTO follows (followee_id, follower_id, followed_at) VALUES (2, 1, '2026-12-01 10:00+09');
-INSERT INTO visibility_targets (target_id, post_id, event_id, department_id) OVERRIDING SYSTEM VALUE VALUES
-  (1, 2, NULL, 1), (2, NULL, 2, 1);
+INSERT INTO post_visibility_targets (post_id, department_id) VALUES (2, 1);
+INSERT INTO event_visibility_targets (event_id, department_id) VALUES (2, 1);
 
 -- 番号を決めて入れたので、自動採番の続きを最大値の次に進める
 -- (進めないと、違反の例の INSERT が狙った制約より先に主キーの重複で弾かれる)
@@ -156,16 +155,17 @@ SELECT pg_temp.expect_violation('ak_buildings_name', $q$INSERT INTO buildings (n
 SELECT pg_temp.expect_violation('ak_departments_name', $q$UPDATE departments SET name = '情報処理科' WHERE department_id = 2$q$);
 SELECT pg_temp.expect_violation('ak_direct_message_rooms_members', $q$INSERT INTO direct_message_rooms (member1_id, member2_id, created_at) VALUES (1, 2, now())$q$);
 SELECT pg_temp.expect_violation('ak_facilities_floor_name', $q$INSERT INTO facilities (building_id, floor_number, name, kind) VALUES (1, 1, '101 教室', 1)$q$);
-SELECT pg_temp.expect_violation('ak_likes_user_event', $q$INSERT INTO likes (user_id, event_id, liked_at) VALUES (1, 1, now())$q$);
-SELECT pg_temp.expect_violation('ak_likes_user_post', $q$INSERT INTO likes (user_id, post_id, liked_at) VALUES (1, 1, now())$q$);
-SELECT pg_temp.expect_violation('ak_media_files_direct_message_order', $q$INSERT INTO media_files (direct_message_id, file_url, sort_order, kind) VALUES (1, 'https://example.com/4.jpg', 1, 1)$q$);
-SELECT pg_temp.expect_violation('ak_media_files_post_order', $q$UPDATE media_files SET sort_order = 1 WHERE file_id = 2$q$);
 SELECT pg_temp.expect_violation('ak_poll_votes_post_user', $q$INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES (1, 1, 2, now())$q$);
-SELECT pg_temp.expect_violation('ak_shares_user_event', $q$INSERT INTO shares (user_id, event_id, shared_at) VALUES (1, 1, now())$q$);
-SELECT pg_temp.expect_violation('ak_shares_user_post', $q$INSERT INTO shares (user_id, post_id, shared_at) VALUES (1, 1, now())$q$);
 SELECT pg_temp.expect_violation('ak_users_google_account_generation', $q$INSERT INTO users (google_account_id, generation, user_type, notify_on, status, created_at) VALUES ('g1', 1, 1, true, 1, now())$q$);
-SELECT pg_temp.expect_violation('ak_visibility_targets_event_department', $q$INSERT INTO visibility_targets (event_id, department_id) VALUES (2, 1)$q$);
-SELECT pg_temp.expect_violation('ak_visibility_targets_post_department', $q$INSERT INTO visibility_targets (post_id, department_id) VALUES (2, 1)$q$);
+-- 親ごとに分けた表(ADR-0047)は、重複禁止を主キーが兼ねる。下の 4 で数える対象(CHECK・UNIQUE)ではないが、念のため確かめる
+SELECT pg_temp.expect_violation('post_likes_pkey', $q$INSERT INTO post_likes (user_id, post_id, liked_at) VALUES (1, 1, now())$q$);
+SELECT pg_temp.expect_violation('event_likes_pkey', $q$INSERT INTO event_likes (user_id, event_id, liked_at) VALUES (1, 1, now())$q$);
+SELECT pg_temp.expect_violation('post_shares_pkey', $q$INSERT INTO post_shares (user_id, post_id, shared_at) VALUES (1, 1, now())$q$);
+SELECT pg_temp.expect_violation('event_shares_pkey', $q$INSERT INTO event_shares (user_id, event_id, shared_at) VALUES (1, 1, now())$q$);
+SELECT pg_temp.expect_violation('post_visibility_targets_pkey', $q$INSERT INTO post_visibility_targets (post_id, department_id) VALUES (2, 1)$q$);
+SELECT pg_temp.expect_violation('event_visibility_targets_pkey', $q$INSERT INTO event_visibility_targets (event_id, department_id) VALUES (2, 1)$q$);
+SELECT pg_temp.expect_violation('post_media_files_pkey', $q$UPDATE post_media_files SET sort_order = 1 WHERE sort_order = 2$q$);  -- DEFERRABLE でも文の終わりで弾く
+SELECT pg_temp.expect_violation('direct_message_media_files_pkey', $q$INSERT INTO direct_message_media_files (direct_message_id, sort_order, kind, file_url) VALUES (1, 1, 1, 'https://example.com/4.jpg')$q$);
 
 -- 管理者・権限申請・自動ログイン
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_approval_count', $q$UPDATE admin_operation_permission_requests SET approval_count = -1 WHERE request_id = 1$q$);
@@ -212,17 +212,15 @@ SELECT pg_temp.expect_violation('ck_posts_like_count', $q$UPDATE posts SET like_
 SELECT pg_temp.expect_violation('ck_posts_share_count', $q$UPDATE posts SET share_count = -1 WHERE post_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_posts_visibility', $q$UPDATE posts SET visibility = 3 WHERE post_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_poll_options_sort_order', $q$INSERT INTO poll_options (post_id, sort_order, option_text) VALUES (1, 5, '5 番目')$q$);
-SELECT pg_temp.expect_violation('ck_media_files_kind', $q$UPDATE media_files SET kind = 3 WHERE file_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_media_files_owner', $q$UPDATE media_files SET post_id = NULL WHERE file_id = 1$q$);  -- 持ち主なし
-SELECT pg_temp.expect_violation('ck_media_files_owner', $q$UPDATE media_files SET direct_message_id = 1 WHERE file_id = 2$q$);  -- 投稿と DM の両方
-SELECT pg_temp.expect_violation('ck_media_files_sort_order', $q$UPDATE media_files SET sort_order = 5 WHERE file_id = 2$q$);
-SELECT pg_temp.expect_violation('ck_media_files_sort_order', $q$UPDATE media_files SET kind = 2 WHERE file_id = 2$q$);  -- 動画は 1 本だけ
-SELECT pg_temp.expect_violation('ck_likes_deleted', $q$UPDATE likes SET is_deleted = true WHERE like_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_likes_target', $q$UPDATE likes SET post_id = NULL WHERE like_id = 1$q$);  -- 対象なし
-SELECT pg_temp.expect_violation('ck_likes_target', $q$UPDATE likes SET event_id = 2 WHERE like_id = 1$q$);  -- 対象が両方
-SELECT pg_temp.expect_violation('ck_shares_deleted', $q$UPDATE shares SET is_deleted = true WHERE share_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_shares_target', $q$UPDATE shares SET post_id = NULL WHERE share_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_visibility_targets_target', $q$UPDATE visibility_targets SET event_id = 1 WHERE target_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_post_media_files_kind', $q$UPDATE post_media_files SET kind = 3 WHERE sort_order = 1$q$);
+SELECT pg_temp.expect_violation('ck_post_media_files_sort_order', $q$UPDATE post_media_files SET sort_order = 5 WHERE sort_order = 2$q$);
+SELECT pg_temp.expect_violation('ck_post_media_files_sort_order', $q$UPDATE post_media_files SET kind = 2 WHERE sort_order = 2$q$);  -- 動画は 1 本だけ
+SELECT pg_temp.expect_violation('ck_direct_message_media_files_kind', $q$UPDATE direct_message_media_files SET kind = 3$q$);
+SELECT pg_temp.expect_violation('ck_direct_message_media_files_sort_order', $q$UPDATE direct_message_media_files SET sort_order = 5$q$);
+SELECT pg_temp.expect_violation('ck_post_likes_deleted', $q$UPDATE post_likes SET is_deleted = true$q$);
+SELECT pg_temp.expect_violation('ck_event_likes_deleted', $q$UPDATE event_likes SET is_deleted = true$q$);
+SELECT pg_temp.expect_violation('ck_post_shares_deleted', $q$UPDATE post_shares SET is_deleted = true$q$);
+SELECT pg_temp.expect_violation('ck_event_shares_deleted', $q$UPDATE event_shares SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_reports_status', $q$UPDATE reports SET status = 3 WHERE report_id = 1$q$);
 
 -- イベント
