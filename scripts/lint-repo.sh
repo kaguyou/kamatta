@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # リポジトリ全体の lint(言語ごとの lint は Makefile の lint-backend / lint-admin-web / lint-android)。
 # 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無、マイグレーションの表の RLS、
-#       生成物(db-schema.md)の鮮度、ADR の本文の書き換え、README「構成」と AGENTS.md §3 と実物の一致。
+#       生成物(db-schema.md)の鮮度、ADR の本文の書き換え、README「構成」と AGENTS.md §3 と実物の一致、停止時フックのふるまい。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
@@ -89,6 +89,10 @@ fi
 # 文書のしくみ: 既存 ADR の本文を書き換えていないか、README「構成」と AGENTS.md §3 が実物と合っているか
 ./scripts/check-adr-immutable.sh || status=1
 ./scripts/check-structure.sh || status=1
+
+# 停止時フックのふるまい(検査が落ちていれば差し戻す、飛ばした知らせは 1 セッションに 1 回)。
+# 仮の git と make で動かすので、本物の検査は回らない
+./scripts/test-on-stop.sh || status=1
 
 [ "$status" -eq 0 ] && echo "[lint] リポジトリ全体: 問題なし"
 exit "$status"

@@ -5,7 +5,10 @@
 #      - backend/ admin-web/ android/: make lint-repo + そのサブプロジェクトの lint と test(backend は deps も)
 #      - それ以外(Makefile、scripts/、.github/、.claude/ など全体に効くもの): make check
 #      全体の make check は PR の CI が必ず回す
-#   2. 記録漏れ(計画・生成物)や、検査を飛ばしたこと(Android SDK が無い)があれば、一度だけ知らせる
+#   2. 記録漏れ(計画・生成物)があれば、止まろうとするたびに一度だけ知らせる
+#   3. 検査を飛ばしたこと(Android SDK が無い・make が無い)は、同じセッションで同じ知らせをくり返さない
+#      (ADR-0041 の「1 回だけ」)。飛ばした検査が効く場面に変わったときだけ、もう一度知らせる
+#      (android/ を初めて変えた停止、make が無くて回せなかった検査が増えた停止)
 #
 # Claude Code のフックは、終了コード 0 のときの標準出力を Claude に渡さない(画面のログに出るだけ)。
 # 差し戻すには、標準エラーに書いて終了コード 2 で終える。
@@ -57,15 +60,40 @@ done <<< "$changed"
 # ${targets[@]+...}: 空の配列でも bash 3.2(macOS の /bin/bash)の set -u で止まらない書き方
 if [ "$full" -eq 1 ]; then targets=(check); else targets=(lint-repo ${targets[@]+"${targets[@]}"}); fi
 
+# エージェントには直せない知らせ(make が無い・Android SDK が無い)は、同じセッションでくり返さない(ADR-0041 の「1 回だけ」)。
+# 「差し戻し中でない停止」のたびに出すと、返事のたびに同じ知らせで差し戻すことになる。
+# 出した知らせの名前を、セッションごとのファイルに残す。セッションが分からないときは残さない(ずっと出なくなるのを防ぐ)。
+# 残すのは、実際に差し戻すとき(下の終了コード 2 の直前)。上限に達して画面のログに出すだけの停止では、
+# Claude に届いていないので残さない。
+# ファイル名の「.told」: セッション ID の「.」は上で「_」に置き換わるので、回数のファイル(counter)と同じ名前にならない
+told="$counter.told"
+told_now=()  # この停止で出す知らせの名前
+tell_once() {  # $1 = 文面、$2 以降 = 知らせの名前。先頭の名前が記録にあれば出さない。出したら全部の名前を残す
+  local msg=$1; shift
+  [ "$stop_active" = "false" ] || return 0
+  if [ "$session_id" != "nosession" ]; then
+    grep -qxF "$1" "$told" 2>/dev/null && return 0
+    told_now+=("$@")
+  fi
+  msgs+=("$msg")
+}
+
 if ! command -v make >/dev/null 2>&1; then
-  # make が無いのはエージェントには直せないので、知らせるのは 1 回目だけ(同じ文で 3 回差し戻さない)
-  [ "$stop_active" = "false" ] && msgs+=("make が無いので検査(make ${targets[*]})を回せていない。入れ方は README「Windows で動かす」。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。")
+  # 名前に検査の並びを入れる: 回せなかった検査が増えた停止(文書だけ → コードも、など)では、もう一度知らせる
+  tell_once "make が無いので検査(make ${targets[*]})を回せていない。入れ方は README「Windows で動かす」。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。" "no-make ${targets[*]}"
 elif ! check_out=$(make "${targets[@]}" 2>&1); then
   msgs+=("make ${targets[*]} が落ちている。直して、通るまで終わらない(テストを消したり、通るように書き換えたりしない):")
   msgs+=("$(printf '%s\n' "$check_out" | tail -n 40)")
-elif [ "$stop_active" = "false" ] && printf '%s\n' "$check_out" | grep -q 'スキップ: Android SDK'; then
-  # 成功扱いだが、検査していない。エージェントには直せないので 1 回だけ知らせる
-  msgs+=("Android SDK が無いので android/ の lint とテストを飛ばした(検査していない)。報告にそう書き、PR の CI の結果で確かめる。")
+elif printf '%s\n' "$check_out" | grep -q 'スキップ: Android SDK'; then
+  # 成功扱いだが、検査していない(探している文字は Makefile の lint-android / test-android が出す。scripts/test-on-stop.sh が合っているかを見る)
+  sdk_msg="Android SDK が無いので android/ の lint とテストを飛ばした(検査していない)。報告にそう書き、PR の CI の結果で確かめる。"
+  if printf '%s\n' "$changed" | grep -q '^android/'; then
+    # android/ を初めて変えた停止では、同じセッションでももう一度だけ知らせる(検査されていないことがいちばん効く場面)。
+    # ここで知らせたら、android/ を変えていないときの知らせも済んだことにする(あとで android/ の変更が消えても、同じ文面をもう出さない)
+    tell_once "$sdk_msg" no-android-sdk-android-changed no-android-sdk
+  else
+    tell_once "$sdk_msg" no-android-sdk
+  fi
 fi
 
 # 記録漏れの知らせは、差し戻し中でないとき(1 回目)だけ
@@ -89,6 +117,7 @@ if [ "$count" -ge "$MAX_BLOCKS" ]; then
 fi
 
 echo $((count + 1)) > "$counter"
+[ ${#told_now[@]} -eq 0 ] || printf '%s\n' "${told_now[@]}" >> "$told"
 {
   echo "[on-stop] まだ終われない($((count + 1))/${MAX_BLOCKS} 回目):"
   printf '%s\n' "${msgs[@]}"
