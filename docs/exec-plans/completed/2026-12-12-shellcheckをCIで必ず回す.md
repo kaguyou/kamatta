@@ -33,7 +33,7 @@ CI で shellcheck が走ったかどうか分からない状態をなくし、�
 3. README と負債台帳を直す
 
 ## 検証方法
-- 手元: shellcheck の有る PATH / 無い PATH × `CI` の有無 の 4 通りで `make lint-repo`
+- 手元: shellcheck の有る PATH / 無い PATH × `LINT_REQUIRE_TOOLS=1` の有無 の 4 通りで `make lint-repo`(`CI=true` だけでは落ちないことも)
 - `make check`
 - PR の CI のログで、shellcheck の行を見る
 
