@@ -125,6 +125,11 @@ BEGIN
   END IF;
 END $$;
 
+-- 写真・動画の表示順は 1 文で入れ替えられる(主キーが DEFERRABLE なので、途中の重複で落ちない: ADR-0047)。
+-- 入れ替えて、もう一度入れ替えて元に戻す。落ちたら ON_ERROR_STOP でここで止まる
+UPDATE post_media_files SET sort_order = 3 - sort_order WHERE post_id = 1;
+UPDATE post_media_files SET sort_order = 3 - sort_order WHERE post_id = 1;
+
 -- 3. 違反の例 -------------------------------------------------------------------
 CREATE TEMP TABLE case_results (expected text, statement text, got text, ok boolean);
 
