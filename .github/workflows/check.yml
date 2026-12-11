@@ -56,6 +56,17 @@ jobs:
             https://github.com/plantuml/plantuml/releases/download/v1.2026.10/plantuml-1.2026.10.jar
           echo "e9bc9e6b2eb715e8c0c929f3dcb5fc1923be13f37599b09c293c66d354e88686  $HOME/.local/share/plantuml/plantuml.jar" | sha256sum -c -
 
+      # シェルの静的検査に使う。ランナーに入っているかどうかに任せない(無いと lint-repo が CI では落とす)。版とハッシュを固定する
+      - name: shellcheck を入れる
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL --fail -o /tmp/shellcheck.tar.xz \
+            https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+          echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  /tmp/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/shellcheck.tar.xz -C /tmp
+          install -m 755 /tmp/shellcheck-v0.12.0/shellcheck "$HOME/.local/bin/shellcheck"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - name: セットアップ
         run: make setup
 
