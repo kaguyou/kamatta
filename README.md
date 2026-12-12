@@ -27,10 +27,7 @@
 食い違うときの優先: 製品仕様の「今の仕様」> シーケンス図(挙動)> クラス図(データと API)・ER 図(表)。製品仕様が図より新しい(ADR-0038)。要件定義書は根拠にしない。どこにも書いていないことは質問して止まり、決まったら仕様は製品仕様に、技術・設計の判断は ADR に書く。
 
 ## はじめかた
-```bash
-make setup     # cargo fetch / npm ci / Android SDK の場所
-make check     # lint → 依存の向き → テスト。これが通れば完了
-```
+`make setup` → `make check`(通れば完了)。コマンドの一覧は [AGENTS.md §6](AGENTS.md#6-コマンド)。
 
 ## Windows で動かす
 `make check` は bash と make を前提にしている。CI は Ubuntu で同じ `make check` を回す(`.github/workflows/check.yml`)。
