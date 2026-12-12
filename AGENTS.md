@@ -27,7 +27,7 @@
 | `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
 | `docs/product-specs/` | 画面一覧と、領域ごとの「今の仕様」(最新の仕様の決定。図より新しい) | 仕様が決まった・変わったとき(書き換える) |
 | `docs/references/` | 外から写した資料: 要件定義書・シーケンス図 42 枚(`seqdiag/`、**機械生成**)・Android のレイアウト XML(`android-layout/`) | 写しは追加のみ・手で直さない。seqdiag/ は `make gen-seqdiag` |
-| `docs/runbooks/` | 自分たちで更新する手順書(GCP の準備、Supabase の癖) | 手順や設定が変わったとき(書き換える) |
+| `docs/runbooks/` | 自分たちで更新する手順書(GCP の準備、Supabase の癖、Windows の準備) | 手順や設定が変わったとき(書き換える) |
 | `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
