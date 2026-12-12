@@ -23,13 +23,13 @@ END $$;
 
 -- 2. 正しい行 -------------------------------------------------------------------
 -- 自動採番の列も番号を決めて入れる(下の違反の例から番号で指すため)
-INSERT INTO google_accounts (google_account_id, email) VALUES
+INSERT INTO google_accounts (google_account_id, google_email) VALUES
   ('g1', 'student1@example.com'), ('g2', 'student2@example.com'), ('g3', 'admin1@example.com');
-INSERT INTO users (user_id, google_account_id, generation, user_type, notify_on, status, created_at)
+INSERT INTO users (user_id, google_account_id, generation, user_type, notify_on, user_status, created_at)
   OVERRIDING SYSTEM VALUE VALUES
   (1, 'g1', 1, 1, true, 1, '2026-12-01 10:00+09'),
   (2, 'g2', 1, 1, true, 1, '2026-12-01 10:00+09');
-INSERT INTO admins (admin_id, google_account_id, email, name, role, status, created_at)
+INSERT INTO admins (admin_id, google_account_id, admin_email, admin_name, role, admin_status, created_at)
   OVERRIDING SYSTEM VALUE VALUES
   (1, 'g3', 'admin1@example.com', '管理者1', 1, 1, '2026-12-01 10:00+09'),
   (2, NULL, 'admin2@example.com', '管理者2', 2, 1, '2026-12-01 10:00+09');
@@ -40,52 +40,52 @@ INSERT INTO user_operation_logs (log_id, user_id, logged_at, operation)
 INSERT INTO admin_operation_logs (log_id, admin_id, logged_at, operation)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, '2026-12-01 10:00+09', 1);
 INSERT INTO admin_operation_permission_requests
-  (request_id, requester_id, operation, target_detail, reason, requested_at, status, target_admin_id)
+  (request_id, requester_id, requested_operation, target_detail, request_reason, requested_at, request_status, target_admin_id)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, '投稿 1', '不適切', '2026-12-01 10:00+09', 1, NULL);
 INSERT INTO request_approvals (approver_id, request_id, decided_at) VALUES (2, 1, '2026-12-01 11:00+09');
-INSERT INTO departments (department_id, college, name) OVERRIDING SYSTEM VALUE VALUES
+INSERT INTO departments (department_id, college, department_name) OVERRIDING SYSTEM VALUE VALUES
   (1, 'IT カレッジ', '情報処理科'), (2, 'IT カレッジ', 'ゲーム制作科');
 INSERT INTO profiles (user_id, display_name, department_id, grade) VALUES (1, '学生1', 1, 1);
 INSERT INTO user_notification_settings (target_user_id, setter_id, created_at) VALUES (2, 1, '2026-12-01 10:00+09');
 INSERT INTO notification_type_settings (user_id, notification_kind, is_on) VALUES (1, 1, true);
 INSERT INTO search_histories (user_id, keyword, searched_at) VALUES (1, '学園祭', '2026-12-01 10:00+09');
-INSERT INTO buildings (building_id, name, map_position) OVERRIDING SYSTEM VALUE VALUES (1, '1 号館', 'A1');
+INSERT INTO buildings (building_id, building_name, map_position) OVERRIDING SYSTEM VALUE VALUES (1, '1 号館', 'A1');
 INSERT INTO floors (building_id, floor_number) VALUES (1, 1), (1, 2);
-INSERT INTO facilities (facility_id, building_id, floor_number, name, kind) OVERRIDING SYSTEM VALUE VALUES
+INSERT INTO facilities (facility_id, building_id, floor_number, facility_name, facility_kind) OVERRIDING SYSTEM VALUE VALUES
   (1, 1, 1, '101 教室', 1), (2, NULL, NULL, 'グラウンド', 2);
 INSERT INTO direct_message_rooms (direct_message_room_id, member1_id, member2_id, created_at)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 2, '2026-12-01 10:00+09');
-INSERT INTO direct_messages (direct_message_id, direct_message_room_id, sender_id, body, sent_at)
+INSERT INTO direct_messages (direct_message_id, direct_message_room_id, sender_id, message_body, sent_at)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, 'こんにちは', '2026-12-01 10:00+09');
-INSERT INTO user_schedules (schedule_id, user_id, title, category, starts_at, ends_at, all_day)
+INSERT INTO user_schedules (schedule_id, user_id, schedule_title, category, starts_at, ends_at, all_day)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, '授業', 1, '2026-12-01 10:00+09', '2026-12-01 11:00+09', false);
-INSERT INTO posts (post_id, author_id, body, posted_at, visibility, is_published, is_pinned)
+INSERT INTO posts (post_id, author_id, post_body, posted_at, visibility, is_published, is_pinned)
   OVERRIDING SYSTEM VALUE VALUES
   (1, 1, 'アンケートです', '2026-12-01 10:00+09', 1, true, false),
   (2, 2, '学科だけに公開', '2026-12-01 10:00+09', 2, true, false);
 INSERT INTO poll_options (post_id, sort_order, option_text) VALUES (1, 1, 'はい'), (1, 2, 'いいえ');
 INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES (1, 1, 1, '2026-12-01 10:00+09');
-INSERT INTO events (event_id, organizer_id, facility_id, title, organizer_display_name, starts_at, ends_at,
-                    visibility, has_capacity, capacity, status, posted_at, venue_type, place)
+INSERT INTO events (event_id, organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at,
+                    visibility, has_capacity, capacity, event_status, posted_at, venue_type, event_place)
   OVERRIDING SYSTEM VALUE VALUES
   (1, 1, 1, '勉強会', '学生1', '2026-12-10 10:00+09', '2026-12-10 12:00+09', 1, true, 10, 1, '2026-12-01 10:00+09', 1, NULL),
   (2, 1, NULL, 'オンライン交流会', '学生1', '2026-12-10 10:00+09', '2026-12-10 12:00+09', 2, false, NULL, 1, '2026-12-01 10:00+09', 2, 'オンライン');
-INSERT INTO event_participations (user_id, event_id, status, applied_at) VALUES (2, 1, 1, '2026-12-01 10:00+09');
-INSERT INTO event_announcements (announcement_id, event_id, author_id, body, posted_at)
+INSERT INTO event_participations (user_id, event_id, participation_status, applied_at) VALUES (2, 1, 1, '2026-12-01 10:00+09');
+INSERT INTO event_announcements (announcement_id, event_id, author_id, announcement_body, posted_at)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, 'お知らせ', '2026-12-01 10:00+09');
-INSERT INTO event_questions (question_id, event_id, author_id, reply_to_id, body, posted_at)
+INSERT INTO event_questions (question_id, event_id, author_id, reply_to_id, question_body, posted_at)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 2, NULL, '質問です', '2026-12-01 10:00+09');
-INSERT INTO notifications (notification_id, to_user_id, post_id, event_id, kind, detail, created_at, actor_user_id)
+INSERT INTO notifications (notification_id, to_user_id, post_id, event_id, notification_kind, notification_detail, created_at, actor_user_id)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, NULL, 1, 'いいねされた', '2026-12-01 10:00+09', 2);
-INSERT INTO post_media_files (post_id, sort_order, kind, file_url) VALUES
+INSERT INTO post_media_files (post_id, sort_order, file_kind, file_url) VALUES
   (1, 1, 1, 'https://example.com/1.jpg'), (1, 2, 1, 'https://example.com/2.jpg');
-INSERT INTO direct_message_media_files (direct_message_id, sort_order, kind, file_url) VALUES
+INSERT INTO direct_message_media_files (direct_message_id, sort_order, file_kind, file_url) VALUES
   (1, 1, 1, 'https://example.com/3.jpg');
 INSERT INTO post_likes (user_id, post_id, liked_at) VALUES (1, 1, '2026-12-01 10:00+09');
 INSERT INTO event_likes (user_id, event_id, liked_at) VALUES (1, 1, '2026-12-01 10:00+09');
 INSERT INTO post_shares (user_id, post_id, shared_at) VALUES (1, 1, '2026-12-01 10:00+09');
 INSERT INTO event_shares (user_id, event_id, shared_at) VALUES (1, 1, '2026-12-01 10:00+09');
-INSERT INTO reports (report_id, reporter_id, reason, reported_at, status) OVERRIDING SYSTEM VALUE VALUES
+INSERT INTO reports (report_id, reporter_id, report_reason, reported_at, report_status) OVERRIDING SYSTEM VALUE VALUES
   (1, 1, 1, '2026-12-01 10:00+09', 1), (2, 1, 1, '2026-12-01 10:00+09', 1), (3, 1, 1, '2026-12-01 10:00+09', 1),
   (4, 1, 1, '2026-12-01 10:00+09', 1), (5, 1, 1, '2026-12-01 10:00+09', 1);
 INSERT INTO post_reports (report_id, post_id) VALUES (1, 2);
@@ -154,14 +154,14 @@ END $$;
 
 \o /dev/null
 -- 重複禁止
-SELECT pg_temp.expect_violation('ak_admins_email', $q$UPDATE admins SET email = 'admin1@example.com' WHERE admin_id = 2$q$);
+SELECT pg_temp.expect_violation('ak_admins_email', $q$UPDATE admins SET admin_email = 'admin1@example.com' WHERE admin_id = 2$q$);
 SELECT pg_temp.expect_violation('ak_admins_google_account', $q$UPDATE admins SET google_account_id = 'g3' WHERE admin_id = 2$q$);
-SELECT pg_temp.expect_violation('ak_buildings_name', $q$INSERT INTO buildings (name, map_position) VALUES ('1 号館', 'B2')$q$);
-SELECT pg_temp.expect_violation('ak_departments_name', $q$UPDATE departments SET name = '情報処理科' WHERE department_id = 2$q$);
+SELECT pg_temp.expect_violation('ak_buildings_name', $q$INSERT INTO buildings (building_name, map_position) VALUES ('1 号館', 'B2')$q$);
+SELECT pg_temp.expect_violation('ak_departments_name', $q$UPDATE departments SET department_name = '情報処理科' WHERE department_id = 2$q$);
 SELECT pg_temp.expect_violation('ak_direct_message_rooms_members', $q$INSERT INTO direct_message_rooms (member1_id, member2_id, created_at) VALUES (1, 2, now())$q$);
-SELECT pg_temp.expect_violation('ak_facilities_floor_name', $q$INSERT INTO facilities (building_id, floor_number, name, kind) VALUES (1, 1, '101 教室', 1)$q$);
+SELECT pg_temp.expect_violation('ak_facilities_floor_name', $q$INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind) VALUES (1, 1, '101 教室', 1)$q$);
 SELECT pg_temp.expect_violation('ak_poll_votes_post_user', $q$INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES (1, 1, 2, now())$q$);
-SELECT pg_temp.expect_violation('ak_users_google_account_generation', $q$INSERT INTO users (google_account_id, generation, user_type, notify_on, status, created_at) VALUES ('g1', 1, 1, true, 1, now())$q$);
+SELECT pg_temp.expect_violation('ak_users_google_account_generation', $q$INSERT INTO users (google_account_id, generation, user_type, notify_on, user_status, created_at) VALUES ('g1', 1, 1, true, 1, now())$q$);
 -- 親ごとに分けた表(ADR-0047)は、重複禁止を主キーが兼ねる。下の 4 で数える対象(CHECK・UNIQUE)ではないが、念のため確かめる
 SELECT pg_temp.expect_violation('post_likes_pkey', $q$INSERT INTO post_likes (user_id, post_id, liked_at) VALUES (1, 1, now())$q$);
 SELECT pg_temp.expect_violation('event_likes_pkey', $q$INSERT INTO event_likes (user_id, event_id, liked_at) VALUES (1, 1, now())$q$);
@@ -170,15 +170,15 @@ SELECT pg_temp.expect_violation('event_shares_pkey', $q$INSERT INTO event_shares
 SELECT pg_temp.expect_violation('post_visibility_targets_pkey', $q$INSERT INTO post_visibility_targets (post_id, department_id) VALUES (2, 1)$q$);
 SELECT pg_temp.expect_violation('event_visibility_targets_pkey', $q$INSERT INTO event_visibility_targets (event_id, department_id) VALUES (2, 1)$q$);
 SELECT pg_temp.expect_violation('post_media_files_pkey', $q$UPDATE post_media_files SET sort_order = 1 WHERE sort_order = 2$q$);  -- DEFERRABLE でも文の終わりで弾く
-SELECT pg_temp.expect_violation('direct_message_media_files_pkey', $q$INSERT INTO direct_message_media_files (direct_message_id, sort_order, kind, file_url) VALUES (1, 1, 1, 'https://example.com/4.jpg')$q$);
+SELECT pg_temp.expect_violation('direct_message_media_files_pkey', $q$INSERT INTO direct_message_media_files (direct_message_id, sort_order, file_kind, file_url) VALUES (1, 1, 1, 'https://example.com/4.jpg')$q$);
 
 -- 管理者・権限申請・自動ログイン
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_approval_count', $q$UPDATE admin_operation_permission_requests SET approval_count = -1 WHERE request_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_operation', $q$UPDATE admin_operation_permission_requests SET operation = 3 WHERE request_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_status', $q$UPDATE admin_operation_permission_requests SET status = 3 WHERE request_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_target', $q$UPDATE admin_operation_permission_requests SET operation = 2 WHERE request_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_operation', $q$UPDATE admin_operation_permission_requests SET requested_operation = 3 WHERE request_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_status', $q$UPDATE admin_operation_permission_requests SET request_status = 3 WHERE request_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_target', $q$UPDATE admin_operation_permission_requests SET requested_operation = 2 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admins_role', $q$UPDATE admins SET role = 3 WHERE admin_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_admins_status', $q$UPDATE admins SET status = 3 WHERE admin_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_admins_status', $q$UPDATE admins SET admin_status = 3 WHERE admin_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_auto_login_tokens_expiry', $q$UPDATE auto_login_tokens SET expires_at = logged_in_at$q$);
 SELECT pg_temp.expect_violation('ck_auto_login_tokens_hash', $q$UPDATE auto_login_tokens SET token_hash = repeat('g', 64)$q$);
 SELECT pg_temp.expect_violation('ck_auto_login_tokens_owner', $q$UPDATE auto_login_tokens SET admin_id = 1$q$);  -- 持ち主が 2 人
@@ -186,8 +186,8 @@ SELECT pg_temp.expect_violation('ck_auto_login_tokens_owner', $q$UPDATE auto_log
 
 -- 利用者・プロフィール・通知
 SELECT pg_temp.expect_violation('ck_users_deleted', $q$UPDATE users SET is_deleted = true WHERE user_id = 1$q$);  -- 削除フラグだけ真
-SELECT pg_temp.expect_violation('ck_users_status', $q$UPDATE users SET status = 3 WHERE user_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_users_suspend', $q$UPDATE users SET status = 2 WHERE user_id = 1$q$);  -- 停止なのに理由なし
+SELECT pg_temp.expect_violation('ck_users_status', $q$UPDATE users SET user_status = 3 WHERE user_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_users_suspend', $q$UPDATE users SET user_status = 2 WHERE user_id = 1$q$);  -- 停止なのに理由なし
 SELECT pg_temp.expect_violation('ck_users_user_type', $q$UPDATE users SET user_type = 3 WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_deleted', $q$UPDATE profiles SET deleted_at = now() WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_follower_count', $q$UPDATE profiles SET follower_count = -1 WHERE user_id = 1$q$);
@@ -195,7 +195,7 @@ SELECT pg_temp.expect_violation('ck_profiles_following_count', $q$UPDATE profile
 SELECT pg_temp.expect_violation('ck_profiles_grade', $q$UPDATE profiles SET grade = 0 WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_user_notification_settings_not_self', $q$INSERT INTO user_notification_settings (target_user_id, setter_id, created_at) VALUES (1, 1, now())$q$);
 SELECT pg_temp.expect_violation('ck_notification_type_settings_kind', $q$UPDATE notification_type_settings SET notification_kind = 10$q$);
-SELECT pg_temp.expect_violation('ck_notifications_kind', $q$UPDATE notifications SET kind = 13$q$);
+SELECT pg_temp.expect_violation('ck_notifications_kind', $q$UPDATE notifications SET notification_kind = 13$q$);
 SELECT pg_temp.expect_violation('ck_notifications_target', $q$UPDATE notifications SET event_id = 1$q$);  -- 投稿とイベントの両方
 SELECT pg_temp.expect_violation('ck_follows_deleted', $q$UPDATE follows SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_follows_not_self', $q$INSERT INTO follows (followee_id, follower_id, followed_at) VALUES (1, 1, now())$q$);
@@ -217,39 +217,39 @@ SELECT pg_temp.expect_violation('ck_posts_like_count', $q$UPDATE posts SET like_
 SELECT pg_temp.expect_violation('ck_posts_share_count', $q$UPDATE posts SET share_count = -1 WHERE post_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_posts_visibility', $q$UPDATE posts SET visibility = 3 WHERE post_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_poll_options_sort_order', $q$INSERT INTO poll_options (post_id, sort_order, option_text) VALUES (1, 5, '5 番目')$q$);
-SELECT pg_temp.expect_violation('ck_post_media_files_kind', $q$UPDATE post_media_files SET kind = 3 WHERE sort_order = 1$q$);
+SELECT pg_temp.expect_violation('ck_post_media_files_kind', $q$UPDATE post_media_files SET file_kind = 3 WHERE sort_order = 1$q$);
 SELECT pg_temp.expect_violation('ck_post_media_files_sort_order', $q$UPDATE post_media_files SET sort_order = 5 WHERE sort_order = 2$q$);
-SELECT pg_temp.expect_violation('ck_post_media_files_sort_order', $q$UPDATE post_media_files SET kind = 2 WHERE sort_order = 2$q$);  -- 動画は 1 本だけ
-SELECT pg_temp.expect_violation('ck_direct_message_media_files_kind', $q$UPDATE direct_message_media_files SET kind = 3$q$);
+SELECT pg_temp.expect_violation('ck_post_media_files_sort_order', $q$UPDATE post_media_files SET file_kind = 2 WHERE sort_order = 2$q$);  -- 動画は 1 本だけ
+SELECT pg_temp.expect_violation('ck_direct_message_media_files_kind', $q$UPDATE direct_message_media_files SET file_kind = 3$q$);
 SELECT pg_temp.expect_violation('ck_direct_message_media_files_sort_order', $q$UPDATE direct_message_media_files SET sort_order = 5$q$);
 SELECT pg_temp.expect_violation('ck_post_likes_deleted', $q$UPDATE post_likes SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_event_likes_deleted', $q$UPDATE event_likes SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_post_shares_deleted', $q$UPDATE post_shares SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_event_shares_deleted', $q$UPDATE event_shares SET is_deleted = true$q$);
-SELECT pg_temp.expect_violation('ck_reports_status', $q$UPDATE reports SET status = 3 WHERE report_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_reports_status', $q$UPDATE reports SET report_status = 3 WHERE report_id = 1$q$);
 
 -- イベント
-SELECT pg_temp.expect_violation('ck_events_cancel', $q$UPDATE events SET status = 2 WHERE event_id = 1$q$);  -- 中止なのに理由なし
+SELECT pg_temp.expect_violation('ck_events_cancel', $q$UPDATE events SET event_status = 2 WHERE event_id = 1$q$);  -- 中止なのに理由なし
 SELECT pg_temp.expect_violation('ck_events_capacity', $q$UPDATE events SET has_capacity = false WHERE event_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_events_capacity_min', $q$UPDATE events SET capacity = 0 WHERE event_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_events_deleted', $q$UPDATE events SET is_deleted = true WHERE event_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_events_like_count', $q$UPDATE events SET like_count = -1 WHERE event_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_events_share_count', $q$UPDATE events SET share_count = -1 WHERE event_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_events_status', $q$UPDATE events SET status = 3 WHERE event_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_events_status', $q$UPDATE events SET event_status = 3 WHERE event_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_events_time_order', $q$UPDATE events SET ends_at = starts_at WHERE event_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_events_time_order', $q$UPDATE events SET doors_open_at = starts_at WHERE event_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_events_time_order', $q$UPDATE events SET entry_deadline = starts_at WHERE event_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_events_venue', $q$UPDATE events SET place = '体育館' WHERE event_id = 1$q$);  -- 学内の施設なのに場所の文字も
+SELECT pg_temp.expect_violation('ck_events_venue', $q$UPDATE events SET event_place = '体育館' WHERE event_id = 1$q$);  -- 学内の施設なのに場所の文字も
 SELECT pg_temp.expect_violation('ck_events_venue', $q$UPDATE events SET facility_id = 1 WHERE event_id = 2$q$);  -- 学外なのに施設
 SELECT pg_temp.expect_violation('ck_events_venue_type', $q$UPDATE events SET venue_type = 4 WHERE event_id = 2$q$);
 SELECT pg_temp.expect_violation('ck_events_visibility', $q$UPDATE events SET visibility = 3 WHERE event_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_event_participations_status', $q$UPDATE event_participations SET status = 3$q$);
+SELECT pg_temp.expect_violation('ck_event_participations_status', $q$UPDATE event_participations SET participation_status = 3$q$);
 SELECT pg_temp.expect_violation('ck_event_announcements_deleted', $q$UPDATE event_announcements SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_event_questions_deleted', $q$UPDATE event_questions SET is_deleted = true$q$);
 
 -- 施設・利用予定・混雑度
 SELECT pg_temp.expect_violation('ck_facilities_floor', $q$UPDATE facilities SET floor_number = NULL WHERE facility_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_facilities_kind', $q$UPDATE facilities SET kind = 3 WHERE facility_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_facilities_kind', $q$UPDATE facilities SET facility_kind = 3 WHERE facility_id = 1$q$);
 SELECT pg_temp.expect_violation('facilities_building_id_floor_number_fkey', $q$UPDATE facilities SET floor_number = 9 WHERE facility_id = 1$q$);  -- 無い階
 SELECT pg_temp.expect_violation('ck_facility_use_plans_deleted', $q$UPDATE facility_use_plans SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_facility_use_plans_time_order', $q$UPDATE facility_use_plans SET ends_at = starts_at$q$);
