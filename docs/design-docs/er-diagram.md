@@ -13,6 +13,8 @@
 同じ日に、同じ表どうしの 2 本の線を 1 本にし、線の上の役割の名前を消した(先生のレビュー。列は変えない)。
 同じ日に、同じ名前で意味があいまいな項目名(14 種類・42 か所)に表の名前を付けた(物理名は変えない)。
 同じ日に、ER 図をマイグレーションと突き合わせ、仕様で決まっていた日時の順・中止理由・停止理由を行の制約に足し、検索履歴の主キーを ユーザーID + キーワード にした(ADR-0044)。
+2026-12-12 に、いいね・共有・公開先・写真・動画を親ごとの表に分け、複合キーにした(ADR-0047。40 表 → 44 表)。
+同じ日に、物理名を論理名に合わせ、意味が違うのに同じ名前だった列(`name`・`status` など 32 列)に表の名前を付けた(ADR-0048)。
 実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
 
 ## この版で入れた決定
@@ -41,6 +43,9 @@
 | ADR-0042 トークンと権限申請(#34) | `自動ログイントークン` を トークンそのものから `トークンのハッシュ`(SHA-256)に変え、`有効期限`(ログインから 30 日)を追加。`管理操作権限申請` に `対象管理者ID`(NULL 可。停止の申請で停止する管理者)を追加 |
 | ADR-0043 混雑度状況の選び直し | 列は変えない。`削除フラグ` は管理者が消す(sd37)ときに立て、本人が選び直す(sd13)ときに外して上書きする。履歴は持たない |
 | 公開範囲(product-specs/アカウントと設定.md、#34) | `公開先` を追加。公開範囲は 1=学内全体、2=選んだ学科だけ。カレッジを選んだら、その学科を全部入れる |
+| 関係の読み方(先生のレビュー) | 図の下に「関係の読み方」を足した。記号の読み方と、1 対 1 の一覧、多対多の一覧(間の表と、結ぶキー)。図と表は変えない |
+| ADR-0048 物理名を論理名に合わせる | `name` → `building_name`・`facility_name` など、`status` → `user_status`・`participation_status` など、32 列の物理名に表の名前を付けた。一覧は ADR-0048 |
+| ADR-0047 どちらか片方を指す表を分ける | `いいね` → `投稿いいね`・`イベントいいね`、`共有` → `投稿共有`・`イベント共有`、`公開先` → `投稿公開先`・`イベント公開先`、`写真・動画` → `投稿の写真・動画`・`ダイレクトメッセージの写真・動画`。いいねID・共有ID・公開先ID・ファイルID をなくし、親のキーを使った複合キーにした。「どちらか片方」の CHECK はなくなった |
 | 施設の意味(product-specs/施設.md、#113、先生のレビュー) | 名前は変えず、`施設` の表に「部屋・屋外の場所・共有施設を入れる、建物 → 階 → 施設 の順」という説明を足した。列は変えない |
 | ADR-0046 ユーザーと管理者の表 | 先生のレビュー(2 表なのは方針があるのか)を受けて、2 表のままにする理由(やることが違う・外部キーで守れる・権限を分ける)を ADR に書いた。共通部分が Googleアカウント 表にまとめてあることは 管理者 の表の説明に書いた。班で合意。表は変えない |
 | 図の線(2026-12-10、先生のレビュー) | 同じ表どうしの 2 本の線(フォロー・相手別通知設定・通知・ダイレクトメッセージルーム・管理操作権限申請)を 1 本にし、線の上の役割の名前を消した。列は変えない |
@@ -56,7 +61,7 @@
 erDiagram
     google_accounts["Googleアカウント"] {
         VARCHAR(255) google_account_id PK "GoogleアカウントID"
-        VARCHAR(255) email "Googleメールアドレス"
+        VARCHAR(255) google_email "Googleメールアドレス"
     }
     users["ユーザー"] {
         INT user_id PK "ユーザーID"
@@ -65,7 +70,7 @@ erDiagram
         INT user_type "区分"
         VARCHAR(20) student_number "学籍番号"
         BOOLEAN notify_on "通知オン"
-        INT status "ユーザー状態"
+        INT user_status "ユーザー状態"
         TIMESTAMP created_at "ユーザー登録日時"
         VARCHAR(500) suspend_reason "停止理由"
         TIMESTAMP suspended_at "停止日時"
@@ -75,11 +80,11 @@ erDiagram
     admins["管理者"] {
         INT admin_id PK "管理者ID"
         VARCHAR(255) google_account_id FK "GoogleアカウントID"
-        VARCHAR(255) email "管理者メールアドレス"
-        VARCHAR(100) name "名前"
+        VARCHAR(255) admin_email "管理者メールアドレス"
+        VARCHAR(100) admin_name "名前"
         INT role "権限"
         VARCHAR(500) image_url "画像アドレス"
-        INT status "管理者状態"
+        INT admin_status "管理者状態"
         TIMESTAMP created_at "管理者登録日時"
         TIMESTAMP last_login_at "最終ログイン日時"
     }
@@ -95,7 +100,7 @@ erDiagram
         INT user_id FK "ユーザーID"
         TIMESTAMP logged_at "ユーザー操作日時"
         INT operation "ユーザー操作種別"
-        VARCHAR(2000) detail "ユーザー操作内容"
+        VARCHAR(2000) operation_detail "ユーザー操作内容"
     }
     admin_operation_logs["管理者操作ログ"] {
         INT log_id PK "管理者操作ログID"
@@ -103,17 +108,17 @@ erDiagram
         TIMESTAMP logged_at "管理者操作日時"
         INT operation "管理者操作種別"
         VARCHAR(255) target "対象"
-        VARCHAR(2000) detail "管理者操作内容"
+        VARCHAR(2000) operation_detail "管理者操作内容"
     }
     admin_operation_permission_requests["管理操作権限申請"] {
         INT request_id PK "申請ID"
         INT requester_id FK "申請者ID"
         INT target_admin_id FK "対象管理者ID"
-        INT operation "申請操作種別"
+        INT requested_operation "申請操作種別"
         VARCHAR(500) target_detail "対象の内容"
-        VARCHAR(500) reason "申請理由"
+        VARCHAR(500) request_reason "申請理由"
         TIMESTAMP requested_at "権限申請日時"
-        INT status "ステータス"
+        INT request_status "ステータス"
         INT approval_count "承認数"
     }
     request_approvals["申請承認記録"] {
@@ -124,7 +129,7 @@ erDiagram
     departments["所属学科"] {
         INT department_id PK "学科ID"
         VARCHAR(100) college "カレッジ"
-        VARCHAR(100) name "学科"
+        VARCHAR(100) department_name "学科"
     }
     profiles["プロフィール"] {
         INT user_id PK,FK "ユーザーID"
@@ -164,8 +169,8 @@ erDiagram
         INT actor_user_id FK "起こした人ID"
         INT post_id FK "投稿ID"
         INT event_id FK "イベントID"
-        INT kind "通知種類"
-        VARCHAR(500) detail "通知内容"
+        INT notification_kind "通知種類"
+        VARCHAR(500) notification_detail "通知内容"
         BOOLEAN is_read "通知既読"
         TIMESTAMP created_at "発生日時"
     }
@@ -177,12 +182,12 @@ erDiagram
     user_schedules["ユーザー予定"] {
         INT schedule_id PK "予定ID"
         INT user_id FK "ユーザーID"
-        VARCHAR(255) title "タイトル"
+        VARCHAR(255) schedule_title "タイトル"
         INT category "カテゴリ"
         TIMESTAMP starts_at "開始日時"
         TIMESTAMP ends_at "終了日時"
         BOOLEAN all_day "終日"
-        VARCHAR(255) place "予定場所"
+        VARCHAR(255) schedule_place "予定場所"
         VARCHAR(200) memo "メモ"
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
@@ -198,7 +203,7 @@ erDiagram
         INT direct_message_id PK "ダイレクトメッセージID"
         INT direct_message_room_id FK "ダイレクトメッセージルームID"
         INT sender_id FK "送信者ID"
-        VARCHAR(300) body "メッセージ本文"
+        VARCHAR(300) message_body "メッセージ本文"
         TIMESTAMP sent_at "送信日時"
         BOOLEAN is_read "メッセージ既読"
         BOOLEAN is_deleted "削除フラグ"
@@ -208,7 +213,7 @@ erDiagram
         INT post_id PK "投稿ID"
         INT author_id FK "投稿者ID"
         INT reply_to_id FK "返信先投稿ID"
-        VARCHAR(300) body "投稿本文"
+        VARCHAR(300) post_body "投稿本文"
         TIMESTAMP posted_at "投稿日時"
         TIMESTAMP updated_at "更新日時"
         INT like_count "いいね数"
@@ -216,17 +221,21 @@ erDiagram
         INT visibility "公開範囲"
         BOOLEAN is_published "公開フラグ"
         BOOLEAN is_pinned "固定フラグ"
-        VARCHAR(255) place "投稿場所"
+        VARCHAR(255) post_place "投稿場所"
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
     }
-    media_files["写真・動画"] {
-        INT file_id PK "ファイルID"
-        INT post_id FK "投稿ID"
-        INT direct_message_id FK "ダイレクトメッセージID"
-        INT kind "ファイル種類"
+    post_media_files["投稿の写真・動画"] {
+        INT post_id PK,FK "投稿ID"
+        INT sort_order PK "ファイル表示順"
+        INT file_kind "ファイル種類"
         VARCHAR(500) file_url "ファイルアドレス"
-        INT sort_order "ファイル表示順"
+    }
+    direct_message_media_files["ダイレクトメッセージの写真・動画"] {
+        INT direct_message_id PK,FK "ダイレクトメッセージID"
+        INT sort_order PK "ファイル表示順"
+        INT file_kind "ファイル種類"
+        VARCHAR(500) file_url "ファイルアドレス"
     }
     poll_options["アンケート選択肢"] {
         INT post_id PK,FK "投稿ID"
@@ -241,37 +250,49 @@ erDiagram
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
     }
-    likes["いいね"] {
-        INT like_id PK "いいねID"
-        INT user_id FK "ユーザーID"
-        INT post_id FK "投稿ID"
-        INT event_id FK "イベントID"
+    post_likes["投稿いいね"] {
+        INT user_id PK,FK "ユーザーID"
+        INT post_id PK,FK "投稿ID"
         TIMESTAMP liked_at "いいね日時"
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
     }
-    visibility_targets["公開先"] {
-        INT target_id PK "公開先ID"
-        INT post_id FK "投稿ID"
-        INT event_id FK "イベントID"
-        INT department_id FK "学科ID"
+    event_likes["イベントいいね"] {
+        INT user_id PK,FK "ユーザーID"
+        INT event_id PK,FK "イベントID"
+        TIMESTAMP liked_at "いいね日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
     }
-    shares["共有"] {
-        INT share_id PK "共有ID"
-        INT user_id FK "ユーザーID"
-        INT post_id FK "投稿ID"
-        INT event_id FK "イベントID"
+    post_shares["投稿共有"] {
+        INT user_id PK,FK "ユーザーID"
+        INT post_id PK,FK "投稿ID"
         TIMESTAMP shared_at "共有日時"
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
     }
+    event_shares["イベント共有"] {
+        INT user_id PK,FK "ユーザーID"
+        INT event_id PK,FK "イベントID"
+        TIMESTAMP shared_at "共有日時"
+        BOOLEAN is_deleted "削除フラグ"
+        TIMESTAMP deleted_at "削除日時"
+    }
+    post_visibility_targets["投稿公開先"] {
+        INT post_id PK,FK "投稿ID"
+        INT department_id PK,FK "学科ID"
+    }
+    event_visibility_targets["イベント公開先"] {
+        INT event_id PK,FK "イベントID"
+        INT department_id PK,FK "学科ID"
+    }
     reports["通報"] {
         INT report_id PK "通報ID"
         INT reporter_id FK "通報者ID"
-        INT reason "通報理由"
-        VARCHAR(500) detail "詳細"
+        INT report_reason "通報理由"
+        VARCHAR(500) report_detail "詳細"
         TIMESTAMP reported_at "通報日時"
-        INT status "処理状況"
+        INT report_status "処理状況"
         VARCHAR(500) action_detail "対応内容"
     }
     post_reports["投稿通報"] {
@@ -298,20 +319,20 @@ erDiagram
         INT event_id PK "イベントID"
         INT organizer_id FK "主催者ID"
         INT facility_id FK "施設ID"
-        VARCHAR(255) title "イベント名"
+        VARCHAR(255) event_title "イベント名"
         VARCHAR(100) organizer_display_name "主催者の表示名"
         VARCHAR(500) cover_image_url "カバー画像アドレス"
         TIMESTAMP starts_at "開始日時"
         TIMESTAMP ends_at "終了日時"
         TIMESTAMP doors_open_at "開場時刻"
         INT venue_type "開催形式"
-        VARCHAR(500) place "開催場所"
+        VARCHAR(500) event_place "開催場所"
         INT visibility "公開範囲"
         BOOLEAN has_capacity "人数制限"
         INT capacity "定員"
         TIMESTAMP entry_deadline "申込締切"
         VARCHAR(800) description "説明"
-        INT status "イベント状態"
+        INT event_status "イベント状態"
         VARCHAR(500) cancel_reason "中止理由"
         TIMESTAMP canceled_at "中止日時"
         INT like_count "いいね数"
@@ -323,7 +344,7 @@ erDiagram
     event_participations["イベント参加"] {
         INT user_id PK,FK "ユーザーID"
         INT event_id PK,FK "イベントID"
-        INT status "参加状態"
+        INT participation_status "参加状態"
         TIMESTAMP applied_at "参加申請日時"
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
@@ -332,7 +353,7 @@ erDiagram
         INT announcement_id PK "お知らせID"
         INT event_id FK "イベントID"
         INT author_id FK "投稿者ID"
-        VARCHAR(300) body "お知らせ本文"
+        VARCHAR(300) announcement_body "お知らせ本文"
         TIMESTAMP posted_at "投稿日時"
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
@@ -342,7 +363,7 @@ erDiagram
         INT event_id FK "イベントID"
         INT author_id FK "投稿者ID"
         INT reply_to_id FK "返信先質問ID"
-        VARCHAR(300) body "質問本文"
+        VARCHAR(300) question_body "質問本文"
         TIMESTAMP posted_at "投稿日時"
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
@@ -368,7 +389,7 @@ erDiagram
     }
     buildings["建物"] {
         INT building_id PK "建物ID"
-        VARCHAR(100) name "建物名"
+        VARCHAR(100) building_name "建物名"
         VARCHAR(100) map_position "マップ上の位置"
     }
     floors["階"] {
@@ -379,8 +400,8 @@ erDiagram
         INT facility_id PK "施設ID"
         INT building_id FK "建物ID"
         INT floor_number FK "階数"
-        VARCHAR(100) name "施設名"
-        INT kind "施設種類"
+        VARCHAR(100) facility_name "施設名"
+        INT facility_kind "施設種類"
     }
     google_accounts ||..o{ users : ""
     google_accounts |o..o| admins : ""
@@ -406,20 +427,23 @@ erDiagram
     users ||..o{ direct_messages : ""
     users ||..o{ posts : ""
     posts |o..o{ posts : ""
-    posts |o..o{ media_files : ""
+    posts ||--o{ post_media_files : ""
     posts ||--o{ poll_options : ""
     poll_options ||--o{ poll_votes : ""
     users ||--o{ poll_votes : ""
-    direct_messages |o..o{ media_files : ""
-    users ||..o{ likes : ""
-    posts |o..o{ likes : ""
-    events |o..o{ likes : ""
-    posts |o..o{ visibility_targets : ""
-    events |o..o{ visibility_targets : ""
-    departments ||..o{ visibility_targets : ""
-    users ||..o{ shares : ""
-    posts |o..o{ shares : ""
-    events |o..o{ shares : ""
+    direct_messages ||--o{ direct_message_media_files : ""
+    users ||--o{ post_likes : ""
+    posts ||--o{ post_likes : ""
+    users ||--o{ event_likes : ""
+    events ||--o{ event_likes : ""
+    posts ||--o{ post_visibility_targets : ""
+    departments ||--o{ post_visibility_targets : ""
+    events ||--o{ event_visibility_targets : ""
+    departments ||--o{ event_visibility_targets : ""
+    users ||--o{ post_shares : ""
+    posts ||--o{ post_shares : ""
+    users ||--o{ event_shares : ""
+    events ||--o{ event_shares : ""
     users ||..o{ reports : ""
     posts ||..o{ post_reports : ""
     events ||..o{ event_reports : ""
@@ -448,17 +472,66 @@ erDiagram
     reports ||--o| direct_message_reports : ""
 ```
 
+## 関係の読み方
+線のほとんどは 1 対多。1 対 1 と多対多は、下の一覧にまとめた。
+
+### 記号
+記号は線の両端に付き、**その端の表が、相手の 1 行に対していくつ対応するか**を表す。左の端では向きが逆に書かれる(左の `|o` と右の `o|` は同じ「0 か 1 つ」)。
+例: `users ||..o{ posts` は、users 側の `||` が「投稿 1 つに対してユーザーはちょうど 1 人」、posts 側の `o{` が「ユーザー 1 人に対して投稿は 0 個以上」。
+
+| 図の記号 | 読み方 | この図の例 |
+|---|---|---|
+| `\|\|` | ちょうど 1 つ | ユーザー → プロフィール |
+| `o\|`(左の端では `\|o`) | 0 か 1 つ | 通報 → 投稿通報 |
+| `o{` | 0 個以上 | ユーザー → 投稿 |
+| `\|{` | 1 個以上 | 建物 → 階 |
+| 実線 | 親のキーが、子の主キーに入る | 投稿 → アンケート選択肢 |
+| 点線 | 親のキーは、子のふつうの列 | ユーザー → 投稿 |
+
+「この図の例」の矢印は、左が線の左の端の表、右が右の端の表。記号は、右の端の表(矢印の先)に付いているもの。
+
+### 1 対 1
+| 関係 | 図の記号 | 2 つの表の分け方 |
+|---|---|---|
+| ユーザー ― プロフィール | `\|\|--\|\|` | ユーザー はアカウントの情報(状態・世代など)、プロフィール は画面に出す情報(表示名・学科・学年など)を持つ |
+| Googleアカウント ― 管理者 | `\|o..o\|` | 管理者は、まだ Google でログインしていなければ Googleアカウント とつながらない(0 か 1 つ)。Googleアカウント の多くは学生のもので、管理者とはつながらない(ADR-0046) |
+| 通報 ― 投稿通報・イベント通報・ユーザー通報・質問通報・ダイレクトメッセージ通報 | `\|\|--o\|` | 共通の部分(通報者・理由・状態など)を親の 通報 に、対象ごとの部分を子に持つ。子の主キーは親の通報ID と同じ。1 件の通報が子のどれか 1 つだけを持つかは、まだ DB で守っていない(ADR-0034 で未決定) |
+
+建物 → 階 は 1 対多だが、建物には階が必ず 1 つ以上あるので、記号が `\|\|--\|{`(1 個以上)になっている。
+
+### 多対多
+多対多を直接つなぐ線は無い。間に表をはさみ、1 対多の線 2 本にほどいている(ユーザー × ユーザー の 3 組は、同じ表どうしの線を 1 本にまとめる決まりなので、図では ユーザー から間の表への線が 1 本だけ)。どのキーとどのキーで結ぶかは、間の表の主キーで表す(ダイレクトメッセージルーム は、主キーが自前の ID なので、重複禁止の列で表す)。
+| 多対多 | 間の表 | 主キー(結ぶキー) |
+|---|---|---|
+| ユーザー × ユーザー | フォロー | フォローされる人ID + フォローする人ID |
+| ユーザー × ユーザー | 相手別通知設定(ベル) | 通知対象ユーザーID + 設定した人ID |
+| ユーザー × 投稿 | 投稿いいね | ユーザーID + 投稿ID |
+| ユーザー × 投稿 | 投稿共有 | ユーザーID + 投稿ID |
+| ユーザー × イベント | イベントいいね | ユーザーID + イベントID |
+| ユーザー × イベント | イベント共有 | ユーザーID + イベントID |
+| ユーザー × イベント | イベント参加 | ユーザーID + イベントID |
+| ユーザー × アンケート選択肢 | アンケート投票 | ユーザーID + 投稿ID + 選択肢表示順(投稿ID + 選択肢表示順 で アンケート選択肢 を指す) |
+| ユーザー × 施設 | 混雑度状況 | 施設ID + ユーザーID |
+| 投稿 × 所属学科 | 投稿公開先 | 投稿ID + 学科ID |
+| イベント × 所属学科 | イベント公開先 | イベントID + 学科ID |
+| 管理者 × 管理者操作権限申請 | 申請承認記録 | 承認者ID + 申請ID |
+| ユーザー × ユーザー | ダイレクトメッセージルーム | 参加者1ID + 参加者2ID(主キーではなく重複禁止 `ak_direct_message_rooms_members`。主キーは ダイレクトメッセージルームID) |
+
+主キーが複合キーでも、多対多をほどく表ではないもの(親 1 つに子が並ぶ表)は、上の一覧に入れていない。2 つの表を指していても、同じ組が何度出てもよい記録の表(施設利用予定 = ユーザー × 施設、投稿 など)も入れていない。
+例: 階(建物ID + 階数)、アンケート選択肢(投稿ID + 選択肢表示順)、投稿の写真・動画(投稿ID + ファイル表示順)、検索履歴(ユーザーID + キーワード)、通知種別設定(ユーザーID + 通知種別)。
+
 ## 表の定義
 キー: PK = 主キー、FK = 外部キー(参照先の表)。NULL: 「不可」は NOT NULL。
 型の読み替え(#28。マイグレーション 0001): この図の TIMESTAMP は、DB では時差つきの TIMESTAMPTZ にする。主キーの INT(自動採番)とそれを指す外部キーは BIGINT、それ以外の INT は INTEGER にする。
-主キー: 行が 1 つに決まる自然な列の組があれば複合キー、なければ ID(どの表がどちらかと理由は ADR-0044)。
-項目名(論理名、ADR-0045): ほかの表と同じ名前で意味があいまいなもの(名称・日時・状態・本文など)は、表の名前を付けて区別する(例: 建物名・施設名・イベント名)。外部キーは、指している表の主キーと同じ名前にする(役割を表したいときや、同じ表を 2 回以上指すときは 投稿者ID・主催者ID のように役割の名前を付ける)。削除フラグ・削除日時・投稿日時・開始日時・終了日時・いいね数・共有数・公開範囲は、どの表でも意味が同じなのでそのままにする。物理名(英語の列名)は変えない。
+主キー: 行が 1 つに決まる自然な列の組があれば複合キー、なければ ID(どの表がどちらかと理由は ADR-0044)。「投稿かイベントのどちらか片方」のような、どちらか片方を指す外部キーは持たず、親ごとに表を分ける(ADR-0047)。
+項目名(論理名、ADR-0045): ほかの表と同じ名前で意味があいまいなもの(名称・日時・状態・本文など)は、表の名前を付けて区別する(例: 建物名・施設名・イベント名)。外部キーは、指している表の主キーと同じ名前にする(役割を表したいときや、同じ表を 2 回以上指すときは 投稿者ID・主催者ID のように役割の名前を付ける)。削除フラグ・削除日時・投稿日時・開始日時・終了日時・いいね数・共有数・公開範囲は、どの表でも意味が同じなのでそのままにする。
+物理名(英語の列名、ADR-0048): 論理名に合わせる。論理名に表の名前を付けた列は、物理名にも付ける(例: 建物名 = `building_name`、参加状態 = `participation_status`)。表をつないで読んだときに列名がぶつからないようにするため。どの表でも意味が同じ列(`is_deleted`・`deleted_at`・`created_at`・`is_read` など)は短いままにする。ユーザー操作ログ と 管理者操作ログ は対になる表なので、`logged_at`・`operation`・`operation_detail` を同じ名前にする(論理名は表ごと。`operation` の番号の一覧も表ごとに違う)。
 
 ### Googleアカウント(`google_accounts`)
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | GoogleアカウントID | `google_account_id` | VARCHAR(255) | 不可 | PK |
-| Googleメールアドレス | `email` | VARCHAR(255) | 不可 |  |
+| Googleメールアドレス | `google_email` | VARCHAR(255) | 不可 |  |
 
 ### ユーザー(`users`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -469,7 +542,7 @@ erDiagram
 | 区分 | `user_type` | INT | 不可 |  |
 | 学籍番号 | `student_number` | VARCHAR(20) | 可 |  |
 | 通知オン | `notify_on` | BOOLEAN | 不可 |  |
-| ユーザー状態 | `status` | INT | 不可 |  |
+| ユーザー状態 | `user_status` | INT | 不可 |  |
 | ユーザー登録日時 | `created_at` | TIMESTAMP | 不可 |  |
 | 停止理由 | `suspend_reason` | VARCHAR(500) | 可 |  |
 | 停止日時 | `suspended_at` | TIMESTAMP | 可 |  |
@@ -482,11 +555,11 @@ erDiagram
 |---|---|---|---|---|
 | 管理者ID | `admin_id` | INT | 不可 | PK |
 | GoogleアカウントID | `google_account_id` | VARCHAR(255) | 可 | FK→Googleアカウント |
-| 管理者メールアドレス | `email` | VARCHAR(255) | 不可 |  |
-| 名前 | `name` | VARCHAR(100) | 不可 |  |
+| 管理者メールアドレス | `admin_email` | VARCHAR(255) | 不可 |  |
+| 名前 | `admin_name` | VARCHAR(100) | 不可 |  |
 | 権限 | `role` | INT | 不可 |  |
 | 画像アドレス | `image_url` | VARCHAR(500) | 可 |  |
-| 管理者状態 | `status` | INT | 不可 |  |
+| 管理者状態 | `admin_status` | INT | 不可 |  |
 | 管理者登録日時 | `created_at` | TIMESTAMP | 不可 |  |
 | 最終ログイン日時 | `last_login_at` | TIMESTAMP | 可 |  |
 
@@ -506,7 +579,7 @@ erDiagram
 | ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
 | ユーザー操作日時 | `logged_at` | TIMESTAMP | 不可 |  |
 | ユーザー操作種別 | `operation` | INT | 不可 |  |
-| ユーザー操作内容 | `detail` | VARCHAR(2000) | 可 |  |
+| ユーザー操作内容 | `operation_detail` | VARCHAR(2000) | 可 |  |
 
 ### 管理者操作ログ(`admin_operation_logs`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -516,7 +589,7 @@ erDiagram
 | 管理者操作日時 | `logged_at` | TIMESTAMP | 不可 |  |
 | 管理者操作種別 | `operation` | INT | 不可 |  |
 | 対象 | `target` | VARCHAR(255) | 可 |  |
-| 管理者操作内容 | `detail` | VARCHAR(2000) | 可 |  |
+| 管理者操作内容 | `operation_detail` | VARCHAR(2000) | 可 |  |
 
 ### 管理操作権限申請(`admin_operation_permission_requests`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -524,11 +597,11 @@ erDiagram
 | 申請ID | `request_id` | INT | 不可 | PK |
 | 申請者ID | `requester_id` | INT | 不可 | FK→管理者 |
 | 対象管理者ID | `target_admin_id` | INT | 可 | FK→管理者 |
-| 申請操作種別 | `operation` | INT | 不可 |  |
+| 申請操作種別 | `requested_operation` | INT | 不可 |  |
 | 対象の内容 | `target_detail` | VARCHAR(500) | 不可 |  |
-| 申請理由 | `reason` | VARCHAR(500) | 不可 |  |
+| 申請理由 | `request_reason` | VARCHAR(500) | 不可 |  |
 | 権限申請日時 | `requested_at` | TIMESTAMP | 不可 |  |
-| ステータス | `status` | INT | 不可 |  |
+| ステータス | `request_status` | INT | 不可 |  |
 | 承認数 | `approval_count` | INT | 不可 |  |
 
 ### 申請承認記録(`request_approvals`)
@@ -543,7 +616,7 @@ erDiagram
 |---|---|---|---|---|
 | 学科ID | `department_id` | INT | 不可 | PK |
 | カレッジ | `college` | VARCHAR(100) | 不可 |  |
-| 学科 | `name` | VARCHAR(100) | 不可 |  |
+| 学科 | `department_name` | VARCHAR(100) | 不可 |  |
 
 ### プロフィール(`profiles`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -593,8 +666,8 @@ erDiagram
 | 起こした人ID | `actor_user_id` | INT | 可 | FK→ユーザー |
 | 投稿ID | `post_id` | INT | 可 | FK→投稿 |
 | イベントID | `event_id` | INT | 可 | FK→イベント |
-| 通知種類 | `kind` | INT | 不可 |  |
-| 通知内容 | `detail` | VARCHAR(500) | 不可 |  |
+| 通知種類 | `notification_kind` | INT | 不可 |  |
+| 通知内容 | `notification_detail` | VARCHAR(500) | 不可 |  |
 | 通知既読 | `is_read` | BOOLEAN | 不可 |  |
 | 発生日時 | `created_at` | TIMESTAMP | 不可 |  |
 
@@ -611,12 +684,12 @@ erDiagram
 |---|---|---|---|---|
 | 予定ID | `schedule_id` | INT | 不可 | PK |
 | ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
-| タイトル | `title` | VARCHAR(255) | 不可 |  |
+| タイトル | `schedule_title` | VARCHAR(255) | 不可 |  |
 | カテゴリ | `category` | INT | 不可 |  |
 | 開始日時 | `starts_at` | TIMESTAMP | 不可 |  |
 | 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
 | 終日 | `all_day` | BOOLEAN | 不可 |  |
-| 予定場所 | `place` | VARCHAR(255) | 可 |  |
+| 予定場所 | `schedule_place` | VARCHAR(255) | 可 |  |
 | メモ | `memo` | VARCHAR(200) | 可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
@@ -636,7 +709,7 @@ erDiagram
 | ダイレクトメッセージID | `direct_message_id` | INT | 不可 | PK |
 | ダイレクトメッセージルームID | `direct_message_room_id` | INT | 不可 | FK→ダイレクトメッセージルーム |
 | 送信者ID | `sender_id` | INT | 不可 | FK→ユーザー |
-| メッセージ本文 | `body` | VARCHAR(300) | 可 |  |
+| メッセージ本文 | `message_body` | VARCHAR(300) | 可 |  |
 | 送信日時 | `sent_at` | TIMESTAMP | 不可 |  |
 | メッセージ既読 | `is_read` | BOOLEAN | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
@@ -648,7 +721,7 @@ erDiagram
 | 投稿ID | `post_id` | INT | 不可 | PK |
 | 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
 | 返信先投稿ID | `reply_to_id` | INT | 可 | FK→投稿 |
-| 投稿本文 | `body` | VARCHAR(300) | 不可 |  |
+| 投稿本文 | `post_body` | VARCHAR(300) | 不可 |  |
 | 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
 | 更新日時 | `updated_at` | TIMESTAMP | 可 |  |
 | いいね数 | `like_count` | INT | 不可 |  |
@@ -656,19 +729,27 @@ erDiagram
 | 公開範囲 | `visibility` | INT | 不可 |  |
 | 公開フラグ | `is_published` | BOOLEAN | 不可 |  |
 | 固定フラグ | `is_pinned` | BOOLEAN | 不可 |  |
-| 投稿場所 | `place` | VARCHAR(255) | 可 |  |
+| 投稿場所 | `post_place` | VARCHAR(255) | 可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
-### 写真・動画(`media_files`)
+### 投稿の写真・動画(`post_media_files`)
+写真 4 枚まで か 動画 1 つ(ADR-0033・ADR-0047)。
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
-| ファイルID | `file_id` | INT | 不可 | PK |
-| 投稿ID | `post_id` | INT | 可 | FK→投稿 |
-| ダイレクトメッセージID | `direct_message_id` | INT | 可 | FK→ダイレクトメッセージ |
-| ファイル種類 | `kind` | INT | 不可 |  |
+| 投稿ID | `post_id` | INT | 不可 | PK FK→投稿 |
+| ファイル表示順 | `sort_order` | INT | 不可 | PK |
+| ファイル種類 | `file_kind` | INT | 不可 |  |
 | ファイルアドレス | `file_url` | VARCHAR(500) | 不可 |  |
-| ファイル表示順 | `sort_order` | INT | 不可 |  |
+
+### ダイレクトメッセージの写真・動画(`direct_message_media_files`)
+写真 4 枚まで か 動画 1 つ(ADR-0033・ADR-0047)。
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ダイレクトメッセージID | `direct_message_id` | INT | 不可 | PK FK→ダイレクトメッセージ |
+| ファイル表示順 | `sort_order` | INT | 不可 | PK |
+| ファイル種類 | `file_kind` | INT | 不可 |  |
+| ファイルアドレス | `file_url` | VARCHAR(500) | 不可 |  |
 
 ### アンケート選択肢(`poll_options`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -687,33 +768,52 @@ erDiagram
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
-### 公開先(`visibility_targets`)
-公開範囲が「選んだ学科だけ」の投稿・イベントを見られる学科。カレッジを選んだときは、そのカレッジの学科を全部入れる。
+### 投稿公開先(`post_visibility_targets`)
+公開範囲が「選んだ学科だけ」の投稿を見られる学科。カレッジを選んだときは、そのカレッジの学科を全部入れる。
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
-| 公開先ID | `target_id` | INT | 不可 | PK |
-| 投稿ID | `post_id` | INT | 可 | FK→投稿 |
-| イベントID | `event_id` | INT | 可 | FK→イベント |
-| 学科ID | `department_id` | INT | 不可 | FK→所属学科 |
+| 投稿ID | `post_id` | INT | 不可 | PK FK→投稿 |
+| 学科ID | `department_id` | INT | 不可 | PK FK→所属学科 |
 
-### いいね(`likes`)
+### イベント公開先(`event_visibility_targets`)
+公開範囲が「選んだ学科だけ」のイベントを見られる学科。カレッジを選んだときは、そのカレッジの学科を全部入れる。
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
-| いいねID | `like_id` | INT | 不可 | PK |
-| ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
-| 投稿ID | `post_id` | INT | 可 | FK→投稿 |
-| イベントID | `event_id` | INT | 可 | FK→イベント |
+| イベントID | `event_id` | INT | 不可 | PK FK→イベント |
+| 学科ID | `department_id` | INT | 不可 | PK FK→所属学科 |
+
+### 投稿いいね(`post_likes`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| 投稿ID | `post_id` | INT | 不可 | PK FK→投稿 |
 | いいね日時 | `liked_at` | TIMESTAMP | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
-### 共有(`shares`)
+### イベントいいね(`event_likes`)
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
-| 共有ID | `share_id` | INT | 不可 | PK |
-| ユーザーID | `user_id` | INT | 不可 | FK→ユーザー |
-| 投稿ID | `post_id` | INT | 可 | FK→投稿 |
-| イベントID | `event_id` | INT | 可 | FK→イベント |
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| イベントID | `event_id` | INT | 不可 | PK FK→イベント |
+| いいね日時 | `liked_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### 投稿共有(`post_shares`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| 投稿ID | `post_id` | INT | 不可 | PK FK→投稿 |
+| 共有日時 | `shared_at` | TIMESTAMP | 不可 |  |
+| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
+| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
+
+### イベント共有(`event_shares`)
+| 論理名 | 物理名 | 型 | NULL | キー |
+|---|---|---|---|---|
+| ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
+| イベントID | `event_id` | INT | 不可 | PK FK→イベント |
 | 共有日時 | `shared_at` | TIMESTAMP | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
@@ -723,10 +823,10 @@ erDiagram
 |---|---|---|---|---|
 | 通報ID | `report_id` | INT | 不可 | PK |
 | 通報者ID | `reporter_id` | INT | 不可 | FK→ユーザー |
-| 通報理由 | `reason` | INT | 不可 |  |
-| 詳細 | `detail` | VARCHAR(500) | 可 |  |
+| 通報理由 | `report_reason` | INT | 不可 |  |
+| 詳細 | `report_detail` | VARCHAR(500) | 可 |  |
 | 通報日時 | `reported_at` | TIMESTAMP | 不可 |  |
-| 処理状況 | `status` | INT | 不可 |  |
+| 処理状況 | `report_status` | INT | 不可 |  |
 | 対応内容 | `action_detail` | VARCHAR(500) | 可 |  |
 
 ### 投稿通報(`post_reports`)
@@ -775,20 +875,20 @@ erDiagram
 | イベントID | `event_id` | INT | 不可 | PK |
 | 主催者ID | `organizer_id` | INT | 不可 | FK→ユーザー |
 | 施設ID | `facility_id` | INT | 可 | FK→施設 |
-| イベント名 | `title` | VARCHAR(255) | 不可 |  |
+| イベント名 | `event_title` | VARCHAR(255) | 不可 |  |
 | 主催者の表示名 | `organizer_display_name` | VARCHAR(100) | 不可 |  |
 | カバー画像アドレス | `cover_image_url` | VARCHAR(500) | 可 |  |
 | 開始日時 | `starts_at` | TIMESTAMP | 不可 |  |
 | 終了日時 | `ends_at` | TIMESTAMP | 不可 |  |
 | 開場時刻 | `doors_open_at` | TIMESTAMP | 可 |  |
 | 開催形式 | `venue_type` | INT | 不可 |  |
-| 開催場所 | `place` | VARCHAR(500) | 可 |  |
+| 開催場所 | `event_place` | VARCHAR(500) | 可 |  |
 | 公開範囲 | `visibility` | INT | 不可 |  |
 | 人数制限 | `has_capacity` | BOOLEAN | 不可 |  |
 | 定員 | `capacity` | INT | 可 |  |
 | 申込締切 | `entry_deadline` | TIMESTAMP | 可 |  |
 | 説明 | `description` | VARCHAR(800) | 可 |  |
-| イベント状態 | `status` | INT | 不可 |  |
+| イベント状態 | `event_status` | INT | 不可 |  |
 | 中止理由 | `cancel_reason` | VARCHAR(500) | 可 |  |
 | 中止日時 | `canceled_at` | TIMESTAMP | 可 |  |
 | いいね数 | `like_count` | INT | 不可 |  |
@@ -802,7 +902,7 @@ erDiagram
 |---|---|---|---|---|
 | ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
 | イベントID | `event_id` | INT | 不可 | PK FK→イベント |
-| 参加状態 | `status` | INT | 不可 |  |
+| 参加状態 | `participation_status` | INT | 不可 |  |
 | 参加申請日時 | `applied_at` | TIMESTAMP | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
@@ -813,7 +913,7 @@ erDiagram
 | お知らせID | `announcement_id` | INT | 不可 | PK |
 | イベントID | `event_id` | INT | 不可 | FK→イベント |
 | 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
-| お知らせ本文 | `body` | VARCHAR(300) | 不可 |  |
+| お知らせ本文 | `announcement_body` | VARCHAR(300) | 不可 |  |
 | 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
@@ -825,7 +925,7 @@ erDiagram
 | イベントID | `event_id` | INT | 不可 | FK→イベント |
 | 投稿者ID | `author_id` | INT | 不可 | FK→ユーザー |
 | 返信先質問ID | `reply_to_id` | INT | 可 | FK→イベント質問 |
-| 質問本文 | `body` | VARCHAR(300) | 不可 |  |
+| 質問本文 | `question_body` | VARCHAR(300) | 不可 |  |
 | 投稿日時 | `posted_at` | TIMESTAMP | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
@@ -857,7 +957,7 @@ erDiagram
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | 建物ID | `building_id` | INT | 不可 | PK |
-| 建物名 | `name` | VARCHAR(100) | 不可 |  |
+| 建物名 | `building_name` | VARCHAR(100) | 不可 |  |
 | マップ上の位置 | `map_position` | VARCHAR(100) | 不可 |  |
 
 ### 階(`floors`)
@@ -873,34 +973,25 @@ erDiagram
 | 施設ID | `facility_id` | INT | 不可 | PK |
 | 建物ID | `building_id` | INT | 可 | FK→階 |
 | 階数 | `floor_number` | INT | 可 | FK→階 |
-| 施設名 | `name` | VARCHAR(100) | 不可 |  |
-| 施設種類 | `kind` | INT | 不可 |  |
+| 施設名 | `facility_name` | VARCHAR(100) | 不可 |  |
+| 施設種類 | `facility_kind` | INT | 不可 |  |
 
 ## 重複禁止(代替キー)
 | 表 | 制約名 | 列 |
 |---|---|---|
 | ユーザー | `ak_users_google_account_generation` | GoogleアカウントID・世代番号 |
-| いいね | `ak_likes_user_post` | ユーザーID・投稿ID |
-| いいね | `ak_likes_user_event` | ユーザーID・イベントID |
-| 共有 | `ak_shares_user_post` | ユーザーID・投稿ID |
-| 共有 | `ak_shares_user_event` | ユーザーID・イベントID |
 | アンケート投票 | `ak_poll_votes_post_user` | 投稿ID・ユーザーID |
 | 通知種別設定 | (主キー) | ユーザーID・通知種別 |
 | 管理者 | `ak_admins_email` | 管理者メールアドレス |
 | 管理者 | `ak_admins_google_account` | GoogleアカウントID(空の行どうしは重複にしない) |
 | ダイレクトメッセージルーム | `ak_direct_message_rooms_members` | 参加者1ID・参加者2ID |
-| 写真・動画 | `ak_media_files_post_order` | 投稿ID・ファイル表示順 |
-| 写真・動画 | `ak_media_files_direct_message_order` | ダイレクトメッセージID・ファイル表示順 |
 | 所属学科 | `ak_departments_name` | カレッジ・学科 |
-| 公開先 | `ak_visibility_targets_post_department` | 投稿ID・学科ID |
-| 公開先 | `ak_visibility_targets_event_department` | イベントID・学科ID |
 | 建物 | `ak_buildings_name` | 建物名 |
 | 施設 | `ak_facilities_floor_name` | 建物ID・階数・施設名 |
 | 施設 | `ak_facilities_outdoor_name` | 施設名(屋外の場所 = 建物ID が空の行だけ) |
 
-いいね・共有・写真・動画の代替キーは、空(NULL)の列を含む行を重複として扱わない(PostgreSQL の UNIQUE の既定)。
-投稿へのいいねは イベントID が空なので `ak_likes_user_event` には掛からない。
-写真・動画の 2 本(`ak_media_files_*`)は DEFERRABLE(文の終わりかコミット時に検査)にする。即時に検査すると、ファイル表示順を入れ替える UPDATE が途中の重複で失敗するため。
+いいね・共有・公開先・写真・動画は、親ごとに表を分けて複合キーにしたので、重複禁止は主キーが兼ねる(ADR-0047)。
+投稿の写真・動画 と ダイレクトメッセージの写真・動画 の主キーは DEFERRABLE(文の終わりかコミット時に検査)にする。即時に検査すると、ファイル表示順を入れ替える UPDATE が途中の重複で失敗するため。
 
 ## 値の制約(CHECK)
 | 表 | 列 | とりうる値 | 根拠 |
@@ -909,7 +1000,7 @@ erDiagram
 | ユーザー予定 | カテゴリ | 1〜6（1=授業、2=課題・試験、3=イベント、4=バイト、5=プライベート、6=その他） | ADR-0029 |
 | ユーザー | ユーザー状態 | 1=利用中、2=利用停止中(削除は削除フラグで持つ) | sd01、#34 |
 | 管理者 | 管理者状態 | 1=利用中、2=停止中 | sd30・sd35、#34 |
-| 投稿・イベント | 公開範囲 | 1=学内全体、2=選んだ学科だけ(公開先に学科を持つ) | product-specs/アカウントと設定.md、#34 |
+| 投稿・イベント | 公開範囲 | 1=学内全体、2=選んだ学科だけ(投稿公開先・イベント公開先に学科を持つ) | product-specs/アカウントと設定.md、#34 |
 | 管理者 | 権限 | 1=全権限、2=閲覧のみ | 管理者アカウント追加の画面、#34 |
 | 管理操作権限申請 | 申請操作種別 | 1=管理者アカウント作成、2=管理者アカウント停止 | sd30・sd31、#34 |
 | 管理操作権限申請 | ステータス | 1=承認待ち、2=実行済み(却下は無い) | sd33、#34 |
@@ -925,8 +1016,8 @@ erDiagram
 | アンケート選択肢 | 選択肢表示順 | 1〜4(選択肢は 2〜4 個) | 詳細クラス図の多重度 |
 | 投稿・イベント | いいね数・共有数 | 0 以上 | ADR-0011 |
 | プロフィール | フォロー数・フォロワー数 | 0 以上 | ADR-0011 |
-| 写真・動画 | ファイル種類 | 1=写真、2=動画 | product-specs/投稿とDM.md |
-| 写真・動画 | ファイル表示順 | 1〜4(動画は 1 だけ) | 同上 |
+| 投稿の写真・動画・ダイレクトメッセージの写真・動画 | ファイル種類 | 1=写真、2=動画 | product-specs/投稿とDM.md |
+| 投稿の写真・動画・ダイレクトメッセージの写真・動画 | ファイル表示順 | 1〜4(動画は 1 だけ) | 同上 |
 | プロフィール | 学年 | 1 以上(教職員と、まだ選んでいない人は空) | product-specs/アカウントと設定.md |
 | 管理操作権限申請 | 承認数 | 0 以上 | 件数は負にならない |
 
@@ -935,10 +1026,6 @@ erDiagram
 
 | 表 | 制約 | 理由 |
 |---|---|---|
-| 公開先 | 投稿ID と イベントID の **どちらか片方だけ** が入る | 公開先は投稿かイベントの 1 つ |
-| いいね | 投稿ID と イベントID の **どちらか片方だけ** が入る | 対象は投稿かイベントの 1 つ |
-| 共有 | 投稿ID と イベントID の **どちらか片方だけ** が入る | 同上 |
-| 写真・動画 | 投稿ID と ダイレクトメッセージID の **どちらか片方だけ** が入る | ADR-0033 |
 | 施設 | 建物ID と 階数 は、両方入るか両方空 | 屋外の場所は両方空 |
 | 自動ログイントークン | ユーザーID と 管理者ID の **どちらか片方だけ** が入る | トークンの持ち主は 1 人 |
 | 管理操作権限申請 | 申請操作種別が 2(停止)なら 対象管理者ID が入り、1(作成)なら空 | ADR-0042、#34 |
@@ -958,7 +1045,7 @@ erDiagram
 | 相手別通知設定 | 設定した人ID ≠ 通知対象ユーザーID | 自分は対象にできない |
 | 削除フラグ・削除日時 を持つ表(イベント参加・アンケート投票 を除く) | 削除フラグが真なら 削除日時 が入り、偽なら空 | 2 列が食い違わないようにする。除いた 2 表は、再参加・再投票のときの削除フラグの扱いが未決定(ADR-0031・ADR-0034)なので、決まってから足す |
 
-行をまたぐので CHECK にできない決まり: 公開範囲が 2(選んだ学科だけ)なら公開先が 1 行以上あり、1(学内全体)なら無い。ctl で確かめる。
+行をまたぐので CHECK にできない決まり: 公開範囲が 2(選んだ学科だけ)なら投稿公開先・イベント公開先が 1 行以上あり、1(学内全体)なら無い。写真・動画は、写真と動画を混ぜない。どちらも ctl で確かめる。
 
 ## まだ決めていないこと
 - 通報理由の選択肢と番号(#34。班で検討中)

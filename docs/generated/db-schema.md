@@ -815,3 +815,173 @@ ALTER TABLE search_histories DROP CONSTRAINT ck_search_histories_keyword;
 ALTER TABLE search_histories ADD CONSTRAINT ck_search_histories_keyword CHECK (keyword = btrim(keyword, ' 　') AND keyword <> '');
 ```
 
+## 0013_split_exclusive_fk_tables.sql
+
+```sql
+-- 「投稿かイベントのどちらか片方」「投稿か DM のどちらか片方」を指す表を、親ごとに分ける(ADR-0047)。
+-- 分けた表は、親のキーを使った複合キーにする(いいねID・共有ID・公開先ID・ファイルID はなくなる)。
+-- 「どちらか片方」の CHECK と、空の列を含む重複禁止は要らなくなる。
+-- 今の行は分けた表に写してから、元の表を消す(まだ業務データは無いが、念のため)。
+
+-- いいね(取り消しは物理削除、アカウント削除は論理削除: ADR-0009)
+CREATE TABLE post_likes (
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    post_id             BIGINT NOT NULL REFERENCES posts (post_id),
+    liked_at            TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    PRIMARY KEY (user_id, post_id),
+    CONSTRAINT ck_post_likes_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE post_likes IS '投稿いいね';
+CREATE INDEX idx_post_likes_post_id ON post_likes (post_id);
+
+CREATE TABLE event_likes (
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    event_id            BIGINT NOT NULL REFERENCES events (event_id),
+    liked_at            TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    PRIMARY KEY (user_id, event_id),
+    CONSTRAINT ck_event_likes_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE event_likes IS 'イベントいいね';
+CREATE INDEX idx_event_likes_event_id ON event_likes (event_id);
+
+-- 共有
+CREATE TABLE post_shares (
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    post_id             BIGINT NOT NULL REFERENCES posts (post_id),
+    shared_at           TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    PRIMARY KEY (user_id, post_id),
+    CONSTRAINT ck_post_shares_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE post_shares IS '投稿共有';
+CREATE INDEX idx_post_shares_post_id ON post_shares (post_id);
+
+CREATE TABLE event_shares (
+    user_id             BIGINT NOT NULL REFERENCES users (user_id),
+    event_id            BIGINT NOT NULL REFERENCES events (event_id),
+    shared_at           TIMESTAMPTZ NOT NULL,
+    is_deleted          BOOLEAN NOT NULL DEFAULT false,
+    deleted_at          TIMESTAMPTZ,
+    PRIMARY KEY (user_id, event_id),
+    CONSTRAINT ck_event_shares_deleted CHECK (is_deleted = (deleted_at IS NOT NULL))
+);
+COMMENT ON TABLE event_shares IS 'イベント共有';
+CREATE INDEX idx_event_shares_event_id ON event_shares (event_id);
+
+-- 公開先(公開範囲が「選んだ学科だけ」のときに見られる学科。product-specs/アカウントと設定.md)
+CREATE TABLE post_visibility_targets (
+    post_id             BIGINT NOT NULL REFERENCES posts (post_id),
+    department_id       BIGINT NOT NULL REFERENCES departments (department_id),
+    PRIMARY KEY (post_id, department_id)
+);
+COMMENT ON TABLE post_visibility_targets IS '投稿公開先';
+CREATE INDEX idx_post_visibility_targets_department_id ON post_visibility_targets (department_id);
+
+CREATE TABLE event_visibility_targets (
+    event_id            BIGINT NOT NULL REFERENCES events (event_id),
+    department_id       BIGINT NOT NULL REFERENCES departments (department_id),
+    PRIMARY KEY (event_id, department_id)
+);
+COMMENT ON TABLE event_visibility_targets IS 'イベント公開先';
+CREATE INDEX idx_event_visibility_targets_department_id ON event_visibility_targets (department_id);
+
+-- 写真・動画(写真 4 枚まで か 動画 1 つ。混ぜないことは行をまたぐので ctl で確かめる: product-specs/投稿とDM.md)
+-- 表示順の入れ替え(UPDATE)が途中の重複で落ちないように、主キーは DEFERRABLE(文の終わりに検査)。
+-- DEFERRABLE な主キーは ON CONFLICT の対象にできない。入れ直すときは DELETE してから INSERT する
+CREATE TABLE post_media_files (
+    post_id             BIGINT NOT NULL REFERENCES posts (post_id),
+    sort_order          INTEGER NOT NULL,
+    kind                INTEGER NOT NULL,
+    file_url            VARCHAR(500) NOT NULL,
+    CONSTRAINT post_media_files_pkey PRIMARY KEY (post_id, sort_order) DEFERRABLE INITIALLY IMMEDIATE,
+    CONSTRAINT ck_post_media_files_kind CHECK (kind IN (1, 2)),                                   -- 1=写真 2=動画
+    CONSTRAINT ck_post_media_files_sort_order CHECK (sort_order BETWEEN 1 AND CASE kind WHEN 2 THEN 1 ELSE 4 END)
+);
+COMMENT ON TABLE post_media_files IS '投稿の写真・動画';
+
+CREATE TABLE direct_message_media_files (
+    direct_message_id   BIGINT NOT NULL REFERENCES direct_messages (direct_message_id),
+    sort_order          INTEGER NOT NULL,
+    kind                INTEGER NOT NULL,
+    file_url            VARCHAR(500) NOT NULL,
+    CONSTRAINT direct_message_media_files_pkey PRIMARY KEY (direct_message_id, sort_order) DEFERRABLE INITIALLY IMMEDIATE,
+    CONSTRAINT ck_direct_message_media_files_kind CHECK (kind IN (1, 2)),                         -- 1=写真 2=動画
+    CONSTRAINT ck_direct_message_media_files_sort_order CHECK (sort_order BETWEEN 1 AND CASE kind WHEN 2 THEN 1 ELSE 4 END)
+);
+COMMENT ON TABLE direct_message_media_files IS 'ダイレクトメッセージの写真・動画';
+
+-- 今の行を写す
+INSERT INTO post_likes SELECT user_id, post_id, liked_at, is_deleted, deleted_at FROM likes WHERE post_id IS NOT NULL;
+INSERT INTO event_likes SELECT user_id, event_id, liked_at, is_deleted, deleted_at FROM likes WHERE event_id IS NOT NULL;
+INSERT INTO post_shares SELECT user_id, post_id, shared_at, is_deleted, deleted_at FROM shares WHERE post_id IS NOT NULL;
+INSERT INTO event_shares SELECT user_id, event_id, shared_at, is_deleted, deleted_at FROM shares WHERE event_id IS NOT NULL;
+INSERT INTO post_visibility_targets SELECT post_id, department_id FROM visibility_targets WHERE post_id IS NOT NULL;
+INSERT INTO event_visibility_targets SELECT event_id, department_id FROM visibility_targets WHERE event_id IS NOT NULL;
+INSERT INTO post_media_files SELECT post_id, sort_order, kind, file_url FROM media_files WHERE post_id IS NOT NULL;
+INSERT INTO direct_message_media_files SELECT direct_message_id, sort_order, kind, file_url FROM media_files WHERE direct_message_id IS NOT NULL;
+
+DROP TABLE likes;
+DROP TABLE shares;
+DROP TABLE visibility_targets;
+DROP TABLE media_files;
+
+-- 足した表は RLS を有効にする(ポリシーなし: ADR-0036)
+ALTER TABLE post_likes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_likes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE post_shares ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_shares ENABLE ROW LEVEL SECURITY;
+ALTER TABLE post_visibility_targets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_visibility_targets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE post_media_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE direct_message_media_files ENABLE ROW LEVEL SECURITY;
+```
+
+## 0014_rename_columns_to_logical_names.sql
+
+```sql
+-- 物理名(列名)を論理名に合わせる(ADR-0048)。意味が違う列には表の名前を付ける。
+-- 表をつないで読んだ(JOIN した)ときに、結果の列名がぶつからないようにするため。
+-- RENAME COLUMN なので、行・制約・索引・外部キーはそのまま残る(CHECK の式や索引の列は新しい名前に付け替わる)。
+-- 制約と索引の名前(ak_buildings_name・ck_reports_status など)は変えない(名前は「表 + 意味」で付けてあり、列名と一致する必要はない)。
+-- 変えない列(どの表でも意味が同じもの): is_deleted・deleted_at・posted_at・starts_at・ends_at・like_count・share_count・visibility・
+--   created_at・is_read・logged_at・operation(操作ログ)・liked_at・shared_at・file_url
+
+ALTER TABLE admins RENAME COLUMN name TO admin_name;
+ALTER TABLE departments RENAME COLUMN name TO department_name;
+ALTER TABLE buildings RENAME COLUMN name TO building_name;
+ALTER TABLE facilities RENAME COLUMN name TO facility_name;
+ALTER TABLE events RENAME COLUMN title TO event_title;
+ALTER TABLE user_schedules RENAME COLUMN title TO schedule_title;
+ALTER TABLE users RENAME COLUMN status TO user_status;
+ALTER TABLE admins RENAME COLUMN status TO admin_status;
+ALTER TABLE admin_operation_permission_requests RENAME COLUMN status TO request_status;
+ALTER TABLE reports RENAME COLUMN status TO report_status;
+ALTER TABLE events RENAME COLUMN status TO event_status;
+ALTER TABLE event_participations RENAME COLUMN status TO participation_status;
+ALTER TABLE notifications RENAME COLUMN kind TO notification_kind;
+ALTER TABLE facilities RENAME COLUMN kind TO facility_kind;
+ALTER TABLE post_media_files RENAME COLUMN kind TO file_kind;
+ALTER TABLE direct_message_media_files RENAME COLUMN kind TO file_kind;
+ALTER TABLE user_operation_logs RENAME COLUMN detail TO operation_detail;
+ALTER TABLE admin_operation_logs RENAME COLUMN detail TO operation_detail;
+ALTER TABLE notifications RENAME COLUMN detail TO notification_detail;
+ALTER TABLE reports RENAME COLUMN detail TO report_detail;
+ALTER TABLE direct_messages RENAME COLUMN body TO message_body;
+ALTER TABLE posts RENAME COLUMN body TO post_body;
+ALTER TABLE event_announcements RENAME COLUMN body TO announcement_body;
+ALTER TABLE event_questions RENAME COLUMN body TO question_body;
+ALTER TABLE google_accounts RENAME COLUMN email TO google_email;
+ALTER TABLE admins RENAME COLUMN email TO admin_email;
+ALTER TABLE admin_operation_permission_requests RENAME COLUMN operation TO requested_operation;
+ALTER TABLE user_schedules RENAME COLUMN place TO schedule_place;
+ALTER TABLE posts RENAME COLUMN place TO post_place;
+ALTER TABLE events RENAME COLUMN place TO event_place;
+ALTER TABLE admin_operation_permission_requests RENAME COLUMN reason TO request_reason;
+ALTER TABLE reports RENAME COLUMN reason TO report_reason;
+```
+
