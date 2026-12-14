@@ -47,6 +47,7 @@ PostgreSQL   Google 認証   Supabase ストレージ(写真・動画)
 | `backend/src/infra/` | PostgreSQL(sqlx)、Google 認証、Supabase の実装 | 業務判断 |
 | `backend/tests/` | 入口から通す統合テスト。単体は各モジュールの `#[cfg(test)]` | — |
 | `backend/migrations/` | DB スキーマ(sqlx のマイグレーション)。`make gen-docs` の生成元 | — |
+| `backend/db-tests/` | マイグレーションを全部流した DB への SQL テスト(RLS が有効か、CHECK・重複禁止の違反が弾かれるか。`make test-db`) | — |
 | `android/app/src/main/java/jp/kamatta/app/` | 画面(`ui/`)、状態(`ViewModel`)、API 呼び出し(`data/`) | 業務ルール(サーバに置く) |
 | `admin-web/src/` | 画面(`pages/`)、API 呼び出し(`api/`) | 業務ルール(サーバに置く) |
 | `scripts/` | 検査・生成スクリプト(`seqdiag/` は図 → markdown) | アプリのロジック |
