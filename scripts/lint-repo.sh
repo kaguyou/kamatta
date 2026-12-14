@@ -22,9 +22,9 @@ have_py=0; have_yaml=0
 if [ ${#PY[@]} -gt 0 ]; then
   have_py=1
   if "${PY[@]}" -c 'import yaml' >/dev/null 2>&1; then have_yaml=1
-  else fail "PyYAML が無いので YAML を検査できない。入れる: ${PY[*]} -m pip install pyyaml(README「Windows で動かす」)"; fi
+  else fail "PyYAML が無いので YAML を検査できない。入れる: ${PY[*]} -m pip install pyyaml(docs/runbooks/windows.md)"; fi
 else
-  fail "動く Python 3 が無いので JSON・YAML・Python を検査できない(python3 / python / py -3 を試した)。入れ方は README「Windows で動かす」"
+  fail "動く Python 3 が無いので JSON・YAML・Python を検査できない(python3 / python / py -3 を試した)。入れ方は docs/runbooks/windows.md"
 fi
 
 if [ "$have_py" -eq 1 ]; then
