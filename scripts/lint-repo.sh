@@ -6,13 +6,31 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
 fail() { echo "[lint] $*" >&2; status=1; }
+# 検査に使う道具が無いとき。LINT_REQUIRE_TOOLS=1(check.yml の make check だけが立てる)なら落とす:
+# 入れ忘れると、走ったかどうか分からないまま通るため。CI=true は使わない(@claude や文書点検の Actions でも立ち、
+# そこには道具を入れていないので、停止時フックが直せない失敗で差し戻し続ける)。
+# それ以外(手元・ほかの Actions)では目立つ形で言って飛ばす
+missing_tool() {  # $1 = 何を検査できないか、$2 = 入れ方
+  if [ "${LINT_REQUIRE_TOOLS:-}" = "1" ]; then fail "$1。CI では必ず回す: $2"
+  else echo "[lint] !!! スキップ: $1(CI では回す)。入れるなら: $2 !!!" >&2; fi
+}
 
+checked=0
 for f in scripts/*.sh .claude/hooks/*.sh; do
   [ -f "$f" ] || continue
   bash -n "$f" || fail "$f: シェルの構文エラー"
   # -x: source している scripts/find-python.sh の中まで追う
-  if command -v shellcheck >/dev/null; then shellcheck -x "$f" || fail "$f: shellcheck の指摘"; fi
+  if command -v shellcheck >/dev/null; then
+    shellcheck -x "$f" || fail "$f: shellcheck の指摘"
+    checked=$((checked + 1))
+  fi
 done
+# 走ったことがログで分かるように、版と本数を出す
+if command -v shellcheck >/dev/null; then
+  echo "[lint] shellcheck $(shellcheck --version | sed -n 's/^version: //p'): ${checked} 本を検査した"
+else
+  missing_tool "shellcheck が無いのでシェルの静的検査をしていない" "docs/runbooks/windows.md(Ubuntu なら sudo apt install shellcheck)"
+fi
 
 # JSON・YAML・Python の検査は Python を使う。python3 が動かない環境(Windows など)では python / py -3 を探す。
 # 道具が無いときは「ファイルが壊れている」と言わず、何を入れればよいかを言って失敗させる(ADR-0002: 黙って成功しない)
@@ -22,9 +40,9 @@ have_py=0; have_yaml=0
 if [ ${#PY[@]} -gt 0 ]; then
   have_py=1
   if "${PY[@]}" -c 'import yaml' >/dev/null 2>&1; then have_yaml=1
-  else fail "PyYAML が無いので YAML を検査できない。入れる: ${PY[*]} -m pip install pyyaml(README「Windows で動かす」)"; fi
+  else fail "PyYAML が無いので YAML を検査できない。入れる: ${PY[*]} -m pip install pyyaml(docs/runbooks/windows.md)"; fi
 else
-  fail "動く Python 3 が無いので JSON・YAML・Python を検査できない(python3 / python / py -3 を試した)。入れ方は README「Windows で動かす」"
+  fail "動く Python 3 が無いので JSON・YAML・Python を検査できない(python3 / python / py -3 を試した)。入れ方は docs/runbooks/windows.md"
 fi
 
 if [ "$have_py" -eq 1 ]; then
@@ -56,13 +74,13 @@ if [ "$have_py" -eq 1 ]; then
   "${PY[@]}" scripts/check-svg-text.py docs/generated/classdiag/*.svg || status=1
 fi
 
-# クラス図(PlantUML)の構文。jar が無ければ大きく警告して飛ばす(描画は make gen-classdiag)
+# クラス図(PlantUML)の構文。jar が無ければ、手元では言って飛ばす(描画は make gen-classdiag)
 PLANTUML_JAR="${PLANTUML_JAR:-$HOME/.local/share/plantuml/plantuml.jar}"
 if [ -f "$PLANTUML_JAR" ]; then
   java -Djava.awt.headless=true -jar "$PLANTUML_JAR" -checkonly -charset UTF-8 docs/design-docs/classdiag/*.puml >/dev/null 2>&1 \
     || fail "docs/design-docs/classdiag/*.puml: PlantUML の構文エラー(java -jar $PLANTUML_JAR -checkonly で確認)"
 else
-  echo "WARNING: PlantUML が無いのでクラス図の構文を検査しない(docs/design-docs/classdiag/README.md)" >&2
+  missing_tool "PlantUML が無いのでクラス図の構文を検査していない" "docs/design-docs/classdiag/README.md"
 fi
 
 # マイグレーションで作った表は、**同じファイルの中で** RLS を有効にしてあること(ADR-0036)。
