@@ -29,7 +29,7 @@ done
 if command -v shellcheck >/dev/null; then
   echo "[lint] shellcheck $(shellcheck --version | sed -n 's/^version: //p'): ${checked} 本を検査した"
 else
-  missing_tool "shellcheck が無いのでシェルの静的検査をしていない" "README「Windows で動かす」(Ubuntu なら sudo apt install shellcheck)"
+  missing_tool "shellcheck が無いのでシェルの静的検査をしていない" "docs/runbooks/windows.md(Ubuntu なら sudo apt install shellcheck)"
 fi
 
 # JSON・YAML・Python の検査は Python を使う。python3 が動かない環境(Windows など)では python / py -3 を探す。
@@ -40,9 +40,9 @@ have_py=0; have_yaml=0
 if [ ${#PY[@]} -gt 0 ]; then
   have_py=1
   if "${PY[@]}" -c 'import yaml' >/dev/null 2>&1; then have_yaml=1
-  else fail "PyYAML が無いので YAML を検査できない。入れる: ${PY[*]} -m pip install pyyaml(README「Windows で動かす」)"; fi
+  else fail "PyYAML が無いので YAML を検査できない。入れる: ${PY[*]} -m pip install pyyaml(docs/runbooks/windows.md)"; fi
 else
-  fail "動く Python 3 が無いので JSON・YAML・Python を検査できない(python3 / python / py -3 を試した)。入れ方は README「Windows で動かす」"
+  fail "動く Python 3 が無いので JSON・YAML・Python を検査できない(python3 / python / py -3 を試した)。入れ方は docs/runbooks/windows.md"
 fi
 
 if [ "$have_py" -eq 1 ]; then

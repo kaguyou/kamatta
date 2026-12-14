@@ -74,6 +74,6 @@ jobs:
         env:
           # ADR の比べる相手。PR なら分岐元、main への push なら push 前の main
           ADR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          # shellcheck・PlantUML が無ければ落とす(scripts/lint-repo.sh)。ほかの Actions では立てない
+          # shellcheck・PlantUML が無ければ落とす(scripts/lint-repo.sh)。docker / podman が無ければ test-db も落とす(scripts/test-migrations.sh)。ほかの Actions では立てない
           LINT_REQUIRE_TOOLS: "1"
         run: make check

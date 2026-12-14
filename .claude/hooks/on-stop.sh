@@ -2,7 +2,8 @@
 # 停止時フック(Stop): エージェントが「終わった」と言ったときに、本当に終わっているかを確かめる。
 #   1. 変わった場所に応じた検査を回す。落ちていたら止まらせない(ADR-0041)
 #      - 文書だけ(docs/、*.md): make lint-repo
-#      - backend/ admin-web/ android/: make lint-repo + そのサブプロジェクトの lint と test(backend は deps も)
+#      - backend/ admin-web/ android/: make lint-repo + そのサブプロジェクトの lint と test(backend は deps も。
+#        マイグレーションと backend/db-tests/ を変えたときは test-db も)
 #      - それ以外(Makefile、scripts/、.github/、.claude/ など全体に効くもの): make check
 #      全体の make check は PR の CI が必ず回す
 #   2. 記録漏れ(計画・生成物)があれば、止まろうとするたびに一度だけ知らせる
@@ -51,6 +52,7 @@ while IFS= read -r p; do
   [ -n "$p" ] || continue
   case "$p" in
     docs/*|*.md)  ;;  # 文書は lint-repo で見る(下で必ず足す)
+    backend/migrations/*|backend/db-tests/*) add_target lint-backend test-backend deps test-db ;;
     backend/*)    add_target lint-backend test-backend deps ;;
     admin-web/*)  add_target lint-admin-web test-admin-web ;;
     android/*)    add_target lint-android test-android ;;
@@ -81,7 +83,7 @@ tell_once() {  # $1 = 文面、$2 以降 = 知らせの名前。先頭の名前�
 if ! command -v make >/dev/null 2>&1; then
   # 名前に検査の並びを入れる: 回せなかった検査の並びが変わった停止(文書だけ → コードも、など)では、もう一度知らせる。
   # 並びが減っただけのときも出る(出すぎる側に倒す。黙る側には倒さない)
-  tell_once "make が無いので検査(make ${targets[*]})を回せていない。入れ方は README「Windows で動かす」。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。" "no-make ${targets[*]}"
+  tell_once "make が無いので検査(make ${targets[*]})を回せていない。入れ方は docs/runbooks/windows.md。入れられないときは、検査していないことを報告に書き、PR の CI の結果で確かめる。" "no-make ${targets[*]}"
 elif ! check_out=$(make "${targets[@]}" 2>&1); then
   msgs+=("make ${targets[*]} が落ちている。直して、通るまで終わらない(テストを消したり、通るように書き換えたりしない):")
   msgs+=("$(printf '%s\n' "$check_out" | tail -n 40)")

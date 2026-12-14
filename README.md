@@ -5,7 +5,7 @@
 | 部品 | 言語 | 場所 | 起動 |
 |---|---|---|---|
 | API サーバ | Rust(axum) | `backend/` | `make run-backend` → http://localhost:8080/health |
-| 学生向けアプリ | Kotlin(Jetpack Compose) | `android/` | `make run-android`(エミュレータ or 実機) |
+| 学生向けアプリ | Kotlin(Compose Multiplatform に移行する。今は Android だけ: ADR-0032) | `android/` | `make run-android`(エミュレータ or 実機) |
 | 管理者向け Web | TypeScript(Vite + React) | `admin-web/` | `make run-admin-web` → http://localhost:5173 |
 
 ## 設計の成果物
@@ -27,40 +27,10 @@
 食い違うときの優先: 製品仕様の「今の仕様」> シーケンス図(挙動)> クラス図(データと API)・ER 図(表)。製品仕様が図より新しい(ADR-0038)。要件定義書は根拠にしない。どこにも書いていないことは質問して止まり、決まったら仕様は製品仕様に、技術・設計の判断は ADR に書く。
 
 ## はじめかた
-```bash
-make setup     # cargo fetch / npm ci / Android SDK の場所
-make check     # lint → 依存の向き → テスト。これが通れば完了
-```
+`make setup` → `make check`(通れば完了)。コマンドの一覧は [AGENTS.md §6](AGENTS.md#6-コマンド)。
 
 ## Windows で動かす
-`make check` は bash と make を前提にしている。CI は Ubuntu で同じ `make check` を回す(`.github/workflows/check.yml`)。
-
-**コードを直すとき: WSL2 を使う(おすすめ)。** CI と同じ Ubuntu なので、上の「はじめかた」がそのまま動く。
-```powershell
-wsl --install -d Ubuntu      # PowerShell(管理者)で 1 回。再起動が要る
-```
-```bash
-# ここから Ubuntu の中。リポジトリは /mnt/c ではなく Ubuntu 側(~/)に clone する(遅さと改行の事故を避ける)
-sudo apt update && sudo apt install -y make build-essential python3-yaml shellcheck
-# Rust(rustup)、Node 22、DB 用の Docker を入れたら
-make setup && make db-up && make check
-```
-
-**文書だけ直すとき: Git Bash のままでよい。** make と Python を入れれば、文書に関係する検査は回せる。
-```powershell
-winget install ezwinports.make        # make
-winget install Python.Python.3.13     # Python。入れたら Git Bash を開き直す
-```
-```bash
-python -m pip install pyyaml          # YAML の検査に使う
-make lint-repo                        # 文書だけの変更なら、これが通れば PR を出してよい。残りは CI が回す
-```
-- Windows の `python3` は、ストアを開くだけの入れ物のことがある。検査スクリプトは `python3` → `python` → `py -3` の順に、動くものを探す(`scripts/find-python.sh`)
-- 道具が足りないときは、何を入れればよいかを言って失敗する。「JSON として読めない」と出たら、本当にファイルが壊れている
-- shellcheck と PlantUML だけは、無くても手元では「スキップ」と言って飛ばす(CI は必ず入れて回し、無ければ落とす)。
-  シェルのスクリプトを直すときは入れておくと、CI で初めて指摘されずに済む
-- 「`\r`: command not found」のような改行のエラーが出たら、この手順が入る前に clone した作業コピーの改行が CRLF のまま残っている。変更を push してから clone し直す(`.gitattributes` は取り出し済みのファイルを直さない)
-- Git Bash で `make check` 全体(Rust・Node・Android・DB)を回すことは確かめていない。コードを直すときは WSL2 を使う
+`make check` は bash と make を前提にしている。Windows の準備(コードは WSL2、文書だけなら Git Bash)は [docs/runbooks/windows.md](docs/runbooks/windows.md)。
 
 ## 読む順番
 AI エージェントも人も [AGENTS.md](AGENTS.md) から。地図は [ARCHITECTURE.md](ARCHITECTURE.md)、
@@ -83,12 +53,13 @@ docs/
 ├── exec-plans/    active/、completed/、tech-debt-tracker.md(計画のテンプレは README.md)
 ├── product-specs/ 画面一覧(図 42 枚)と状態、領域ごとの「今の仕様」(通知・イベント・予定・アカウントと設定・通報)
 ├── references/    外から写した資料: 要件定義書、seqdiag/(図の写し、機械生成)、android-layout/(デザインから届いたレイアウト XML)
-├── runbooks/      自分たちで更新する手順書: deploy-cloud-run.md(GCP の準備)、supabase.md
+├── runbooks/      自分たちで更新する手順書: deploy-cloud-run.md(GCP の準備)、supabase.md、windows.md(Windows の準備)
 ├── generated/     db-schema.md、classdiag/*.svg(手で触らない、make gen-docs)
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査をまとめて呼ぶ)、check-svg-text.py(SVG の文字つぶれ)、
                    check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
-                   test-on-stop.sh(停止時フックのふるまいのテスト)、gen-db-schema.sh(db-schema.md の中身)、
+                   test-on-stop.sh(停止時フックのふるまいのテスト)、test-migrations.sh(マイグレーションと制約のテスト)、
+                   gen-db-schema.sh(db-schema.md の中身)、
                    find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
 .claude/           権限(settings.json)・フック(hooks/)・スキル(skills/)・エージェント(agents/)・コマンド(commands/)
 .github/           CI(check.yml = make check)、CD(deploy.yml → Cloud Run)、PR テンプレ、Dependabot、
