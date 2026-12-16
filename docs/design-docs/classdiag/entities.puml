@@ -56,7 +56,7 @@ hide empty methods
     - 管理者操作ログID : int
     - 管理者操作日時 : Date
     - 管理者操作種別 : int
-    - 対象 : String
+    - 対象ID : int
     - 管理者操作内容 : String
   }
   class "管理操作権限申請" as E08 {
