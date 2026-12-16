@@ -1,7 +1,7 @@
 @startuml er-diagram
 ' ER 図を PlantUML で描いたもの(試し)。正は ../er-diagram.md。表の意味・制約・番号の一覧もそちらにある。
 ' 表や列を変えるときは er-diagram.md を先に直し、残すならこの図も合わせる。
-' 描き直す: java -Djava.awt.headless=true -jar ~/.local/share/plantuml/plantuml.jar -tsvg -charset UTF-8 -o ../../generated/erdiag docs/design-docs/erdiag/er-diagram.puml
+' 描き直す: make gen-erdiag
 title ER 図(PlantUML 版・試し。44 表)
 ' 配置は ELK。graphviz の既定だと、ユーザーに集まる線が枠の 1 点から出て重なる(classdiag/entities.puml と同じ)
 !pragma layout elk

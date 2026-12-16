@@ -70,18 +70,18 @@ if [ "$have_py" -eq 1 ]; then
   "${PY[@]}" -m py_compile scripts/seqdiag/*.py scripts/*.py 2>/dev/null || fail "scripts/ の *.py: Python の構文エラー"
 fi
 
-# 生成したクラス図の SVG で、日本語の文字がつぶれていないか(日本語フォントの無い環境で作ると幅が狭く測られる)
+# 生成したクラス図と ER 図(PlantUML 版)の SVG で、日本語の文字がつぶれていないか(日本語フォントの無い環境で作ると幅が狭く測られる)
 if [ "$have_py" -eq 1 ]; then
-  "${PY[@]}" scripts/check-svg-text.py docs/generated/classdiag/*.svg || status=1
+  "${PY[@]}" scripts/check-svg-text.py docs/generated/classdiag/*.svg docs/generated/erdiag/*.svg || status=1
 fi
 
-# クラス図(PlantUML)の構文。jar が無ければ、手元では言って飛ばす(描画は make gen-classdiag)
+# クラス図と ER 図(PlantUML)の構文。jar が無ければ、手元では言って飛ばす(描画は make gen-classdiag・gen-erdiag)
 PLANTUML_JAR="${PLANTUML_JAR:-$HOME/.local/share/plantuml/plantuml.jar}"
 if [ -f "$PLANTUML_JAR" ]; then
-  java -Djava.awt.headless=true -jar "$PLANTUML_JAR" -checkonly -charset UTF-8 docs/design-docs/classdiag/*.puml >/dev/null 2>&1 \
-    || fail "docs/design-docs/classdiag/*.puml: PlantUML の構文エラー(java -jar $PLANTUML_JAR -checkonly で確認)"
+  java -Djava.awt.headless=true -jar "$PLANTUML_JAR" -checkonly -charset UTF-8 docs/design-docs/classdiag/*.puml docs/design-docs/erdiag/*.puml >/dev/null 2>&1 \
+    || fail "docs/design-docs/classdiag/*.puml・erdiag/*.puml: PlantUML の構文エラー(java -jar $PLANTUML_JAR -checkonly で確認)"
 else
-  missing_tool "PlantUML が無いのでクラス図の構文を検査していない" "docs/design-docs/classdiag/README.md"
+  missing_tool "PlantUML が無いのでクラス図と ER 図の構文を検査していない" "docs/design-docs/classdiag/README.md"
 fi
 
 # マイグレーションで作った表は、**同じファイルの中で** RLS を有効にしてあること(ADR-0036)。

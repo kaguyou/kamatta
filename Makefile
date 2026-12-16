@@ -1,6 +1,6 @@
 # AGENTS.md §6 と一致させる。完了の判定は `make check` 1 本(ADR-0002)。
 # 3 つのサブプロジェクト(ADR-0004): backend(Rust) / admin-web(TypeScript) / android(Kotlin)
-.PHONY: setup check lint deps test gen-docs gen-seqdiag gen-classdiag run-backend run-admin-web run-android \
+.PHONY: setup check lint deps test gen-docs gen-seqdiag gen-classdiag gen-erdiag run-backend run-admin-web run-android \
         lint-repo lint-backend lint-admin-web lint-android test-backend test-db test-admin-web test-android \
         db-up db-down container-socket container-build container-run
 
@@ -93,7 +93,7 @@ container-run: container-build
 # --- 生成物 ---------------------------------------------------------------------
 # シーケンス図の元 PDF は持っている人が限られる。無ければ大きく警告して飛ばし、DB スキーマとクラス図は作る
 # (図だけ作り直す `make gen-seqdiag` は、PDF が無ければ失敗する)
-gen-docs: gen-classdiag
+gen-docs: gen-classdiag gen-erdiag
 	@if [ -f "$(SEQDIAG_PDF)" ]; then $(MAKE) --no-print-directory gen-seqdiag; \
 	 else echo "WARNING: SEQDIAG_PDF=$(SEQDIAG_PDF) が無いので docs/references/seqdiag/ は作り直さない(make gen-seqdiag SEQDIAG_PDF=<PDF>)" >&2; fi
 	@./scripts/gen-db-schema.sh > docs/generated/db-schema.md
@@ -105,6 +105,13 @@ gen-classdiag:
 	   java -Djava.awt.headless=true -jar "$(PLANTUML_JAR)" -tsvg -charset UTF-8 -o ../../generated/classdiag docs/design-docs/classdiag/*.puml \
 	   && echo "docs/generated/classdiag/*.svg を再生成した"; \
 	 else echo "WARNING: PLANTUML_JAR=$(PLANTUML_JAR) が無いのでクラス図を描かない。docs/design-docs/classdiag/README.md を見て入れる" >&2; fi
+
+# ER 図の PlantUML 版(試し)。正は docs/design-docs/er-diagram.md
+gen-erdiag:
+	@if [ -f "$(PLANTUML_JAR)" ]; then \
+	   java -Djava.awt.headless=true -jar "$(PLANTUML_JAR)" -tsvg -charset UTF-8 -o ../../generated/erdiag docs/design-docs/erdiag/*.puml \
+	   && echo "docs/generated/erdiag/*.svg を再生成した"; \
+	 else echo "WARNING: PLANTUML_JAR=$(PLANTUML_JAR) が無いので ER 図の PlantUML 版を描かない。docs/design-docs/classdiag/README.md を見て入れる" >&2; fi
 
 gen-seqdiag:
 	@[ -f "$(SEQDIAG_PDF)" ] || { echo "SEQDIAG_PDF=$(SEQDIAG_PDF) が無い。make gen-seqdiag SEQDIAG_PDF=<PDF>" >&2; exit 1; }
