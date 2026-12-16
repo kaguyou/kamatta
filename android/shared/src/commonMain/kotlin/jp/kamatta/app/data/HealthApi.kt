@@ -2,7 +2,6 @@ package jp.kamatta.app.data
 
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.serialization.kotlinx.json.json
@@ -17,7 +16,7 @@ class HealthApi(private val baseUrl: String, private val client: HttpClient = de
     suspend fun fetch(): Health = client.get("${baseUrl.trimEnd('/')}/health").body()
 
     companion object {
-        fun defaultClient(): HttpClient = HttpClient(OkHttp) {
+        fun defaultClient(): HttpClient = HttpClient(httpClientEngineFactory()) {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
         }
     }

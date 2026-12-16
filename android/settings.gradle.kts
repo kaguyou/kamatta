@@ -23,4 +23,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "kamatta"
-include(":app")
+include(":shared")
+include(":androidApp")
