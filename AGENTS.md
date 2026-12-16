@@ -21,7 +21,7 @@
 | `AGENTS.md` / `CLAUDE.md` | 目次と AI 向け指示 | 構造が変わったときのみ |
 | `ARCHITECTURE.md` | 全体の地図・依存の向き | 境界が変わったときのみ |
 | `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
-| `android/` | Kotlin のスマホアプリ(Compose Multiplatform に移行する。今は Android だけ: ADR-0032)。利用者向け 23 画面 | 通常の作業 |
+| `android/` | Kotlin のスマホアプリ(Compose Multiplatform に移行済み: ADR-0032・ADR-0057。`shared/`・`androidApp/`・`iosApp/`)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
 | `docs/design-docs/` | 設計文書、信条、ADR、クラス図(`classdiag/`)、ER 図(`er-diagram.md`)、日付つきのレビュー(`reviews/`) | ADR は追記のみ。書き換えてよいのは状態の行だけ(`make lint-repo` が見る) |
 | `docs/exec-plans/` | 実行計画(active / completed)。後でやること・決めていないことは Issue に書く(ADR-0055) | 作業ごとに更新 |
@@ -32,7 +32,7 @@
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
 | `.claude/` | 権限・フック・スキル・エージェント・コマンド | 手順を繰り返したら skill 化 |
-| `.github/` | CI(`make check`)、CD(`deploy.yml`)、@claude、PR の自動レビュー、週 1 の文書点検。マージは人 | 検査を足したとき |
+| `.github/` | CI(`make check`・`ios.yml`)、CD(`deploy.yml`)、@claude、PR の自動レビュー、週 1 の文書点検。マージは人 | 検査を足したとき |
 | `backend/Dockerfile` `compose.yaml` | 本番コンテナ(Cloud Run)とローカル DB(PostgreSQL 17)。本番 DB は Supabase(ADR-0005) | 構成が変わったとき |
 | `scripts/` | 検査・生成のスクリプト(一覧は README「構成」) | 機械で防ぐ検査を足すとき。README「構成」も直す |
 

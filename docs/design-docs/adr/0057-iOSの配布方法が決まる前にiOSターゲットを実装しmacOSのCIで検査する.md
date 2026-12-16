@@ -27,4 +27,4 @@ ADR-0032 でスマホアプリを Kotlin Multiplatform + Compose Multiplatform �
 ## 結果・影響
 - 良くなること: これから実装する 23 画面を最初から `shared/src/commonMain` に書ける。iOS ビルドの破綻を PR の CI で検知できる
 - 悪くなること・注意点: プライベートリポジトリでは macOS ランナーの実行時間が 10 倍消費される(paths フィルターで `android/**` 変更時のみ実行して抑える)。実機配布の手段は引き続き未解決(Issue #59)
-- 変わるファイル・文書: `docs/design-docs/adr/0032-*.md`(状態のみ)、`docs/design-docs/index.md`、`docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md`、`android/`(`shared/`・`androidApp/`・`iosApp/` への再構成)、`.github/workflows/ios.yml`、`Makefile`、`AGENTS.md`、`ARCHITECTURE.md`、`android/AGENTS.md`、`README.md`
+- 変わるファイル・文書: `docs/design-docs/adr/0032-*.md`(状態のみ)、`docs/design-docs/index.md`、`docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md`、`android/`(`shared/`・`androidApp/`・`iosApp/` への再構成、`android/AGENTS.md`・`android/CLAUDE.md`)、`.github/workflows/ios.yml`、`Makefile`、`AGENTS.md`、`ARCHITECTURE.md`、`README.md`
