@@ -18,6 +18,7 @@
 2026-12-16 に、管理者の権限をなくした(ADR-0049。管理者に上下は無く、追加・停止は管理操作権限申請の承認で守る)。
 同じ日に、ユーザーの利用停止(ユーザー状態・停止理由・停止日時)を `ユーザー` から `Googleアカウント` に移した(ADR-0050。停止は人への処分なので、作り直した世代にも続く)。
 同じ日に、管理者操作ログの 対象(文字)を 対象ID(INT・空は不可)に変え、管理者操作種別を 1〜13 に決めた(ADR-0051)。
+2026-12-17 に、ほかから分かる列・使い道の無い列(サークル・部活・プロフィールの削除フラグと削除日時・通知種別設定のオン・承認数)を消し、公開フラグを下書きフラグに変え、アンケート投票の主キーを ユーザーID + 投稿ID にした(ADR-0052)。
 実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
 
 ## この版で入れた決定
@@ -51,6 +52,8 @@
 | ADR-0048 物理名を論理名に合わせる | `name` → `building_name`・`facility_name` など、`status` → `user_status`・`participation_status` など、32 列の物理名に表の名前を付けた。一覧は ADR-0048 |
 | ADR-0047 どちらか片方を指す表を分ける | `いいね` → `投稿いいね`・`イベントいいね`、`共有` → `投稿共有`・`イベント共有`、`公開先` → `投稿公開先`・`イベント公開先`、`写真・動画` → `投稿の写真・動画`・`ダイレクトメッセージの写真・動画`。いいねID・共有ID・公開先ID・ファイルID をなくし、親のキーを使った複合キーにした。「どちらか片方」の CHECK はなくなった |
 | 施設の意味(product-specs/施設.md、#113、先生のレビュー) | 名前は変えず、`施設` の表に「部屋・屋外の場所・共有施設を入れる、建物 → 階 → 施設 の順」という説明を足した。列は変えない |
+| ADR-0053 通報は 6 表のまま | 表・列は変えない。共通の `通報` と対象ごとの 5 表に分ける理由を ADR に書いた(#115) |
+| ADR-0052 使わない列をなくす | `プロフィール` の サークル・部活・削除フラグ・削除日時、`通知種別設定` の オン、`管理操作権限申請` の 承認数 を削除。`投稿` の 公開フラグ を 下書きフラグ に変えた(真偽は逆)。`アンケート投票` の主キーから 選択肢表示順 を外した(1 人 1 票) |
 | ADR-0050 利用停止を人に持たせる | `ユーザー` の ユーザー状態・停止理由・停止日時 を `Googleアカウント` に移した。停止は人(Googleアカウント)への処分で、アカウントを削除して作り直しても(次の世代でも)続く。削除フラグ・削除日時 は世代ごとのことなので `ユーザー` に残す |
 | ADR-0049 管理者の権限をなくす | `管理者.権限`(1=全権限、2=閲覧のみ)を削除。権限で止める画面・処理が無く、管理者の追加・停止は 2 名の承認(sd33)で守っているため。管理者どうしに上下は無い |
 | ADR-0046 ユーザーと管理者の表 | 先生のレビュー(2 表なのは方針があるのか)を受けて、2 表のままにする理由(やることが違う・外部キーで守れる・権限を分ける)を ADR に書いた。共通部分が Googleアカウント 表にまとめてあることは 管理者 の表の説明に書いた。班で合意。表は変えない |
@@ -124,7 +127,6 @@ erDiagram
         VARCHAR(500) request_reason "申請理由"
         TIMESTAMP requested_at "権限申請日時"
         INT request_status "ステータス"
-        INT approval_count "承認数"
     }
     request_approvals["申請承認記録"] {
         INT approver_id PK,FK "承認者ID"
@@ -141,15 +143,11 @@ erDiagram
         INT department_id FK "学科ID"
         VARCHAR(100) display_name "表示名"
         INT grade "学年"
-        VARCHAR(100) circle "サークル"
-        VARCHAR(100) club "部活"
         VARCHAR(200) bio "自己紹介"
         VARCHAR(500) icon_url "アイコン画像アドレス"
         VARCHAR(500) header_url "ヘッダー画像アドレス"
         INT following_count "フォロー数"
         INT follower_count "フォロワー数"
-        BOOLEAN is_deleted "削除フラグ"
-        TIMESTAMP deleted_at "削除日時"
     }
     user_notification_settings["相手別通知設定"] {
         INT target_user_id PK,FK "通知対象ユーザーID"
@@ -159,7 +157,6 @@ erDiagram
     notification_type_settings["通知種別設定"] {
         INT user_id PK,FK "ユーザーID"
         INT notification_kind PK "通知種別"
-        BOOLEAN is_on "オン"
     }
     follows["フォロー"] {
         INT followee_id PK,FK "フォローされる人ID"
@@ -224,7 +221,7 @@ erDiagram
         INT like_count "いいね数"
         INT share_count "共有数"
         INT visibility "公開範囲"
-        BOOLEAN is_published "公開フラグ"
+        BOOLEAN is_draft "下書きフラグ"
         BOOLEAN is_pinned "固定フラグ"
         VARCHAR(255) post_place "投稿場所"
         BOOLEAN is_deleted "削除フラグ"
@@ -250,7 +247,7 @@ erDiagram
     poll_votes["アンケート投票"] {
         INT user_id PK,FK "ユーザーID"
         INT post_id PK,FK "投稿ID"
-        INT sort_order PK,FK "選択肢表示順"
+        INT sort_order FK "選択肢表示順"
         TIMESTAMP voted_at "投票日時"
         BOOLEAN is_deleted "削除フラグ"
         TIMESTAMP deleted_at "削除日時"
@@ -434,7 +431,7 @@ erDiagram
     posts |o..o{ posts : ""
     posts ||--o{ post_media_files : ""
     posts ||--o{ poll_options : ""
-    poll_options ||--o{ poll_votes : ""
+    poll_options ||..o{ poll_votes : ""
     users ||--o{ poll_votes : ""
     direct_messages ||--o{ direct_message_media_files : ""
     users ||--o{ post_likes : ""
@@ -500,7 +497,7 @@ erDiagram
 |---|---|---|
 | ユーザー ― プロフィール | `\|\|--\|\|` | ユーザー はアカウントの情報(世代・区分・削除など)、プロフィール は画面に出す情報(表示名・学科・学年など)を持つ |
 | Googleアカウント ― 管理者 | `\|o..o\|` | 管理者は、まだ Google でログインしていなければ Googleアカウント とつながらない(0 か 1 つ)。Googleアカウント の多くは学生のもので、管理者とはつながらない(ADR-0046) |
-| 通報 ― 投稿通報・イベント通報・ユーザー通報・質問通報・ダイレクトメッセージ通報 | `\|\|--o\|` | 共通の部分(通報者・理由・状態など)を親の 通報 に、対象ごとの部分を子に持つ。子の主キーは親の通報ID と同じ。1 件の通報が子のどれか 1 つだけを持つかは、まだ DB で守っていない(ADR-0034 で未決定) |
+| 通報 ― 投稿通報・イベント通報・ユーザー通報・質問通報・ダイレクトメッセージ通報 | `\|\|--o\|` | 共通の部分(通報者・理由・状態など)を親の 通報 に、対象ごとの部分を子に持つ。子の主キーは親の通報ID と同じ。分ける理由は ADR-0053。1 件の通報が子のどれか 1 つだけを持つかは、まだ DB で守っていない(ADR-0034 で未決定) |
 
 建物 → 階 は 1 対多だが、建物には階が必ず 1 つ以上あるので、記号が `\|\|--\|{`(1 個以上)になっている。
 
@@ -515,7 +512,7 @@ erDiagram
 | ユーザー × イベント | イベントいいね | ユーザーID + イベントID |
 | ユーザー × イベント | イベント共有 | ユーザーID + イベントID |
 | ユーザー × イベント | イベント参加 | ユーザーID + イベントID |
-| ユーザー × アンケート選択肢 | アンケート投票 | ユーザーID + 投稿ID + 選択肢表示順(投稿ID + 選択肢表示順 で アンケート選択肢 を指す) |
+| ユーザー × アンケート選択肢 | アンケート投票 | ユーザーID + 投稿ID(1 人 1 票なので、選択肢表示順 は主キーに入れない。投稿ID + 選択肢表示順 で アンケート選択肢 を指す。ADR-0052) |
 | ユーザー × 施設 | 混雑度状況 | 施設ID + ユーザーID |
 | 投稿 × 所属学科 | 投稿公開先 | 投稿ID + 学科ID |
 | イベント × 所属学科 | イベント公開先 | イベントID + 学科ID |
@@ -609,9 +606,9 @@ erDiagram
 | 申請理由 | `request_reason` | VARCHAR(500) | 不可 |  |
 | 権限申請日時 | `requested_at` | TIMESTAMP | 不可 |  |
 | ステータス | `request_status` | INT | 不可 |  |
-| 承認数 | `approval_count` | INT | 不可 |  |
 
 ### 申請承認記録(`request_approvals`)
+承認数は、この表の行を数える(ADR-0052)。
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | 承認者ID | `approver_id` | INT | 不可 | PK FK→管理者 |
@@ -626,21 +623,18 @@ erDiagram
 | 学科 | `department_name` | VARCHAR(100) | 不可 |  |
 
 ### プロフィール(`profiles`)
+削除したかどうかは `ユーザー` の削除フラグで見る(ADR-0052)。
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
 | 学科ID | `department_id` | INT | 可 | FK→所属学科 |
 | 表示名 | `display_name` | VARCHAR(100) | 不可 |  |
 | 学年 | `grade` | INT | 可 |  |
-| サークル | `circle` | VARCHAR(100) | 可 |  |
-| 部活 | `club` | VARCHAR(100) | 可 |  |
 | 自己紹介 | `bio` | VARCHAR(200) | 可 |  |
 | アイコン画像アドレス | `icon_url` | VARCHAR(500) | 可 |  |
 | ヘッダー画像アドレス | `header_url` | VARCHAR(500) | 可 |  |
 | フォロー数 | `following_count` | INT | 不可 |  |
 | フォロワー数 | `follower_count` | INT | 不可 |  |
-| 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
-| 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
 
 ### 相手別通知設定(`user_notification_settings`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -650,11 +644,11 @@ erDiagram
 | 設定登録日時 | `created_at` | TIMESTAMP | 不可 |  |
 
 ### 通知種別設定(`notification_type_settings`)
+オフにした種別だけ行を作る。行があればオフ、無ければオン(ADR-0019・ADR-0052)。
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
 | 通知種別 | `notification_kind` | INT | 不可 | PK |
-| オン | `is_on` | BOOLEAN | 不可 |  |
 
 ### フォロー(`follows`)
 | 論理名 | 物理名 | 型 | NULL | キー |
@@ -734,7 +728,7 @@ erDiagram
 | いいね数 | `like_count` | INT | 不可 |  |
 | 共有数 | `share_count` | INT | 不可 |  |
 | 公開範囲 | `visibility` | INT | 不可 |  |
-| 公開フラグ | `is_published` | BOOLEAN | 不可 |  |
+| 下書きフラグ | `is_draft` | BOOLEAN | 不可 |  |
 | 固定フラグ | `is_pinned` | BOOLEAN | 不可 |  |
 | 投稿場所 | `post_place` | VARCHAR(255) | 可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
@@ -770,7 +764,7 @@ erDiagram
 |---|---|---|---|---|
 | ユーザーID | `user_id` | INT | 不可 | PK FK→ユーザー |
 | 投稿ID | `post_id` | INT | 不可 | PK FK→アンケート選択肢 |
-| 選択肢表示順 | `sort_order` | INT | 不可 | PK FK→アンケート選択肢 |
+| 選択肢表示順 | `sort_order` | INT | 不可 | FK→アンケート選択肢 |
 | 投票日時 | `voted_at` | TIMESTAMP | 不可 |  |
 | 削除フラグ | `is_deleted` | BOOLEAN | 不可 |  |
 | 削除日時 | `deleted_at` | TIMESTAMP | 可 |  |
@@ -987,7 +981,7 @@ erDiagram
 | 表 | 制約名 | 列 |
 |---|---|---|
 | ユーザー | `ak_users_google_account_generation` | GoogleアカウントID・世代番号 |
-| アンケート投票 | `ak_poll_votes_post_user` | 投稿ID・ユーザーID |
+| アンケート投票 | (主キー) | ユーザーID・投稿ID |
 | 通知種別設定 | (主キー) | ユーザーID・通知種別 |
 | 管理者 | `ak_admins_email` | 管理者メールアドレス |
 | 管理者 | `ak_admins_google_account` | GoogleアカウントID(空の行どうしは重複にしない) |
@@ -1026,7 +1020,6 @@ erDiagram
 | 投稿の写真・動画・ダイレクトメッセージの写真・動画 | ファイル種類 | 1=写真、2=動画 | product-specs/投稿とDM.md |
 | 投稿の写真・動画・ダイレクトメッセージの写真・動画 | ファイル表示順 | 1〜4(動画は 1 だけ) | 同上 |
 | プロフィール | 学年 | 1 以上(教職員と、まだ選んでいない人は空) | product-specs/アカウントと設定.md |
-| 管理操作権限申請 | 承認数 | 0 以上 | 件数は負にならない |
 
 ## 行の制約(CHECK)
 1 行の中で、列どうしの組み合わせを制限する(ADR-0034)。

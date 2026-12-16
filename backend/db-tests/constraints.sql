@@ -47,7 +47,7 @@ INSERT INTO departments (department_id, college, department_name) OVERRIDING SYS
   (1, 'IT カレッジ', '情報処理科'), (2, 'IT カレッジ', 'ゲーム制作科');
 INSERT INTO profiles (user_id, display_name, department_id, grade) VALUES (1, '学生1', 1, 1);
 INSERT INTO user_notification_settings (target_user_id, setter_id, created_at) VALUES (2, 1, '2026-12-01 10:00+09');
-INSERT INTO notification_type_settings (user_id, notification_kind, is_on) VALUES (1, 1, true);
+INSERT INTO notification_type_settings (user_id, notification_kind) VALUES (1, 1);  -- 行がある = いいねの通知はオフ
 INSERT INTO search_histories (user_id, keyword, searched_at) VALUES (1, '学園祭', '2026-12-01 10:00+09');
 INSERT INTO buildings (building_id, building_name, map_position) OVERRIDING SYSTEM VALUE VALUES (1, '1 号館', 'A1');
 INSERT INTO floors (building_id, floor_number) VALUES (1, 1), (1, 2);
@@ -59,10 +59,10 @@ INSERT INTO direct_messages (direct_message_id, direct_message_room_id, sender_i
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, 'こんにちは', '2026-12-01 10:00+09');
 INSERT INTO user_schedules (schedule_id, user_id, schedule_title, category, starts_at, ends_at, all_day)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, '授業', 1, '2026-12-01 10:00+09', '2026-12-01 11:00+09', false);
-INSERT INTO posts (post_id, author_id, post_body, posted_at, visibility, is_published, is_pinned)
+INSERT INTO posts (post_id, author_id, post_body, posted_at, visibility, is_draft, is_pinned)
   OVERRIDING SYSTEM VALUE VALUES
-  (1, 1, 'アンケートです', '2026-12-01 10:00+09', 1, true, false),
-  (2, 2, '学科だけに公開', '2026-12-01 10:00+09', 2, true, false);
+  (1, 1, 'アンケートです', '2026-12-01 10:00+09', 1, false, false),
+  (2, 2, '学科だけに公開', '2026-12-01 10:00+09', 2, false, false);
 INSERT INTO poll_options (post_id, sort_order, option_text) VALUES (1, 1, 'はい'), (1, 2, 'いいえ');
 INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES (1, 1, 1, '2026-12-01 10:00+09');
 INSERT INTO events (event_id, organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at,
@@ -160,8 +160,9 @@ SELECT pg_temp.expect_violation('ak_buildings_name', $q$INSERT INTO buildings (b
 SELECT pg_temp.expect_violation('ak_departments_name', $q$UPDATE departments SET department_name = '情報処理科' WHERE department_id = 2$q$);
 SELECT pg_temp.expect_violation('ak_direct_message_rooms_members', $q$INSERT INTO direct_message_rooms (member1_id, member2_id, created_at) VALUES (1, 2, now())$q$);
 SELECT pg_temp.expect_violation('ak_facilities_floor_name', $q$INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind) VALUES (1, 1, '101 教室', 1)$q$);
-SELECT pg_temp.expect_violation('ak_poll_votes_post_user', $q$INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES (1, 1, 2, now())$q$);
 SELECT pg_temp.expect_violation('ak_users_google_account_generation', $q$INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at) VALUES ('g1', 1, 1, true, now())$q$);
+-- アンケート投票は 1 人 1 票(ADR-0052)。別の選択肢でも 2 票目は主キーで弾く
+SELECT pg_temp.expect_violation('poll_votes_pkey', $q$INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES (1, 1, 2, now())$q$);
 -- 親ごとに分けた表(ADR-0047)は、重複禁止を主キーが兼ねる。下の 4 で数える対象(CHECK・UNIQUE)ではないが、念のため確かめる
 SELECT pg_temp.expect_violation('post_likes_pkey', $q$INSERT INTO post_likes (user_id, post_id, liked_at) VALUES (1, 1, now())$q$);
 SELECT pg_temp.expect_violation('event_likes_pkey', $q$INSERT INTO event_likes (user_id, event_id, liked_at) VALUES (1, 1, now())$q$);
@@ -174,7 +175,6 @@ SELECT pg_temp.expect_violation('direct_message_media_files_pkey', $q$INSERT INT
 
 -- 管理者・権限申請・自動ログイン
 SELECT pg_temp.expect_violation('ck_admin_operation_logs_operation', $q$UPDATE admin_operation_logs SET operation = 14 WHERE log_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_approval_count', $q$UPDATE admin_operation_permission_requests SET approval_count = -1 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_operation', $q$UPDATE admin_operation_permission_requests SET requested_operation = 3 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_status', $q$UPDATE admin_operation_permission_requests SET request_status = 3 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_target', $q$UPDATE admin_operation_permission_requests SET requested_operation = 2 WHERE request_id = 1$q$);
@@ -189,7 +189,6 @@ SELECT pg_temp.expect_violation('ck_google_accounts_suspend', $q$UPDATE google_a
 SELECT pg_temp.expect_violation('ck_google_accounts_user_status', $q$UPDATE google_accounts SET user_status = 3 WHERE google_account_id = 'g1'$q$);
 SELECT pg_temp.expect_violation('ck_users_deleted', $q$UPDATE users SET is_deleted = true WHERE user_id = 1$q$);  -- 削除フラグだけ真
 SELECT pg_temp.expect_violation('ck_users_user_type', $q$UPDATE users SET user_type = 3 WHERE user_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_profiles_deleted', $q$UPDATE profiles SET deleted_at = now() WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_follower_count', $q$UPDATE profiles SET follower_count = -1 WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_following_count', $q$UPDATE profiles SET following_count = -1 WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_grade', $q$UPDATE profiles SET grade = 0 WHERE user_id = 1$q$);
