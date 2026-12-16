@@ -6,6 +6,7 @@
 |---|---|---|
 | db-schema.md | `make gen-docs` | マイグレーション / スキーマ定義 |
 | classdiag/*.svg | `make gen-classdiag`(gen-docs にも含まれる) | `docs/design-docs/classdiag/*.puml`(PlantUML) |
+| erdiag/er-diagram.svg(試し) | `make gen-erdiag`(gen-docs にも含まれる) | `docs/design-docs/erdiag/er-diagram.puml`(PlantUML) |
 
 生成コマンドは `Makefile` の `gen-docs` に集約する。生成物が古いと AI が誤った前提で動くので、
 スキーマや API を変えたら必ず再生成してコミットに含める。
