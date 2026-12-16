@@ -11,6 +11,7 @@ ALTER TABLE google_accounts
     ADD COLUMN suspended_at   TIMESTAMPTZ;
 
 -- 今の停止を写す: どれかの世代が停止中なら、その Googleアカウント を停止中にする(停止日時がいちばん新しい世代の理由と日時を使う)
+-- 2 世代とも停止中の人は、古いほうの停止理由と停止日時がここで消える。いつ誰が止めたかは管理者操作ログに残るので、それでよい
 UPDATE google_accounts g
    SET user_status = 2, suspend_reason = u.suspend_reason, suspended_at = u.suspended_at
   FROM (SELECT DISTINCT ON (google_account_id) google_account_id, suspend_reason, suspended_at
