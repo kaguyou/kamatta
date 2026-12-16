@@ -27,4 +27,4 @@
 ## 結果・影響
 - 良くなること: 台帳をめぐる衝突と、台帳の書き方への指摘がなくなる。決めていないことの議論は Issue、決定は ADR・product-specs と分かれる
 - 悪くなること: Issue はオフラインで読めない。残したことの一覧は GitHub の Issue の一覧で見る
-- 変わるファイル・文書: tech-debt-tracker.md、AGENTS.md §3・§4・§7・§8、CLAUDE.md、core-beliefs.md、docs/exec-plans/README.md、`.claude/skills/update-docs/SKILL.md`、`.github/pull_request_template.md`、claude-review.yml、doc-gardening.yml、dependabot.yml、README.md、android/AGENTS.md、product-specs(index・アカウントと設定・イベント・予定・管理者・通知)、計画「iOS 対応のため Compose Multiplatform へ移行する」、docs/runbooks/windows.md、ADR-0000、ADR-0038 の状態の行、`scripts/lint-repo.sh`
+- 変わるファイル・文書: tech-debt-tracker.md、AGENTS.md §3・§4・§7・§8、CLAUDE.md、core-beliefs.md、docs/exec-plans/README.md、`.claude/skills/update-docs/SKILL.md`、`.github/pull_request_template.md`、claude-review.yml(#129)、doc-gardening.yml、dependabot.yml、README.md、android/AGENTS.md、product-specs(index・アカウントと設定・イベント・予定・管理者・通知)、計画「iOS 対応のため Compose Multiplatform へ移行する」、docs/runbooks/windows.md、ADR-0000、ADR-0038 の状態の行、`scripts/lint-repo.sh`
