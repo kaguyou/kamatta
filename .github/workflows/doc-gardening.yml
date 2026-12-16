@@ -51,11 +51,13 @@ jobs:
             2. docs/exec-plans/active/ に、実は終わっている計画がないか(終わっていれば completed/ へ移す)
             3. 開いている Issue(gh issue list)の項目のうち、もう ADR・product-specs・コードで済んでいるものがないか
                (あれば PR の本文に Issue 番号と根拠を書く。Issue は閉じない。ADR-0055)
-            4. AGENTS.md §9「過去の失敗」の中に、lint・テスト・scripts/ の検査にできるものがないか(あれば提案だけ)
+            4. AGENTS.md §9「過去の失敗」(ADR-0056): 日付が 2 つ以上あるのに検査になっていない行があれば、機械にする案を PR の本文に書く。
+               この 1 週間にマージされた PR(gh pr list --state merged)の自動レビューのまとめ(gh pr view --comments)に
+               【失敗ログ】の指摘があり、§9 に無ければ足す(同じ型の行があれば、その行に日付と PR を足す)
             5. docs/QUALITY_SCORE.md の「文書の鮮度」の行を更新する
 
             docs/generated/ は手で触らない。コードの挙動は変えない。
             直すものがあれば docs/gardening-YYYY-MM-DD ブランチで 1 つの PR にまとめる。PR の本文に、何が食い違っていたかを書く。
             直すものがなければ何もしない。
           claude_args: |
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr create:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(make:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr create:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(make:*)"
