@@ -1,0 +1,496 @@
+@startuml er-diagram
+' ER 図を PlantUML で描いたもの(試し)。正は ../er-diagram.md。表の意味・制約・番号の一覧もそちらにある。
+' 表や列を変えるときは er-diagram.md を先に直し、残すならこの図も合わせる。
+' 描き直す: java -Djava.awt.headless=true -jar ~/.local/share/plantuml/plantuml.jar -tsvg -charset UTF-8 -o ../../generated/erdiag docs/design-docs/erdiag/er-diagram.puml
+title ER 図(PlantUML 版・試し。44 表)
+' 配置は ELK。graphviz の既定だと、ユーザーに集まる線が枠の 1 点から出て重なる(classdiag/entities.puml と同じ)
+!pragma layout elk
+hide circle
+hide stereotype
+hide empty methods
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #555555
+skinparam class {
+  BorderColor #666666
+  HeaderFontStyle bold
+}
+' 線が多く集まる表は枠を広げ、線の間を空ける(印は図に出さない)
+skinparam minClassWidth<<hub>> 900
+skinparam minClassWidth<<mid>> 420
+
+' === アカウント・管理 ===
+entity "**Googleアカウント**\ngoogle_accounts" as google_accounts #E3F2FD {
+  * GoogleアカウントID : VARCHAR(255) **PK**
+  --
+  * Googleメールアドレス : VARCHAR(255)
+  * ユーザー状態 : INT
+  停止理由 : VARCHAR(500)
+  停止日時 : TIMESTAMP
+}
+entity "**ユーザー**\nusers" as users <<hub>> #E3F2FD {
+  * ユーザーID : INT **PK**
+  --
+  * GoogleアカウントID : VARCHAR(255) **FK**
+  * 世代番号 : INT
+  * 区分 : INT
+  学籍番号 : VARCHAR(20)
+  * 通知オン : BOOLEAN
+  * ユーザー登録日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**管理者**\nadmins" as admins <<mid>> #E3F2FD {
+  * 管理者ID : INT **PK**
+  --
+  GoogleアカウントID : VARCHAR(255) **FK**
+  * 管理者メールアドレス : VARCHAR(255)
+  * 名前 : VARCHAR(100)
+  画像アドレス : VARCHAR(500)
+  * 管理者状態 : INT
+  * 管理者登録日時 : TIMESTAMP
+  最終ログイン日時 : TIMESTAMP
+}
+entity "**自動ログイントークン**\nauto_login_tokens" as auto_login_tokens #E3F2FD {
+  * トークンのハッシュ : CHAR(64) **PK**
+  --
+  ユーザーID : INT **FK**
+  管理者ID : INT **FK**
+  * ログイン日時 : TIMESTAMP
+  * 有効期限 : TIMESTAMP
+}
+entity "**ユーザー操作ログ**\nuser_operation_logs" as user_operation_logs #E3F2FD {
+  * ユーザー操作ログID : INT **PK**
+  --
+  * ユーザーID : INT **FK**
+  * ユーザー操作日時 : TIMESTAMP
+  * ユーザー操作種別 : INT
+  ユーザー操作内容 : VARCHAR(2000)
+}
+entity "**管理者操作ログ**\nadmin_operation_logs" as admin_operation_logs #E3F2FD {
+  * 管理者操作ログID : INT **PK**
+  --
+  * 管理者ID : INT **FK**
+  * 管理者操作日時 : TIMESTAMP
+  * 管理者操作種別 : INT
+  * 対象ID : INT
+  管理者操作内容 : VARCHAR(2000)
+}
+entity "**管理操作権限申請**\nadmin_operation_permission_requests" as admin_operation_permission_requests #E3F2FD {
+  * 申請ID : INT **PK**
+  --
+  * 申請者ID : INT **FK**
+  対象管理者ID : INT **FK**
+  * 申請操作種別 : INT
+  * 対象の内容 : VARCHAR(500)
+  * 申請理由 : VARCHAR(500)
+  * 権限申請日時 : TIMESTAMP
+  * ステータス : INT
+}
+entity "**申請承認記録**\nrequest_approvals" as request_approvals #E3F2FD {
+  * 承認者ID : INT **PK, FK**
+  * 申請ID : INT **PK, FK**
+  --
+  * 承認日時 : TIMESTAMP
+}
+entity "**所属学科**\ndepartments" as departments #E3F2FD {
+  * 学科ID : INT **PK**
+  --
+  * カレッジ : VARCHAR(100)
+  * 学科 : VARCHAR(100)
+}
+entity "**プロフィール**\nprofiles" as profiles #E3F2FD {
+  * ユーザーID : INT **PK, FK**
+  --
+  学科ID : INT **FK**
+  * 表示名 : VARCHAR(100)
+  学年 : INT
+  自己紹介 : VARCHAR(200)
+  アイコン画像アドレス : VARCHAR(500)
+  ヘッダー画像アドレス : VARCHAR(500)
+  * フォロー数 : INT
+  * フォロワー数 : INT
+}
+
+' === つながり・通知・個人の記録 ===
+entity "**フォロー**\nfollows" as follows #F3E5F5 {
+  * フォローされる人ID : INT **PK, FK**
+  * フォローする人ID : INT **PK, FK**
+  --
+  * フォロー日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**相手別通知設定**\nuser_notification_settings" as user_notification_settings #F3E5F5 {
+  * 通知対象ユーザーID : INT **PK, FK**
+  * 設定した人ID : INT **PK, FK**
+  --
+  * 設定登録日時 : TIMESTAMP
+}
+entity "**通知種別設定**\nnotification_type_settings" as notification_type_settings #F3E5F5 {
+  * ユーザーID : INT **PK, FK**
+  * 通知種別 : INT **PK**
+}
+entity "**通知**\nnotifications" as notifications #F3E5F5 {
+  * 通知ID : INT **PK**
+  --
+  * 宛先ユーザーID : INT **FK**
+  起こした人ID : INT **FK**
+  投稿ID : INT **FK**
+  イベントID : INT **FK**
+  * 通知種類 : INT
+  * 通知内容 : VARCHAR(500)
+  * 通知既読 : BOOLEAN
+  * 発生日時 : TIMESTAMP
+}
+entity "**検索履歴**\nsearch_histories" as search_histories #F3E5F5 {
+  * ユーザーID : INT **PK, FK**
+  * キーワード : VARCHAR(255) **PK**
+  --
+  * 検索日時 : TIMESTAMP
+}
+entity "**ユーザー予定**\nuser_schedules" as user_schedules #F3E5F5 {
+  * 予定ID : INT **PK**
+  --
+  * ユーザーID : INT **FK**
+  * タイトル : VARCHAR(255)
+  * カテゴリ : INT
+  * 開始日時 : TIMESTAMP
+  * 終了日時 : TIMESTAMP
+  * 終日 : BOOLEAN
+  予定場所 : VARCHAR(255)
+  メモ : VARCHAR(200)
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+
+' === ダイレクトメッセージ ===
+entity "**ダイレクトメッセージルーム**\ndirect_message_rooms" as direct_message_rooms #B2DFDB {
+  * ダイレクトメッセージルームID : INT **PK**
+  --
+  * 参加者1ID : INT **FK**
+  * 参加者2ID : INT **FK**
+  * 作成日時 : TIMESTAMP
+  最新メッセージ日時 : TIMESTAMP
+}
+entity "**ダイレクトメッセージ**\ndirect_messages" as direct_messages #B2DFDB {
+  * ダイレクトメッセージID : INT **PK**
+  --
+  * ダイレクトメッセージルームID : INT **FK**
+  * 送信者ID : INT **FK**
+  メッセージ本文 : VARCHAR(300)
+  * 送信日時 : TIMESTAMP
+  * メッセージ既読 : BOOLEAN
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**ダイレクトメッセージの写真・動画**\ndirect_message_media_files" as direct_message_media_files #B2DFDB {
+  * ダイレクトメッセージID : INT **PK, FK**
+  * ファイル表示順 : INT **PK**
+  --
+  * ファイル種類 : INT
+  * ファイルアドレス : VARCHAR(500)
+}
+
+' === 投稿 ===
+entity "**投稿**\nposts" as posts <<mid>> #E8F5E9 {
+  * 投稿ID : INT **PK**
+  --
+  * 投稿者ID : INT **FK**
+  返信先投稿ID : INT **FK**
+  * 投稿本文 : VARCHAR(300)
+  * 投稿日時 : TIMESTAMP
+  更新日時 : TIMESTAMP
+  * いいね数 : INT
+  * 共有数 : INT
+  * 公開範囲 : INT
+  * 下書きフラグ : BOOLEAN
+  * 固定フラグ : BOOLEAN
+  投稿場所 : VARCHAR(255)
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**投稿の写真・動画**\npost_media_files" as post_media_files #E8F5E9 {
+  * 投稿ID : INT **PK, FK**
+  * ファイル表示順 : INT **PK**
+  --
+  * ファイル種類 : INT
+  * ファイルアドレス : VARCHAR(500)
+}
+entity "**アンケート選択肢**\npoll_options" as poll_options #E8F5E9 {
+  * 投稿ID : INT **PK, FK**
+  * 選択肢表示順 : INT **PK**
+  --
+  * 選択肢 : VARCHAR(30)
+}
+entity "**アンケート投票**\npoll_votes" as poll_votes #E8F5E9 {
+  * ユーザーID : INT **PK, FK**
+  * 投稿ID : INT **PK, FK**
+  --
+  * 選択肢表示順 : INT **FK**
+  * 投票日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**投稿いいね**\npost_likes" as post_likes #E8F5E9 {
+  * ユーザーID : INT **PK, FK**
+  * 投稿ID : INT **PK, FK**
+  --
+  * いいね日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**投稿共有**\npost_shares" as post_shares #E8F5E9 {
+  * ユーザーID : INT **PK, FK**
+  * 投稿ID : INT **PK, FK**
+  --
+  * 共有日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**投稿公開先**\npost_visibility_targets" as post_visibility_targets #E8F5E9 {
+  * 投稿ID : INT **PK, FK**
+  * 学科ID : INT **PK, FK**
+}
+
+' === イベント ===
+entity "**イベント**\nevents" as events <<mid>> #FFF3E0 {
+  * イベントID : INT **PK**
+  --
+  * 主催者ID : INT **FK**
+  施設ID : INT **FK**
+  * イベント名 : VARCHAR(255)
+  * 主催者の表示名 : VARCHAR(100)
+  カバー画像アドレス : VARCHAR(500)
+  * 開始日時 : TIMESTAMP
+  * 終了日時 : TIMESTAMP
+  開場時刻 : TIMESTAMP
+  * 開催形式 : INT
+  開催場所 : VARCHAR(500)
+  * 公開範囲 : INT
+  * 人数制限 : BOOLEAN
+  定員 : INT
+  申込締切 : TIMESTAMP
+  説明 : VARCHAR(800)
+  * イベント状態 : INT
+  中止理由 : VARCHAR(500)
+  中止日時 : TIMESTAMP
+  * いいね数 : INT
+  * 共有数 : INT
+  * 投稿日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**イベント参加**\nevent_participations" as event_participations #FFF3E0 {
+  * ユーザーID : INT **PK, FK**
+  * イベントID : INT **PK, FK**
+  --
+  * 参加状態 : INT
+  * 参加申請日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**イベントお知らせ**\nevent_announcements" as event_announcements #FFF3E0 {
+  * お知らせID : INT **PK**
+  --
+  * イベントID : INT **FK**
+  * 投稿者ID : INT **FK**
+  * お知らせ本文 : VARCHAR(300)
+  * 投稿日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**イベント質問**\nevent_questions" as event_questions #FFF3E0 {
+  * 質問ID : INT **PK**
+  --
+  * イベントID : INT **FK**
+  * 投稿者ID : INT **FK**
+  返信先質問ID : INT **FK**
+  * 質問本文 : VARCHAR(300)
+  * 投稿日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**イベントいいね**\nevent_likes" as event_likes #FFF3E0 {
+  * ユーザーID : INT **PK, FK**
+  * イベントID : INT **PK, FK**
+  --
+  * いいね日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**イベント共有**\nevent_shares" as event_shares #FFF3E0 {
+  * ユーザーID : INT **PK, FK**
+  * イベントID : INT **PK, FK**
+  --
+  * 共有日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**イベント公開先**\nevent_visibility_targets" as event_visibility_targets #FFF3E0 {
+  * イベントID : INT **PK, FK**
+  * 学科ID : INT **PK, FK**
+}
+
+' === 施設 ===
+entity "**建物**\nbuildings" as buildings #FFFDE7 {
+  * 建物ID : INT **PK**
+  --
+  * 建物名 : VARCHAR(100)
+  * マップ上の位置 : VARCHAR(100)
+}
+entity "**階**\nfloors" as floors #FFFDE7 {
+  * 建物ID : INT **PK, FK**
+  * 階数 : INT **PK**
+}
+entity "**施設**\nfacilities" as facilities #FFFDE7 {
+  * 施設ID : INT **PK**
+  --
+  建物ID : INT **FK**
+  階数 : INT **FK**
+  * 施設名 : VARCHAR(100)
+  * 施設種類 : INT
+}
+entity "**施設利用予定**\nfacility_use_plans" as facility_use_plans #FFFDE7 {
+  * 施設利用予定ID : INT **PK**
+  --
+  * 投稿者ID : INT **FK**
+  * 施設ID : INT **FK**
+  * 開始日時 : TIMESTAMP
+  * 終了日時 : TIMESTAMP
+  * ひとこと : VARCHAR(50)
+  * 投稿日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+entity "**混雑度状況**\ncongestion_statuses" as congestion_statuses #FFFDE7 {
+  * 施設ID : INT **PK, FK**
+  * ユーザーID : INT **PK, FK**
+  --
+  * 混雑度 : INT
+  * 選択日時 : TIMESTAMP
+  * 削除フラグ : BOOLEAN
+  削除日時 : TIMESTAMP
+}
+
+' === 通報 ===
+entity "**通報**\nreports" as reports <<mid>> #FFEBEE {
+  * 通報ID : INT **PK**
+  --
+  * 通報者ID : INT **FK**
+  * 通報理由 : INT
+  詳細 : VARCHAR(500)
+  * 通報日時 : TIMESTAMP
+  * 処理状況 : INT
+  対応内容 : VARCHAR(500)
+}
+entity "**投稿通報**\npost_reports" as post_reports #FFEBEE {
+  * 通報ID : INT **PK, FK**
+  --
+  * 投稿ID : INT **FK**
+}
+entity "**イベント通報**\nevent_reports" as event_reports #FFEBEE {
+  * 通報ID : INT **PK, FK**
+  --
+  * イベントID : INT **FK**
+}
+entity "**ユーザー通報**\nuser_reports" as user_reports #FFEBEE {
+  * 通報ID : INT **PK, FK**
+  --
+  * 通報されたユーザーID : INT **FK**
+}
+entity "**質問通報**\nquestion_reports" as question_reports #FFEBEE {
+  * 通報ID : INT **PK, FK**
+  --
+  * 質問ID : INT **FK**
+}
+entity "**ダイレクトメッセージ通報**\ndirect_message_reports" as direct_message_reports #FFEBEE {
+  * 通報ID : INT **PK, FK**
+  --
+  * ダイレクトメッセージID : INT **FK**
+}
+
+' === 関係(実線 = 親のキーが子の主キーに入る、点線 = 子のふつうの列) ===
+google_accounts ||..o{ users
+google_accounts |o..o| admins
+users |o..o{ auto_login_tokens
+admins |o..o{ auto_login_tokens
+users ||..o{ user_operation_logs
+admins ||..o{ admin_operation_logs
+admins ||..o{ admin_operation_permission_requests
+admin_operation_permission_requests ||--o{ request_approvals
+admins ||--o{ request_approvals
+users ||--|| profiles
+departments |o..o{ profiles
+users ||--o{ user_notification_settings
+users ||--o{ notification_type_settings
+users ||--o{ follows
+users ||..o{ notifications
+posts |o..o{ notifications
+events |o..o{ notifications
+users ||--o{ search_histories
+users ||..o{ user_schedules
+users ||..o{ direct_message_rooms
+direct_message_rooms ||..o{ direct_messages
+users ||..o{ direct_messages
+users ||..o{ posts
+posts |o..o{ posts
+posts ||--o{ post_media_files
+posts ||--o{ poll_options
+poll_options ||..o{ poll_votes
+users ||--o{ poll_votes
+direct_messages ||--o{ direct_message_media_files
+users ||--o{ post_likes
+posts ||--o{ post_likes
+users ||--o{ event_likes
+events ||--o{ event_likes
+posts ||--o{ post_visibility_targets
+departments ||--o{ post_visibility_targets
+events ||--o{ event_visibility_targets
+departments ||--o{ event_visibility_targets
+users ||--o{ post_shares
+posts ||--o{ post_shares
+users ||--o{ event_shares
+events ||--o{ event_shares
+users ||..o{ reports
+posts ||..o{ post_reports
+events ||..o{ event_reports
+users ||..o{ user_reports
+event_questions ||..o{ question_reports
+direct_messages ||..o{ direct_message_reports
+users ||..o{ events
+facilities |o..o{ events
+events ||--o{ event_participations
+users ||--o{ event_participations
+events ||..o{ event_announcements
+users ||..o{ event_announcements
+events ||..o{ event_questions
+users ||..o{ event_questions
+event_questions |o..o{ event_questions
+users ||..o{ facility_use_plans
+facilities ||..o{ facility_use_plans
+users ||--o{ congestion_statuses
+facilities ||--o{ congestion_statuses
+buildings ||--|{ floors
+floors |o..o{ facilities
+reports ||--o| post_reports
+reports ||--o| event_reports
+reports ||--o| user_reports
+reports ||--o| question_reports
+reports ||--o| direct_message_reports
+
+legend top left
+  |= 色 |= まとまり |
+  |<#E3F2FD>     | アカウント・管理 |
+  |<#F3E5F5>     | つながり・通知・個人の記録 |
+  |<#B2DFDB>     | ダイレクトメッセージ |
+  |<#E8F5E9>     | 投稿 |
+  |<#FFF3E0>     | イベント |
+  |<#FFFDE7>     | 施設 |
+  |<#FFEBEE>     | 通報 |
+  * は空にできない列
+  横線より上は主キー
+  実線: 親のキーが子の主キーに入る
+  点線: 子のふつうの列
+end legend
+@enduml
