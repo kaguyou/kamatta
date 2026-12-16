@@ -2,7 +2,7 @@
 
 - 状態: 採用
 - 日付: 2026-12-17
-- 関係する計画: docs/exec-plans/active/2026-12-17-sd01ログインのbackend.md
+- 関係する計画: docs/exec-plans/completed/2026-12-17-sd01ログインのbackend.md
 
 ## 背景
 sd01 で backend が初めて DB につなぐ。これまでマイグレーションは、使い捨ての DB で検査する `make test-db`(psql で流す)にしか使っておらず、
