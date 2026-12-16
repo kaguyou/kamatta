@@ -227,7 +227,7 @@ SELECT pg_temp.expect_violation('ck_event_likes_deleted', $q$UPDATE event_likes 
 SELECT pg_temp.expect_violation('ck_post_shares_deleted', $q$UPDATE post_shares SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_event_shares_deleted', $q$UPDATE event_shares SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_reports_other_detail', $q$UPDATE reports SET report_reason = 7 WHERE report_id = 1$q$);  -- その他なのに詳細なし
-SELECT pg_temp.expect_violation('ck_reports_other_detail', $q$UPDATE reports SET report_reason = 7, report_detail = ' 　' WHERE report_id = 1$q$);  -- 空白だけ
+SELECT pg_temp.expect_violation('ck_reports_other_detail', $q$UPDATE reports SET report_reason = 7, report_detail = E' 　\t\r\n' WHERE report_id = 1$q$);  -- 空白と改行だけ
 SELECT pg_temp.expect_violation('ck_reports_reason', $q$UPDATE reports SET report_reason = 8 WHERE report_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_reports_status', $q$UPDATE reports SET report_status = 3 WHERE report_id = 1$q$);
 
