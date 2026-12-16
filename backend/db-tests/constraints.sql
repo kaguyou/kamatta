@@ -88,6 +88,7 @@ INSERT INTO event_shares (user_id, event_id, shared_at) VALUES (1, 1, '2026-12-0
 INSERT INTO reports (report_id, reporter_id, report_reason, reported_at, report_status) OVERRIDING SYSTEM VALUE VALUES
   (1, 1, 1, '2026-12-01 10:00+09', 1), (2, 1, 1, '2026-12-01 10:00+09', 1), (3, 1, 1, '2026-12-01 10:00+09', 1),
   (4, 1, 1, '2026-12-01 10:00+09', 1), (5, 1, 1, '2026-12-01 10:00+09', 1);
+UPDATE reports SET report_reason = 7, report_detail = '理由の詳細' WHERE report_id = 5;  -- その他は詳細があれば入る
 INSERT INTO post_reports (report_id, post_id) VALUES (1, 2);
 INSERT INTO event_reports (report_id, event_id) VALUES (2, 1);
 INSERT INTO user_reports (report_id, reported_user_id) VALUES (3, 2);
@@ -225,6 +226,9 @@ SELECT pg_temp.expect_violation('ck_post_likes_deleted', $q$UPDATE post_likes SE
 SELECT pg_temp.expect_violation('ck_event_likes_deleted', $q$UPDATE event_likes SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_post_shares_deleted', $q$UPDATE post_shares SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_event_shares_deleted', $q$UPDATE event_shares SET is_deleted = true$q$);
+SELECT pg_temp.expect_violation('ck_reports_other_detail', $q$UPDATE reports SET report_reason = 7 WHERE report_id = 1$q$);  -- その他なのに詳細なし
+SELECT pg_temp.expect_violation('ck_reports_other_detail', $q$UPDATE reports SET report_reason = 7, report_detail = E' 　\t\r\n' WHERE report_id = 1$q$);  -- 空白と改行だけ
+SELECT pg_temp.expect_violation('ck_reports_reason', $q$UPDATE reports SET report_reason = 8 WHERE report_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_reports_status', $q$UPDATE reports SET report_status = 3 WHERE report_id = 1$q$);
 
 -- イベント
