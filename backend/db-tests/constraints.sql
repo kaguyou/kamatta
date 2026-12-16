@@ -246,6 +246,7 @@ SELECT pg_temp.expect_violation('ck_events_venue', $q$UPDATE events SET event_pl
 SELECT pg_temp.expect_violation('ck_events_venue', $q$UPDATE events SET facility_id = 1 WHERE event_id = 2$q$);  -- 学外なのに施設
 SELECT pg_temp.expect_violation('ck_events_venue_type', $q$UPDATE events SET venue_type = 4 WHERE event_id = 2$q$);
 SELECT pg_temp.expect_violation('ck_events_visibility', $q$UPDATE events SET visibility = 3 WHERE event_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_event_participations_deleted', $q$UPDATE event_participations SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_event_participations_status', $q$UPDATE event_participations SET participation_status = 3$q$);
 SELECT pg_temp.expect_violation('ck_event_announcements_deleted', $q$UPDATE event_announcements SET is_deleted = true$q$);
 SELECT pg_temp.expect_violation('ck_event_questions_deleted', $q$UPDATE event_questions SET is_deleted = true$q$);
