@@ -14,6 +14,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: read
       id-token: write
     steps:
       # 鍵が未設定なら何もしない。黙って成功しないよう、警告を出す(deploy.yml と同じ考え方)
@@ -48,12 +49,15 @@ jobs:
             AGENTS.md を読んでから、文書とコードの食い違いを探して直す。
             1. AGENTS.md・ARCHITECTURE.md・サブフォルダの AGENTS.md の記述が、今のフォルダ構成とコマンドに合っているか
             2. docs/exec-plans/active/ に、実は終わっている計画がないか(終わっていれば completed/ へ移す)
-            3. docs/exec-plans/tech-debt-tracker.md に、もう返済済みのものがないか
-            4. AGENTS.md §9「過去の失敗」の中に、lint・テスト・scripts/ の検査にできるものがないか(あれば提案だけ)
+            3. 開いている Issue(gh issue list)の項目のうち、もう ADR・product-specs・コードで済んでいるものがないか
+               (あれば PR の本文に Issue 番号と根拠を書く。Issue は閉じない。ADR-0055)
+            4. AGENTS.md §9「過去の失敗」(ADR-0056): 日付が 2 つ以上あるのに検査になっていない行があれば(「機械では見られない」と書いた行は除く)、機械にする案を PR の本文に書く。
+               この 1 週間にマージされた PR(gh pr list --state merged)の自動レビューのまとめ(gh pr view --comments)に
+               【失敗ログ】の指摘があり、§9 に無ければ足す(同じ型の行があれば、その行に日付と PR を足す)
             5. docs/QUALITY_SCORE.md の「文書の鮮度」の行を更新する
 
             docs/generated/ は手で触らない。コードの挙動は変えない。
             直すものがあれば docs/gardening-YYYY-MM-DD ブランチで 1 つの PR にまとめる。PR の本文に、何が食い違っていたかを書く。
             直すものがなければ何もしない。
           claude_args: |
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr create:*),Bash(make:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr create:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(make:*)"

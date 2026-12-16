@@ -50,15 +50,17 @@ admin-web/         TypeScript 管理 Web。src/api/(画面は src/pages/ に置�
 docs/
 ├── design-docs/   core-beliefs.md、adr/(設計判断。索引は index.md)、classdiag/(クラス図の PlantUML)、
 │                  er-diagram.md(ER 図)、reviews/(日付つきのレビュー)
-├── exec-plans/    active/、completed/、tech-debt-tracker.md(計画のテンプレは README.md)
+├── exec-plans/    active/、completed/(計画のテンプレは README.md)。tech-debt-tracker.md はやめた案内だけ(ADR-0055)
 ├── product-specs/ 画面一覧(図 42 枚)と状態、領域ごとの「今の仕様」(通知・イベント・予定・アカウントと設定・通報)
 ├── references/    外から写した資料: 要件定義書、seqdiag/(図の写し、機械生成)、android-layout/(デザインから届いたレイアウト XML)
 ├── runbooks/      自分たちで更新する手順書: deploy-cloud-run.md(GCP の準備)、supabase.md、windows.md(Windows の準備)
 ├── generated/     db-schema.md、classdiag/*.svg(手で触らない、make gen-docs)
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査をまとめて呼ぶ)、check-svg-text.py(SVG の文字つぶれ)、
-                   check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
-                   test-on-stop.sh(停止時フックのふるまいのテスト)、test-migrations.sh(マイグレーションと制約のテスト)、
+                   check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-adr-index.sh(ADR の状態と一覧の食い違い)、
+                   check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
+                   test-on-stop.sh(停止時フックのふるまいのテスト)、test-adr-index.sh(check-adr-index.sh のテスト)、
+                   test-migrations.sh(マイグレーションと制約のテスト)、
                    gen-db-schema.sh(db-schema.md の中身)、
                    find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
 .claude/           権限(settings.json)・フック(hooks/)・スキル(skills/)・エージェント(agents/)・コマンド(commands/)

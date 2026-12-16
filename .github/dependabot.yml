@@ -1,6 +1,6 @@
 # 依存を古いままにしないよう、Dependabot に月 1 回更新の PR を出させる。
 # PR が増えすぎないよう、言語ごとに minor / patch は 1 本にまとめる(major は 1 つずつ来る)。
-# ワークフローのアクションは SHA 固定とタグ指定が混ざっている(tech-debt-tracker)。どちらも更新の対象になる。
+# ワークフローのアクションは SHA で固定している。SHA と、後ろの版の注記(# v7.0.1 など)を一緒に上げる。
 version: 2
 updates:
   - package-ecosystem: github-actions

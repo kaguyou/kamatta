@@ -26,4 +26,4 @@
 ## ルール
 - 画面の遷移・ボタンはシーケンス図の「ユーザー → 画面: ○○を押す()」に対応させ、関数名を図の日本語から英語にして付ける
 - 検査は `make lint-android test-android`(Android SDK が必要。無い環境では「スキップ」と大きく出る)
-- 平文 HTTP(`usesCleartextTraffic`)は開発用。公開前に外す(tech-debt-tracker に記録済み)
+- 平文 HTTP(`usesCleartextTraffic`)は開発用。公開前に外す(Issue「実装のときにやること」に書いた)

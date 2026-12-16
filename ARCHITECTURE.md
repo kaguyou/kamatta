@@ -70,7 +70,7 @@ PostgreSQL   Google 認証   Supabase ストレージ(写真・動画)
 - 件数: いいね数・共有数・フォロー数・フォロワー数は列で持ち、`件数 = 件数 ± 1` の 1 文で更新する(ADR-0011)
 
 ## 6. 変えるときの手順
-1. `docs/design-docs/adr/` に提案を書く(状態: 提案)
+1. `docs/design-docs/adr/` に ADR を書く(状態: 採用。PR を人がマージしたら決まり: ADR-0054)
 2. 影響する `AGENTS.md`(サブフォルダ含む)を一覧にする
 3. 計画を `docs/exec-plans/active/` に置き、実装
-4. この文書と `docs/generated/` を更新。ADR の状態を「採用」に
+4. この文書と `docs/generated/` を更新

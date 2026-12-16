@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # リポジトリ全体の lint(言語ごとの lint は Makefile の lint-backend / lint-admin-web / lint-android)。
 # 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無、マイグレーションの表の RLS、
-#       生成物(db-schema.md)の鮮度、ADR の本文の書き換え、README「構成」と AGENTS.md §3 と実物の一致、停止時フックのふるまい。
+#       生成物(db-schema.md)の鮮度、ADR の本文の書き換え、ADR の状態と一覧の食い違い、README「構成」と AGENTS.md §3 と実物の一致、
+#       負債台帳に行を足していないか、停止時フックのふるまい。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
@@ -104,8 +105,15 @@ if ! diff -q --strip-trailing-cr <(./scripts/gen-db-schema.sh) docs/generated/db
   fail "docs/generated/db-schema.md がマイグレーションと合っていない。手で直さず make gen-docs を回す"
 fi
 
-# 文書のしくみ: 既存 ADR の本文を書き換えていないか、README「構成」と AGENTS.md §3 が実物と合っているか
+# 文書のしくみ: 既存 ADR の本文を書き換えていないか、ADR の状態と一覧が合っているか(とその検査のテスト)、
+# README「構成」と AGENTS.md §3 が実物と合っているか
 ./scripts/check-adr-immutable.sh || status=1
+./scripts/check-adr-index.sh || status=1
+./scripts/test-adr-index.sh || status=1
+# 負債台帳はやめた(ADR-0055)。案内だけにして、表の行を足さない
+if grep -qE '^[[:space:]]*[|]' docs/exec-plans/tech-debt-tracker.md 2>/dev/null; then
+  fail "docs/exec-plans/tech-debt-tracker.md に表の行がある。台帳はやめた(ADR-0055)。後でやること・決めていないことは Issue に書く"
+fi
 ./scripts/check-structure.sh || status=1
 
 # 停止時フックのふるまい(検査が落ちていれば差し戻す、飛ばした知らせは 1 セッションに 1 回)。
