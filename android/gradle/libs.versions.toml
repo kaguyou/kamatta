@@ -1,11 +1,11 @@
 # crypto-dashboard-android(同じ環境でビルド実績あり)と同じ版をそろえる
 [versions]
 agp = "9.5.3"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 coreKtx = "1.19.0"
 lifecycle = "2.11.0"
 activityCompose = "1.13.0"
-composeBom = "2026.06.01"
+composeBom = "2026.12.00"
 navigationCompose = "2.10.2"
 ktor = "3.6.2"
 kotlinxSerialization = "1.13.0"
