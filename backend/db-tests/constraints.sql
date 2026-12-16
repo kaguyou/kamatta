@@ -25,14 +25,14 @@ END $$;
 -- 自動採番の列も番号を決めて入れる(下の違反の例から番号で指すため)
 INSERT INTO google_accounts (google_account_id, google_email) VALUES
   ('g1', 'student1@example.com'), ('g2', 'student2@example.com'), ('g3', 'admin1@example.com');
-INSERT INTO users (user_id, google_account_id, generation, user_type, notify_on, user_status, created_at)
+INSERT INTO users (user_id, google_account_id, generation, user_type, notify_on, created_at)
   OVERRIDING SYSTEM VALUE VALUES
-  (1, 'g1', 1, 1, true, 1, '2026-12-01 10:00+09'),
-  (2, 'g2', 1, 1, true, 1, '2026-12-01 10:00+09');
-INSERT INTO admins (admin_id, google_account_id, admin_email, admin_name, role, admin_status, created_at)
+  (1, 'g1', 1, 1, true, '2026-12-01 10:00+09'),
+  (2, 'g2', 1, 1, true, '2026-12-01 10:00+09');
+INSERT INTO admins (admin_id, google_account_id, admin_email, admin_name, admin_status, created_at)
   OVERRIDING SYSTEM VALUE VALUES
-  (1, 'g3', 'admin1@example.com', '管理者1', 1, 1, '2026-12-01 10:00+09'),
-  (2, NULL, 'admin2@example.com', '管理者2', 2, 1, '2026-12-01 10:00+09');
+  (1, 'g3', 'admin1@example.com', '管理者1', 1, '2026-12-01 10:00+09'),
+  (2, NULL, 'admin2@example.com', '管理者2', 1, '2026-12-01 10:00+09');
 INSERT INTO auto_login_tokens (user_id, admin_id, logged_in_at, token_hash, expires_at) VALUES
   (1, NULL, '2026-12-01 10:00+09', repeat('a', 64), '2026-12-31 10:00+09');
 INSERT INTO user_operation_logs (log_id, user_id, logged_at, operation)
@@ -161,7 +161,7 @@ SELECT pg_temp.expect_violation('ak_departments_name', $q$UPDATE departments SET
 SELECT pg_temp.expect_violation('ak_direct_message_rooms_members', $q$INSERT INTO direct_message_rooms (member1_id, member2_id, created_at) VALUES (1, 2, now())$q$);
 SELECT pg_temp.expect_violation('ak_facilities_floor_name', $q$INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind) VALUES (1, 1, '101 教室', 1)$q$);
 SELECT pg_temp.expect_violation('ak_poll_votes_post_user', $q$INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES (1, 1, 2, now())$q$);
-SELECT pg_temp.expect_violation('ak_users_google_account_generation', $q$INSERT INTO users (google_account_id, generation, user_type, notify_on, user_status, created_at) VALUES ('g1', 1, 1, true, 1, now())$q$);
+SELECT pg_temp.expect_violation('ak_users_google_account_generation', $q$INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at) VALUES ('g1', 1, 1, true, now())$q$);
 -- 親ごとに分けた表(ADR-0047)は、重複禁止を主キーが兼ねる。下の 4 で数える対象(CHECK・UNIQUE)ではないが、念のため確かめる
 SELECT pg_temp.expect_violation('post_likes_pkey', $q$INSERT INTO post_likes (user_id, post_id, liked_at) VALUES (1, 1, now())$q$);
 SELECT pg_temp.expect_violation('event_likes_pkey', $q$INSERT INTO event_likes (user_id, event_id, liked_at) VALUES (1, 1, now())$q$);
@@ -177,7 +177,6 @@ SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_approval
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_operation', $q$UPDATE admin_operation_permission_requests SET requested_operation = 3 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_status', $q$UPDATE admin_operation_permission_requests SET request_status = 3 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_target', $q$UPDATE admin_operation_permission_requests SET requested_operation = 2 WHERE request_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_admins_role', $q$UPDATE admins SET role = 3 WHERE admin_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admins_status', $q$UPDATE admins SET admin_status = 3 WHERE admin_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_auto_login_tokens_expiry', $q$UPDATE auto_login_tokens SET expires_at = logged_in_at$q$);
 SELECT pg_temp.expect_violation('ck_auto_login_tokens_hash', $q$UPDATE auto_login_tokens SET token_hash = repeat('g', 64)$q$);
@@ -185,9 +184,9 @@ SELECT pg_temp.expect_violation('ck_auto_login_tokens_owner', $q$UPDATE auto_log
 SELECT pg_temp.expect_violation('ck_auto_login_tokens_owner', $q$UPDATE auto_login_tokens SET user_id = NULL$q$);  -- 持ち主なし
 
 -- 利用者・プロフィール・通知
+SELECT pg_temp.expect_violation('ck_google_accounts_suspend', $q$UPDATE google_accounts SET user_status = 2 WHERE google_account_id = 'g1'$q$);  -- 停止なのに理由なし
+SELECT pg_temp.expect_violation('ck_google_accounts_user_status', $q$UPDATE google_accounts SET user_status = 3 WHERE google_account_id = 'g1'$q$);
 SELECT pg_temp.expect_violation('ck_users_deleted', $q$UPDATE users SET is_deleted = true WHERE user_id = 1$q$);  -- 削除フラグだけ真
-SELECT pg_temp.expect_violation('ck_users_status', $q$UPDATE users SET user_status = 3 WHERE user_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_users_suspend', $q$UPDATE users SET user_status = 2 WHERE user_id = 1$q$);  -- 停止なのに理由なし
 SELECT pg_temp.expect_violation('ck_users_user_type', $q$UPDATE users SET user_type = 3 WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_deleted', $q$UPDATE profiles SET deleted_at = now() WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_follower_count', $q$UPDATE profiles SET follower_count = -1 WHERE user_id = 1$q$);
