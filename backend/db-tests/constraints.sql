@@ -37,8 +37,8 @@ INSERT INTO auto_login_tokens (user_id, admin_id, logged_in_at, token_hash, expi
   (1, NULL, '2026-12-01 10:00+09', repeat('a', 64), '2026-12-31 10:00+09');
 INSERT INTO user_operation_logs (log_id, user_id, logged_at, operation)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, '2026-12-01 10:00+09', 1);
-INSERT INTO admin_operation_logs (log_id, admin_id, logged_at, operation)
-  OVERRIDING SYSTEM VALUE VALUES (1, 1, '2026-12-01 10:00+09', 1);
+INSERT INTO admin_operation_logs (log_id, admin_id, logged_at, operation, target_id)
+  OVERRIDING SYSTEM VALUE VALUES (1, 1, '2026-12-01 10:00+09', 1, 1);  -- ログイン: 対象は自分の管理者ID
 INSERT INTO admin_operation_permission_requests
   (request_id, requester_id, requested_operation, target_detail, request_reason, requested_at, request_status, target_admin_id)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, '投稿 1', '不適切', '2026-12-01 10:00+09', 1, NULL);
@@ -173,6 +173,7 @@ SELECT pg_temp.expect_violation('post_media_files_pkey', $q$UPDATE post_media_fi
 SELECT pg_temp.expect_violation('direct_message_media_files_pkey', $q$INSERT INTO direct_message_media_files (direct_message_id, sort_order, file_kind, file_url) VALUES (1, 1, 1, 'https://example.com/4.jpg')$q$);
 
 -- 管理者・権限申請・自動ログイン
+SELECT pg_temp.expect_violation('ck_admin_operation_logs_operation', $q$UPDATE admin_operation_logs SET operation = 14 WHERE log_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_approval_count', $q$UPDATE admin_operation_permission_requests SET approval_count = -1 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_operation', $q$UPDATE admin_operation_permission_requests SET requested_operation = 3 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_status', $q$UPDATE admin_operation_permission_requests SET request_status = 3 WHERE request_id = 1$q$);
