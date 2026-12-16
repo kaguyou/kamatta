@@ -1,7 +1,7 @@
 # 計画: iOS 対応のため Compose Multiplatform へ移行する
 
 - 日付: 2026-12-07
-- 関係する ADR / 仕様: ADR-0032(ADR-0006 を置き換え)、ADR-0003、ADR-0013、ADR-0016、Issue #59
+- 関係する ADR / 仕様: ADR-0032(ADR-0006 を置き換え)、ADR-0057、ADR-0003、ADR-0013、ADR-0016、Issue #59
 - 見積り: 1 日(土台まで)。画面の移植は別計画に分割する
 
 ## 目的(1 行)
@@ -38,6 +38,7 @@
   TestFlight・Ad Hoc 配布も有料の Apple Developer Program が要る。
   学生の iPhone へ配る手段が無い場合、Compose Multiplatform で iOS を作っても利用者に届かない。
   配布方法が決まるまで、手順 3 以降(iOS ターゲットの実装)には進まず、決まったら ADR を足す
+- **2026-12-17 判断更新(ADR-0057)**: オーナーの判断(Issue #59「なんとかする」)により、iOS の配布方法が決まる前に iOS ターゲットと共有 UI の実装へ進む。配布方法は引き続き Issue #59 で未解決のまま残し、iOS ビルドは GitHub Actions の macOS ランナー(`.github/workflows/ios.yml`)で検査する
 
 ## 振り返り(完了時に書く)
 - 見積りとの差:
