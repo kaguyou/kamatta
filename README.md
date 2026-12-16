@@ -57,8 +57,10 @@ docs/
 ├── generated/     db-schema.md、classdiag/*.svg(手で触らない、make gen-docs)
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査をまとめて呼ぶ)、check-svg-text.py(SVG の文字つぶれ)、
-                   check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
-                   test-on-stop.sh(停止時フックのふるまいのテスト)、test-migrations.sh(マイグレーションと制約のテスト)、
+                   check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-adr-index.sh(ADR の状態と一覧の食い違い)、
+                   check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
+                   test-on-stop.sh(停止時フックのふるまいのテスト)、test-adr-index.sh(check-adr-index.sh のテスト)、
+                   test-migrations.sh(マイグレーションと制約のテスト)、
                    gen-db-schema.sh(db-schema.md の中身)、
                    find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
 .claude/           権限(settings.json)・フック(hooks/)・スキル(skills/)・エージェント(agents/)・コマンド(commands/)

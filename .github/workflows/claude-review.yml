@@ -60,7 +60,8 @@ jobs:
                図と違う実装は、計画ファイルに理由が書いてあれば可
             4. テスト: 足した挙動にテストがあるか。既存のテストを消したり、通るように期待値を書き換えたりしていないか
             5. 記録: 設計の判断があるのに ADR が無い、計画ファイル(docs/exec-plans/)が無い・完了条件を満たしていない、
-               後回しが tech-debt-tracker.md に無い、構造を変えたのに AGENTS.md / ARCHITECTURE.md が古い
+               後回しが tech-debt-tracker.md に無い、構造を変えたのに AGENTS.md / ARCHITECTURE.md が古い。
+               決定に、班の合意の記録や根拠の Issue は求めない。ADR は「採用」で書き、人がマージしたら決まり(ADR-0054)
             6. 手で触ってはいけない場所(docs/generated/ の生成物、docs/references/seqdiag/)を手で直していないか
 
             書き方:
