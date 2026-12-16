@@ -252,6 +252,8 @@ package " " as P15 {
   class "ユーザー予定DM" as C15_D24 <<DM>>
   class "投稿DM" as C15_D14 <<DM>>
   class "検索履歴DM" as C15_D07 <<DM>>
+  class "イベントDM" as C15_D20 <<DM>>
+  class "イベント参加申請DM" as C15_D21 <<DM>>
 }
 C15 --> C15_D04
 C15 --> C15_D26
@@ -259,6 +261,8 @@ C15 --> C15_D25
 C15 --> C15_D24
 C15 --> C15_D14
 C15 --> C15_D07
+C15 --> C15_D20
+C15 --> C15_D21
 
 package " " as P14 {
   class "施設の投稿画面ctl" as C14 {
