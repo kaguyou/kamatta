@@ -66,7 +66,6 @@ hide empty methods
     - 申請理由 : String
     - 権限申請日時 : Date
     - ステータス : int
-    - 承認数 : int
   }
   class "申請承認記録" as E09 {
     - 承認日時 : Date
@@ -79,22 +78,17 @@ hide empty methods
   class "プロフィール" as E11 {
     - 表示名 : String
     - 学年 : int
-    - サークル : String
-    - 部活 : String
     - 自己紹介 : String
     - アイコン画像アドレス : String
     - ヘッダー画像アドレス : String
     - フォロー数 : int
     - フォロワー数 : int
-    - 削除フラグ : boolean
-    - 削除日時 : Date
   }
   class "相手別通知設定" as E12 {
     - 設定登録日時 : Date
   }
   class "通知種別設定" as E13 {
     - 通知種別 : int
-    - オン : boolean
   }
   class "フォロー" as E14 {
     - フォロー日時 : Date
@@ -163,7 +157,7 @@ hide empty methods
     - いいね数 : int
     - 共有数 : int
     - 公開範囲 : int
-    - 公開フラグ : boolean
+    - 下書きフラグ : boolean
     - 固定フラグ : boolean
     - 投稿場所 : String
   }
