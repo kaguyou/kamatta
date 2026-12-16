@@ -12,7 +12,7 @@
 - [ ] 共有の Compose 画面で API 生存確認(今の `MainActivity` 相当)が Android で動く
 - [ ] iOS ターゲットが Mac 上でビルドでき、同じ画面が出る(要確認: Mac を使える人。配布方法は下の「要確認」)
 - [ ] 検査が全部通る: `make check`
-- [ ] 文書更新: AGENTS.md / ARCHITECTURE.md / android/AGENTS.md
+- [ ] 文書更新: AGENTS.md / ARCHITECTURE.md / android/AGENTS.md / README.md の「移行する。今は Android だけ」を「移行済み」に書き換える
 
 ## やらないこと(範囲外)
 - 利用者向け 23 画面の移植(別計画。1 画面ずつ sdNN に沿って)
@@ -25,7 +25,7 @@
 3. `data/` の API 層を `commonMain` へ移す(Ktor のエンジンは OS 別)
 4. 画面を `commonMain` の Compose に置き、Android の `MainActivity` と iOS の `ViewController` から呼ぶ
 5. `scripts/check-deps.sh` と Makefile(`lint-android` `test-android`)を新構成に合わせる
-6. iOS ビルドの検査方法を決める(macOS ランナー or 対象外として tech-debt-tracker に記録)
+6. iOS ビルドの検査方法を決める(macOS ランナーを足すか、対象外と決めて ADR に書く)
 7. 文書を更新する
 
 ## 検証方法
@@ -41,4 +41,4 @@
 
 ## 振り返り(完了時に書く)
 - 見積りとの差:
-- 残した負債: → tech-debt-tracker.md に転記
+- 残したこと: → Issue に書いた番号

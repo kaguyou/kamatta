@@ -2,6 +2,9 @@
 
 Windows の PC でこのリポジトリを動かす準備。手順や道具が変わったら書き換える。
 
+> **まだ実機の Windows では確かめていない。** Linux で Windows をまねて試しただけで、Git Bash での `make check` 全体も未確認。`make gen-seqdiag` は `python3` のまま。
+> この手順で `make lint-repo` が通ったらこの注意を消し、通らなければ手順を直す。
+
 `make check` は bash と make を前提にしている。CI は Ubuntu で同じ `make check` を回す(`.github/workflows/check.yml`)。
 
 **コードを直すとき: WSL2 を使う(おすすめ)。** CI と同じ Ubuntu なので、README の「はじめかた」がそのまま動く。

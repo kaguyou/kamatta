@@ -50,7 +50,7 @@ admin-web/         TypeScript 管理 Web。src/api/(画面は src/pages/ に置�
 docs/
 ├── design-docs/   core-beliefs.md、adr/(設計判断。索引は index.md)、classdiag/(クラス図の PlantUML)、
 │                  er-diagram.md(ER 図)、reviews/(日付つきのレビュー)
-├── exec-plans/    active/、completed/、tech-debt-tracker.md(計画のテンプレは README.md)
+├── exec-plans/    active/、completed/(計画のテンプレは README.md)。tech-debt-tracker.md はやめた案内だけ(ADR-0055)
 ├── product-specs/ 画面一覧(図 42 枚)と状態、領域ごとの「今の仕様」(通知・イベント・予定・アカウントと設定・通報)
 ├── references/    外から写した資料: 要件定義書、seqdiag/(図の写し、機械生成)、android-layout/(デザインから届いたレイアウト XML)
 ├── runbooks/      自分たちで更新する手順書: deploy-cloud-run.md(GCP の準備)、supabase.md、windows.md(Windows の準備)

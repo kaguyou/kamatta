@@ -24,7 +24,7 @@
 | `android/` | Kotlin のスマホアプリ(Compose Multiplatform に移行する。今は Android だけ: ADR-0032)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
 | `docs/design-docs/` | 設計文書、信条、ADR、クラス図(`classdiag/`)、ER 図(`er-diagram.md`)、日付つきのレビュー(`reviews/`) | ADR は追記のみ。書き換えてよいのは状態の行だけ(`make lint-repo` が見る) |
-| `docs/exec-plans/` | 実行計画(active / completed)、技術的負債 | 作業ごとに更新 |
+| `docs/exec-plans/` | 実行計画(active / completed)。後でやること・決めていないことは Issue に書く(ADR-0055) | 作業ごとに更新 |
 | `docs/product-specs/` | 画面一覧と、領域ごとの「今の仕様」(最新の仕様の決定。図より新しい) | 仕様が決まった・変わったとき(書き換える) |
 | `docs/references/` | 外から写した資料: 要件定義書・シーケンス図 42 枚(`seqdiag/`、**機械生成**)・Android のレイアウト XML(`android-layout/`) | 写しは追加のみ・手で直さない。seqdiag/ は `make gen-seqdiag` |
 | `docs/runbooks/` | 自分たちで更新する手順書(GCP の準備、Supabase の癖、Windows の準備) | 手順や設定が変わったとき(書き換える) |
@@ -41,7 +41,7 @@
 2. **実装する**: 計画の「完了条件」を満たすまで。範囲外は触らない。画面の挙動は `docs/references/seqdiag/sdNN-*.md` に従う。product-specs と食い違うところは product-specs が新しい(ADR-0038)
 3. **確かめる**: `make check` を回し、**全部通るまで直す**。テストを消したり、通るように書き換えたりしない。
    終えるときは実行結果を見せる(停止時フックは変わった部分の検査を回して差し戻す。全体は CI: ADR-0041)
-4. **記録する**: 技術判断は ADR、仕様の決定は product-specs、負債は `tech-debt-tracker.md`、計画は `completed/` へ移動
+4. **記録する**: 技術判断は ADR、仕様の決定は product-specs、後でやること・決めていないことは Issue、計画は `completed/` へ移動
 5. **目次を直す**: 構造が変わったら AGENTS.md / ARCHITECTURE.md / README.md の「構成」を更新
 
 ## 5. 守ること(最小)
@@ -72,14 +72,14 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 |---|---|
 | ADR | Architecture Decision Record。技術・設計の判断 1 件 1 ファイル(仕様の決定は含めない) |
 | exec-plan | 1 作業単位の実行計画。完了条件つき |
-| 負債 | 意図して後回しにしたもの。必ず tracker に書く |
+| 【検討】 | 決めていないことを書く Issue の題名の頭(ラベル question)。決まったら ADR か product-specs に書く(ADR-0055) |
 | sdNN | シーケンス図の番号(画面 1 枚 = 1 図)。sd01〜23 利用者、sd24〜38 管理者、sd39〜41 共通、sd42 定期実行(サーバー側) |
 | DM | 図の中の「データ管理」オブジェクト(○○DM)。実装では infra のリポジトリに対応する |
 
 ## 8. 困ったら
 - 判断に迷う → `docs/design-docs/core-beliefs.md`
 - 仕様が不明 → 上から優先: `docs/product-specs/` の「今の仕様」(最新の決定)> `seqdiag/`(挙動)> `classdiag/`(データと API)・`er-diagram.md`(表)。
-  図の直し待ちは tech-debt-tracker「仕様の未決定・図の直し待ち」。要件定義書は根拠にしない。なければ **質問して止まる**
+  決めていないことは【検討】の Issue、図の直し待ちは Issue「図とレイアウトの直し待ち」。要件定義書は根拠にしない。なければ **質問して止まる**
 - ツールの使い方 → `.claude/skills/`、外部サービスの手順と癖は `docs/runbooks/`
 
 ## 9. 過去の失敗(ミスのたびに 1 行)

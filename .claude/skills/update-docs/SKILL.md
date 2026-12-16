@@ -8,7 +8,7 @@ description: 実装が終わったあとに AGENTS.md / ARCHITECTURE.md / ADR / 
 実装が一区切りついたら、次を上から順に確かめる。該当なしなら飛ばす。
 
 1. **計画**: `docs/exec-plans/active/` の該当ファイルに「振り返り」を書き、`completed/` へ `git mv`
-2. **負債**: 計画の「残した負債」を `docs/exec-plans/tech-debt-tracker.md` に転記。仕様の未決定・図の直し待ちは「技術的負債」と別の表に書く
+2. **残したこと**: 計画の「残したこと」を Issue に書き、番号を計画と PR の説明に書く。決めていないことは【検討】の Issue、図の直し待ちは Issue「図とレイアウトの直し待ち」に足す(ADR-0055)
 3. **判断**: 新しい技術・設計判断があれば `docs/design-docs/adr/` に追加し、`index.md` の一覧に 1 行。画面・機能の仕様が決まった・変わったときは `docs/product-specs/` の該当ファイルを書き換える(ADR にしない。ADR-0038)
 4. **地図**: フォルダや依存の向きが変わったら `ARCHITECTURE.md` §3 の表を更新
 5. **目次**: 置き場所やコマンドが変わったら `AGENTS.md` §3・§6 と `README.md` の「構成」を更新。AGENTS.md は 100 行を超えたら削る(食い違いは `make lint-repo` が落とす)
