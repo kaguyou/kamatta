@@ -37,7 +37,6 @@ hide empty methods
     - 管理者ID : int
     - 管理者メールアドレス : String
     - 名前 : String
-    - 権限 : int
     - 画像アドレス : String
     - 最終ログイン日時 : Date
   }

@@ -429,7 +429,7 @@ package "管理" {
     + Googleアカウントを紐づける(管理者ID : int, GoogleアカウントID : String)
     - UPDATE文を実行する()
     + 登録済みのメールアドレスか確認する(メールアドレス : String)
-    + 管理者アカウントを登録する(名前 : String, メールアドレス : String, 権限 : int)
+    + 管理者アカウントを登録する(名前 : String, メールアドレス : String)
     - INSERT文を実行する()
     + 管理者アカウントを停止中にする(管理者ID : int)
     + 管理者情報を取得する()

@@ -29,10 +29,10 @@ INSERT INTO users (user_id, google_account_id, generation, user_type, notify_on,
   OVERRIDING SYSTEM VALUE VALUES
   (1, 'g1', 1, 1, true, 1, '2026-12-01 10:00+09'),
   (2, 'g2', 1, 1, true, 1, '2026-12-01 10:00+09');
-INSERT INTO admins (admin_id, google_account_id, admin_email, admin_name, role, admin_status, created_at)
+INSERT INTO admins (admin_id, google_account_id, admin_email, admin_name, admin_status, created_at)
   OVERRIDING SYSTEM VALUE VALUES
-  (1, 'g3', 'admin1@example.com', '管理者1', 1, 1, '2026-12-01 10:00+09'),
-  (2, NULL, 'admin2@example.com', '管理者2', 2, 1, '2026-12-01 10:00+09');
+  (1, 'g3', 'admin1@example.com', '管理者1', 1, '2026-12-01 10:00+09'),
+  (2, NULL, 'admin2@example.com', '管理者2', 1, '2026-12-01 10:00+09');
 INSERT INTO auto_login_tokens (user_id, admin_id, logged_in_at, token_hash, expires_at) VALUES
   (1, NULL, '2026-12-01 10:00+09', repeat('a', 64), '2026-12-31 10:00+09');
 INSERT INTO user_operation_logs (log_id, user_id, logged_at, operation)
@@ -177,7 +177,6 @@ SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_approval
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_operation', $q$UPDATE admin_operation_permission_requests SET requested_operation = 3 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_status', $q$UPDATE admin_operation_permission_requests SET request_status = 3 WHERE request_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_target', $q$UPDATE admin_operation_permission_requests SET requested_operation = 2 WHERE request_id = 1$q$);
-SELECT pg_temp.expect_violation('ck_admins_role', $q$UPDATE admins SET role = 3 WHERE admin_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_admins_status', $q$UPDATE admins SET admin_status = 3 WHERE admin_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_auto_login_tokens_expiry', $q$UPDATE auto_login_tokens SET expires_at = logged_in_at$q$);
 SELECT pg_temp.expect_violation('ck_auto_login_tokens_hash', $q$UPDATE auto_login_tokens SET token_hash = repeat('g', 64)$q$);
