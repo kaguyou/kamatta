@@ -17,9 +17,11 @@ hide empty methods
   class "Googleアカウント" as E01 {
     - GoogleアカウントID : String
     - Googleメールアドレス : String
+    - ユーザー状態 : int
+    - 停止理由 : String
+    - 停止日時 : Date
   }
   abstract class "アカウント" as E02 {
-    - アカウント状態 : int
     - アカウント登録日時 : Date
   }
   class "ユーザー" as E03 <<hub>> {
@@ -28,8 +30,6 @@ hide empty methods
     - 区分 : int
     - 学籍番号 : String
     - 通知オン : boolean
-    - 停止理由 : String
-    - 停止日時 : Date
     - 削除フラグ : boolean
     - 削除日時 : Date
   }
@@ -38,6 +38,7 @@ hide empty methods
     - 管理者メールアドレス : String
     - 名前 : String
     - 画像アドレス : String
+    - 管理者状態 : int
     - 最終ログイン日時 : Date
   }
   class "自動ログイントークン" as E05 {
