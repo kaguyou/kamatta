@@ -236,3 +236,15 @@ private fun formatUtcIso(epochSeconds: Long): String {
     return "${y.toString().padStart(4, '0')}-${m.toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}T" +
         "${h.toString().padStart(2, '0')}:${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}Z"
 }
+
+/** この日(JST)の 00:00 を UTC の epoch 秒で返す。 */
+fun JstDate.startEpochSecondsUtc(): Long = toEpochDay() * SECONDS_PER_DAY - JST_OFFSET_SECONDS
+
+/** ISO-8601 時刻を epoch 秒にする。読めなければ null。 */
+@OptIn(ExperimentalTime::class)
+fun isoToEpochSeconds(iso: String): Long? = runCatching { Instant.parse(iso) }.getOrNull()?.epochSeconds
+
+/** 日本時間の今の時刻を、その日の 0:00 からの分で返す(週表示の現在時刻の線)。テストでは `epochSeconds` を渡す。 */
+@OptIn(ExperimentalTime::class)
+fun nowJstMinuteOfDay(epochSeconds: Long = Clock.System.now().epochSeconds): Int =
+    ((epochSeconds + JST_OFFSET_SECONDS).mod(SECONDS_PER_DAY) / 60).toInt()
