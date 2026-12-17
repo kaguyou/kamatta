@@ -38,10 +38,13 @@
   TestFlight・Ad Hoc 配布も有料の Apple Developer Program が要る。
   学生の iPhone へ配る手段が無い場合、Compose Multiplatform で iOS を作っても利用者に届かない。
   配布方法が決まるまで、手順 3 以降(iOS ターゲットの実装)には進まず、決まったら ADR を足す
-- **2026-12-17 判断更新(ADR-0057)**: オーナーの判断により、iOS の配布方法が決まる前に iOS ターゲットと共有 UI の実装へ進む。配布方法は未決定のまま(Issue #59 は閉じている。【検討】の Issue を作るときに入れる)。iOS ビルドは GitHub Actions の macOS ランナー(`.github/workflows/ios.yml`)で検査する
+- **2026-12-17 判断更新(ADR-0057)**: オーナーの判断により、iOS の配布方法が決まる前に iOS ターゲットと共有 UI の実装へ進む。配布方法は未決定のまま(Issue #59 は閉じている。【検討】#150 で決める)。iOS ビルドは GitHub Actions の macOS ランナー(`.github/workflows/ios.yml`)で検査する
 
 ## 振り返り(完了時に書く)
 - 見積りとの差: 土台までで 1 日の見積りどおり(実装は agy、レビュー・検証は Claude)
 - 確かめたこと: `make check`、`./gradlew :androidApp:assembleDebug`。iOS は Linux ではビルドできないので、#143 の CI(ios.yml、macOS ランナー)で確かめた(4 分 12 秒で通過)
-- 残したこと(この計画を active/ に残す理由): Android エミュレータでの表示(手元の環境ではエミュレータが起動中に落ちた。Android Studio か実機で `make run-android` を見る)、iOS シミュレータでの表示(Mac 上で)、iOS の配布方法(【検討】の Issue に入れる)、iOS から呼ぶ API の URL が `http://localhost:8080` に固定(`iosMain/MainViewController.kt`。Android の `-PkamattaApiUrl` にあたる差し替え口が要る。実機ではつながらない)
-- 残したことの Issue: iOS の配り方は #150、iOS の API の URL は #152、エミュレータ・シミュレータでの表示は #153
+- 残したこと(この計画を active/ に残す理由):
+  - Android エミュレータでの表示(手元の環境ではエミュレータが起動中に落ちた。Android Studio か実機で `make run-android` を見る)と、iOS シミュレータでの表示(Mac 上で)→ #153
+  - iOS の配布方法 →【検討】#150
+  - iOS から呼ぶ API の URL が `http://localhost:8080` に固定(`iosMain/MainViewController.kt`。Android の `-PkamattaApiUrl` にあたる差し替え口が要る。実機ではつながらない)→ #152
+  - 平文 HTTP(Android の `usesCleartextTraffic`、iOS の `NSAllowsLocalNetworking`)を公開前に外す → #152
