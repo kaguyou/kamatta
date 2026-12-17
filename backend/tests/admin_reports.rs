@@ -94,6 +94,7 @@ struct MemStore {
     google_status: HashMap<String, UserStatus>,
     revoked_google_accounts: Vec<String>,
     admin_logs: Vec<(AdminId, AdminOperation, i64, Option<String>)>,
+    requested_report_filters: Vec<ReportStatusFilter>,
 }
 
 #[derive(Clone)]
@@ -560,7 +561,8 @@ impl ReportActionTx for MemReportTx {
 
 #[async_trait]
 impl ReportRepo for MemRepos {
-    async fn list_reports(&self, _status: ReportStatusFilter) -> DomainResult<Vec<ReportListItem>> {
+    async fn list_reports(&self, status: ReportStatusFilter) -> DomainResult<Vec<ReportListItem>> {
+        self.0.lock().expect("lock").requested_report_filters.push(status);
         Ok(vec![ReportListItem {
             report_id: ReportId(10),
             target_type: ReportTargetType::Post,
@@ -943,6 +945,15 @@ async fn sd25_sd26_通報一覧と詳細と閉じる・投稿削除再利用・�
     let (st_bad, _) =
         send(&app, Method::GET, "/admin/reports?status=invalid", Some(&admin_tok), None).await;
     assert_eq!(st_bad, StatusCode::BAD_REQUEST);
+
+    // 既定は図(sd25-3)どおり未対応だけ。all・resolved は指定したときだけ
+    let (st_all, _) =
+        send(&app, Method::GET, "/admin/reports?status=all", Some(&admin_tok), None).await;
+    assert_eq!(st_all, StatusCode::OK);
+    assert_eq!(
+        store.lock().expect("lock").requested_report_filters,
+        vec![ReportStatusFilter::Pending, ReportStatusFilter::All]
+    );
 
     // sd26: 通報詳細
     let (st, detail) = send(&app, Method::GET, "/admin/reports/10", Some(&admin_tok), None).await;

@@ -2933,12 +2933,19 @@ async fn 実db経由でsd25_sd26の5種別通報と閉じる・投稿削除再�
         }
     };
 
-    // 1. sd25: 未対応 5 件が先頭、対応済み 1 件が末尾。件数も一致
+    // 1. sd25: 既定(図どおり)は未対応 5 件だけ。件数も一致
     let (st, list) = call(Method::GET, "/admin/reports".into(), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(list["counts"]["pending_reports"], 5);
     assert_eq!(list["counts"]["suspended_users"], 0);
     assert_eq!(list["counts"]["pending_permission_requests"], 1);
+    let pending = list["reports"].as_array().expect("reports");
+    assert_eq!(pending.len(), 5);
+    assert!(pending.iter().all(|r| r["status"] == "pending"));
+
+    // status=all なら未対応 5 件が先頭、対応済み 1 件が末尾
+    let (st, list) = call(Method::GET, "/admin/reports?status=all".into(), None).await;
+    assert_eq!(st, StatusCode::OK);
     let items = list["reports"].as_array().expect("reports");
     assert_eq!(items.len(), 6);
     assert_eq!(items[0]["status"], "pending");
@@ -3348,7 +3355,31 @@ async fn 実db経由でsd27_sd28_sd36_sd38の管理者検索とタイムライ�
     assert_eq!(ev_det["place_display"], "3号館 1F 大ホール");
     assert_eq!(ev_det["visibility_department_names"], json!(["情報処理科"]));
 
-    // sd38: カレンダー(2026-12 JST は 3 件、2027-01 JST は元旦の 1 件)
+    // sd38 の月の境目: 2026-12-01 00:00 JST(= 2026-11-30T15:00:00Z)ちょうどに終わるイベントは
+    // [開始, 終了) なので 11 月にだけ入り、12 月には入らない(sd36 の一覧の確認の後に入れる)
+    sqlx::query(
+        "INSERT INTO events
+            (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+             visibility, has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '月末の夜イベント', '実行委', '2026-11-30T14:00:00Z', '2026-11-30T15:00:00Z',
+                 1, false, 1, $2, 2, '蒲田駅前')",
+    )
+    .bind(u1)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ev_boundary");
+    let (st, cal_nov) = get_json("/admin/events/calendar?year=2026&month=11".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    let nov_titles: Vec<&str> = cal_nov["events"]
+        .as_array()
+        .expect("nov")
+        .iter()
+        .filter_map(|e| e["event_title"].as_str())
+        .collect();
+    assert!(nov_titles.contains(&"月末の夜イベント"), "{nov_titles:?}");
+
+    // sd38: カレンダー(2026-12 JST は 3 件(境目のイベントは入らない)、2027-01 JST は元旦の 1 件)
     let (st, cal_dec) = get_json("/admin/events/calendar?year=2026&month=12".into()).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(cal_dec["events"].as_array().expect("dec").len(), 3);

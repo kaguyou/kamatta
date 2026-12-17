@@ -3,7 +3,7 @@ import { ReportDetailPage } from "./ReportDetailPage";
 import { ReportsPage } from "./ReportsPage";
 
 describe("ReportsPage (sd25)", () => {
-  it("ダッシュボード件数と未対応優先の通報一覧を表示し、詳細遷移とフィルタが動く", async () => {
+  it("既定は図どおり未対応の通報だけを出し、詳細遷移と「すべて」への切り替えが動く", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("status=pending")) {
@@ -77,16 +77,19 @@ describe("ReportsPage (sd25)", () => {
     render(<ReportsPage onSelectReport={onSelect} />);
 
     expect(await screen.findByText("問題の投稿")).toBeInTheDocument();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/admin/reports?status=pending");
+    expect(screen.getByRole("tab", { name: "未対応" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("2 件")).toBeInTheDocument();
     expect(screen.getByText("1 件")).toBeInTheDocument();
     expect(screen.getByText("3 件")).toBeInTheDocument();
-    expect(screen.getByText("迷惑DM")).toBeInTheDocument();
+    expect(screen.queryByText("迷惑DM")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: "詳細" })[0]);
     expect(onSelect).toHaveBeenCalledWith(10);
 
-    fireEvent.click(screen.getByRole("tab", { name: "未対応のみ" }));
-    await waitFor(() => expect(screen.queryByText("迷惑DM")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("tab", { name: "すべて（未対応優先）" }));
+    expect(await screen.findByText("迷惑DM")).toBeInTheDocument();
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/admin/reports?status=all");
   });
 });
 
@@ -158,6 +161,83 @@ describe("ReportDetailPage (sd26)", () => {
       "DELETE /api/posts/50",
       "POST /api/admin/reports/10/resolve",
     ]);
+  });
+
+  it("本人が先に消していた投稿は sd41 を呼ばず already_deleted で対応済みにする", async () => {
+    const calls: string[] = [];
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        if (method === "GET") {
+          return new Response(
+            JSON.stringify({
+              ...postReportDetail,
+              target: {
+                ...postReportDetail.target,
+                is_deleted: true,
+                deleted_at: "2026-12-17T09:30:00Z",
+              },
+            }),
+          );
+        }
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(
+          JSON.stringify({ report_id: 10, status: "resolved", action_detail: "投稿は削除済み" }),
+        );
+      }),
+    );
+
+    render(<ReportDetailPage reportId={10} onBack={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "対応済みにする（投稿は削除済み）" }),
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "投稿は削除済みのため、通報を対応済みにしました",
+    );
+    expect(calls).toEqual(["GET /api/admin/reports/10", "POST /api/admin/reports/10/resolve"]);
+    expect(bodies).toEqual([{ action: "already_deleted" }]);
+  });
+
+  it("停止理由はコードポイントで 500 文字まで送り、501 文字は画面で止める", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          bodies.push(JSON.parse(String(init.body)));
+          return new Response(
+            JSON.stringify({
+              report_id: 10,
+              status: "resolved",
+              action_detail: "アカウント停止",
+              suspended_user_id: 5,
+            }),
+          );
+        }
+        return new Response(JSON.stringify(postReportDetail));
+      }),
+    );
+
+    render(<ReportDetailPage reportId={10} onBack={vi.fn()} />);
+    expect(await screen.findByText("問題のある本文")).toBeInTheDocument();
+    const textarea = screen.getByLabelText(/停止理由/);
+
+    // 絵文字 501 個(UTF-16 では 1002)は送らない
+    fireEvent.change(textarea, { target: { value: "😀".repeat(501) } });
+    fireEvent.click(screen.getByRole("button", { name: "アカウントを停止" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 文字以内");
+    expect(bodies).toEqual([]);
+
+    // 絵文字 500 個(UTF-16 では 1000)は送る
+    fireEvent.change(textarea, { target: { value: "😀".repeat(500) } });
+    fireEvent.click(screen.getByRole("button", { name: "アカウントを停止" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("アカウントを利用停止にし");
+    expect(bodies).toEqual([{ reason: "😀".repeat(500) }]);
   });
 
   it("アカウント停止は理由必須で、409 のとき詳細を残したままエラー表示して再取得する", async () => {

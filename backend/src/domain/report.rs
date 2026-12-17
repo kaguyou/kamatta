@@ -128,25 +128,25 @@ pub enum ReportStatusFilter {
 }
 
 /// sd26-16〜25: 対象削除後に通報を対応済みにするときの対応種別。
+/// `PostDeleted`・`EventDeleted` は管理者が sd41・sd40 で消した直後、`AlreadyDeleted` は通報詳細を開いた時点で
+/// 対象がもう削除されていた(投稿者・主催者が自分で消した)ときに画面から送る(product-specs/通報.md)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResolveReportAction {
     PostDeleted,
     EventDeleted,
+    AlreadyDeleted,
 }
 
 impl ResolveReportAction {
-    pub fn action_detail(self) -> &'static str {
-        match self {
-            Self::PostDeleted => "投稿を削除",
-            Self::EventDeleted => "イベントを削除",
-        }
-    }
-
-    pub fn expected_target_type(self) -> ReportTargetType {
-        match self {
-            Self::PostDeleted => ReportTargetType::Post,
-            Self::EventDeleted => ReportTargetType::Event,
+    /// 通報対象の種別に対する対応内容(`reports.action_detail`)。組み合わせが合わなければ `None`。
+    pub fn action_detail_for(self, target_type: ReportTargetType) -> Option<&'static str> {
+        match (self, target_type) {
+            (Self::PostDeleted, ReportTargetType::Post) => Some("投稿を削除"),
+            (Self::EventDeleted, ReportTargetType::Event) => Some("イベントを削除"),
+            (Self::AlreadyDeleted, ReportTargetType::Post) => Some("投稿は削除済み"),
+            (Self::AlreadyDeleted, ReportTargetType::Event) => Some("イベントは削除済み"),
+            _ => None,
         }
     }
 }
@@ -483,6 +483,21 @@ mod tests {
     }
 
     #[test]
+    fn 対象削除後の対応内容は対象の種別と対応で決まり合わなければ_none() {
+        use ReportTargetType::*;
+        use ResolveReportAction::*;
+        assert_eq!(PostDeleted.action_detail_for(Post), Some("投稿を削除"));
+        assert_eq!(EventDeleted.action_detail_for(Event), Some("イベントを削除"));
+        assert_eq!(AlreadyDeleted.action_detail_for(Post), Some("投稿は削除済み"));
+        assert_eq!(AlreadyDeleted.action_detail_for(Event), Some("イベントは削除済み"));
+        assert_eq!(PostDeleted.action_detail_for(Event), None);
+        assert_eq!(EventDeleted.action_detail_for(Post), None);
+        assert_eq!(AlreadyDeleted.action_detail_for(User), None);
+        assert_eq!(AlreadyDeleted.action_detail_for(Question), None);
+        assert_eq!(AlreadyDeleted.action_detail_for(DirectMessage), None);
+    }
+
+    #[test]
     fn 停止理由は空と全角空白と500文字超を弾く() {
         assert_eq!(validate_suspend_reason("　規約違反のため　").expect("ok"), "規約違反のため");
         assert!(validate_suspend_reason("   ").is_err());
@@ -492,5 +507,11 @@ mod tests {
             validate_suspend_reason(&"あ".repeat(500)).expect("500 chars").chars().count(),
             500
         );
+        // コードポイントで数える(UTF-16 で 2 単位の絵文字も 1 文字)
+        assert_eq!(
+            validate_suspend_reason(&"😀".repeat(500)).expect("500 emoji").chars().count(),
+            500
+        );
+        assert!(validate_suspend_reason(&"😀".repeat(501)).is_err());
     }
 }

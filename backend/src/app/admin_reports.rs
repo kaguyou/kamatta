@@ -138,6 +138,7 @@ pub async fn close_report(
 }
 
 /// sd26-16〜25: sd41(投稿の削除)または sd40(イベントの削除)の成功後に、通報を対応済みに更新する。
+/// 開いた時点で対象が本人に削除済みだったときは `AlreadyDeleted` で「投稿は削除済み」等にする(管理者が消した記録と混ぜない)。
 /// 管理者操作ログ(種別 10/11)は sd41/sd40 側で記録済みのため二重に記録しない(admin-operation-log-targets.md)。
 pub async fn resolve_report(
     deps: &AdminReportsDeps,
@@ -149,13 +150,12 @@ pub async fn resolve_report(
     if locked.status != ReportStatus::Pending {
         return Err(DomainError::Conflict("この通報はすでに対応済みです".into()));
     }
-    if locked.target_type != action.expected_target_type() {
+    let Some(action_detail) = action.action_detail_for(locked.target_type) else {
         return Err(DomainError::Invalid(format!(
-            "通報対象({})と対応({})が一致しません",
-            locked.target_type.label(),
-            action.action_detail()
+            "通報対象({})にはこの対応はできません",
+            locked.target_type.label()
         )));
-    }
+    };
     if !locked.target_is_deleted {
         return Err(DomainError::Conflict(format!(
             "対象の{}がまだ削除されていません",
@@ -163,7 +163,6 @@ pub async fn resolve_report(
         )));
     }
 
-    let action_detail = action.action_detail();
     // sd26-17〜19・22〜24: 通報の状態を更新する
     if !tx.mark_report_resolved(report_id, action_detail).await? {
         return Err(DomainError::Conflict("この通報はすでに対応済みです".into()));
@@ -728,6 +727,140 @@ mod tests {
         let s = store.lock().expect("lock");
         assert!(!s.committed);
         assert!(s.suspended_accounts.is_empty());
+        assert!(s.logs.is_empty());
+    }
+
+    fn locked_pending(
+        target_type: ReportTargetType,
+        target_is_deleted: bool,
+    ) -> LockedReportForAction {
+        LockedReportForAction {
+            report_id: ReportId(30),
+            status: ReportStatus::Pending,
+            target_type,
+            target_id: 50,
+            target_is_deleted,
+            target_user_id: UserId(5),
+            target_google_account_id: "sub-5".into(),
+            target_user_status: UserStatus::Active,
+        }
+    }
+
+    #[tokio::test]
+    async fn sd26_開いた時点で本人が消していた投稿は投稿は削除済みとして対応済みにする() {
+        let store = Arc::new(Mutex::new(FakeStore {
+            locked: Some(locked_pending(ReportTargetType::Post, true)),
+            ..Default::default()
+        }));
+        let out = resolve_report(
+            &deps_with(store.clone(), None),
+            ReportId(30),
+            ResolveReportAction::AlreadyDeleted,
+        )
+        .await
+        .expect("resolved");
+        assert_eq!(out.action_detail, "投稿は削除済み");
+        let s = store.lock().expect("lock");
+        assert!(s.committed);
+        assert_eq!(s.resolved_reports, vec![(ReportId(30), "投稿は削除済み".into())]);
+        assert!(s.logs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn sd26_削除済みの対応はユーザーの通報には使えず400でコミットしない() {
+        let store = Arc::new(Mutex::new(FakeStore {
+            locked: Some(locked_pending(ReportTargetType::User, true)),
+            ..Default::default()
+        }));
+        assert!(matches!(
+            resolve_report(
+                &deps_with(store.clone(), None),
+                ReportId(30),
+                ResolveReportAction::AlreadyDeleted
+            )
+            .await,
+            Err(DomainError::Invalid(_))
+        ));
+        assert!(!store.lock().expect("lock").committed);
+    }
+
+    #[tokio::test]
+    async fn sd26_条件付き更新が0行なら409でコミットしない() {
+        // 閉じる: 通報の更新が 0 行(ロックの後に誰かが対応済みにした)
+        let store = Arc::new(Mutex::new(FakeStore {
+            locked: Some(locked_pending(ReportTargetType::Post, false)),
+            mark_resolved_returns: Some(false),
+            ..Default::default()
+        }));
+        assert!(matches!(
+            close_report(&deps_with(store.clone(), None), AdminId(1), ReportId(30)).await,
+            Err(DomainError::Conflict(_))
+        ));
+        {
+            let s = store.lock().expect("lock");
+            assert!(!s.committed);
+            assert!(s.logs.is_empty());
+        }
+
+        // 削除後の対応済み: 通報の更新が 0 行
+        let store = Arc::new(Mutex::new(FakeStore {
+            locked: Some(locked_pending(ReportTargetType::Post, true)),
+            mark_resolved_returns: Some(false),
+            ..Default::default()
+        }));
+        assert!(matches!(
+            resolve_report(
+                &deps_with(store.clone(), None),
+                ReportId(30),
+                ResolveReportAction::PostDeleted
+            )
+            .await,
+            Err(DomainError::Conflict(_))
+        ));
+        assert!(!store.lock().expect("lock").committed);
+
+        // 停止: Googleアカウントの更新が 0 行(ロックの後に停止された)
+        let store = Arc::new(Mutex::new(FakeStore {
+            locked: Some(locked_pending(ReportTargetType::User, false)),
+            suspend_returns: Some(false),
+            ..Default::default()
+        }));
+        assert!(matches!(
+            suspend_user_from_report(
+                &deps_with(store.clone(), None),
+                AdminId(1),
+                ReportId(30),
+                "スパム"
+            )
+            .await,
+            Err(DomainError::Conflict(_))
+        ));
+        {
+            let s = store.lock().expect("lock");
+            assert!(!s.committed);
+            assert!(s.revoked_accounts.is_empty());
+            assert!(s.resolved_reports.is_empty());
+            assert!(s.logs.is_empty());
+        }
+
+        // 停止: 停止はできたが通報の更新が 0 行
+        let store = Arc::new(Mutex::new(FakeStore {
+            locked: Some(locked_pending(ReportTargetType::User, false)),
+            mark_resolved_returns: Some(false),
+            ..Default::default()
+        }));
+        assert!(matches!(
+            suspend_user_from_report(
+                &deps_with(store.clone(), None),
+                AdminId(1),
+                ReportId(30),
+                "スパム"
+            )
+            .await,
+            Err(DomainError::Conflict(_))
+        ));
+        let s = store.lock().expect("lock");
+        assert!(!s.committed);
         assert!(s.logs.is_empty());
     }
 }

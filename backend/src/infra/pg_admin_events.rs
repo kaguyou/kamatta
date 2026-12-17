@@ -354,7 +354,7 @@ impl AdminEventQueryRepo for PgAdminEventQueryRepo {
                LEFT JOIN buildings b ON b.building_id = f.building_id
               WHERE e.is_deleted = false
                 AND e.starts_at < $2
-                AND e.ends_at >= $1
+                AND e.ends_at > $1
               ORDER BY e.starts_at ASC, e.event_id ASC",
         )
         .bind(range_start)

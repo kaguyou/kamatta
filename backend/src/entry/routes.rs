@@ -1160,13 +1160,13 @@ struct AdminReportsQuery {
     status: Option<String>,
 }
 
-/// sd25-2〜12: 通報一覧とダッシュボード件数。
+/// sd25-2〜12: 通報一覧とダッシュボード件数。既定は図(sd25-3・12)どおり未対応の通報だけ。
 async fn admin_list_reports(
     _auth: AuthenticatedAdmin,
     State(deps): State<AdminReportsDeps>,
     Query(query): Query<AdminReportsQuery>,
 ) -> ApiResult<Json<ReportListOutcome>> {
-    let status = match query.status.as_deref().unwrap_or("all") {
+    let status = match query.status.as_deref().unwrap_or("pending") {
         "all" => ReportStatusFilter::All,
         "pending" => ReportStatusFilter::Pending,
         "resolved" => ReportStatusFilter::Resolved,

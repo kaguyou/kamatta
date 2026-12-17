@@ -173,7 +173,9 @@ export function userStateLabel(state: AdminUserState): string {
   }
 }
 
-export async function fetchReports(status: ReportStatusFilter = "all"): Promise<ReportListOutcome> {
+export async function fetchReports(
+  status: ReportStatusFilter = "pending",
+): Promise<ReportListOutcome> {
   return apiRequest<ReportListOutcome>(`/admin/reports?status=${encodeURIComponent(status)}`);
 }
 
@@ -189,7 +191,8 @@ export async function closeReport(reportId: number): Promise<ReportActionOutcome
 
 export async function resolveReport(
   reportId: number,
-  action: "post_deleted" | "event_deleted",
+  // post_deleted・event_deleted: 管理者が sd41・sd40 で消した直後。already_deleted: 開いた時点で本人が消していた
+  action: "post_deleted" | "event_deleted" | "already_deleted",
 ): Promise<ReportActionOutcome> {
   return apiRequest<ReportActionOutcome>(`/admin/reports/${reportId}/resolve`, {
     method: "POST",

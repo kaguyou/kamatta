@@ -16,7 +16,7 @@ type ReportsPageProps = {
 };
 
 export function ReportsPage({ onSelectReport, onUnauthorized }: ReportsPageProps) {
-  const [statusFilter, setStatusFilter] = useState<ReportStatusFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<ReportStatusFilter>("pending");
   const [counts, setCounts] = useState<ReportDashboardCounts | null>(null);
   const [reports, setReports] = useState<ReportListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -78,9 +78,9 @@ export function ReportsPage({ onSelectReport, onUnauthorized }: ReportsPageProps
       <div className="tab-bar" role="tablist" aria-label="通報の状態フィルタ">
         {(
           [
+            { key: "pending", label: "未対応" },
+            { key: "resolved", label: "対応済み" },
             { key: "all", label: "すべて（未対応優先）" },
-            { key: "pending", label: "未対応のみ" },
-            { key: "resolved", label: "対応済みのみ" },
           ] as const
         ).map((tab) => (
           <button

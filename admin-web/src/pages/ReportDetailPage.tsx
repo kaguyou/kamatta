@@ -30,6 +30,8 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [suspendReason, setSuspendReason] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
+  // この画面で管理者が sd41 で消したか(開いた時点で本人が消していた投稿と区別する)
+  const [deletedByAdmin, setDeletedByAdmin] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -82,30 +84,57 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
     }
   }
 
-  // sd26 ref 投稿の削除 → 16〜20: sd41(投稿の削除)を再利用し、削除できたら通報を対応済みにする
+  // sd26 ref 投稿の削除 → 16〜20: sd41(投稿の削除)を再利用し、削除できたら通報を対応済みにする。
+  // 開いた時点で本人が消していた投稿は消さず、「投稿は削除済み」として対応済みにする(product-specs/通報.md)
   async function handleDeletePost() {
     if (!detail || detail.target.kind !== "post") return;
+    const alreadyDeleted = detail.target.is_deleted && !deletedByAdmin;
     setBusyAction("delete-post");
     setActionError(null);
     setNotice(null);
     try {
       if (!detail.target.is_deleted) {
         await deletePostByAdmin(detail.target.post_id);
+        setDeletedByAdmin(true);
+        setDetail((prev) =>
+          prev && prev.target.kind === "post"
+            ? { ...prev, target: { ...prev.target, is_deleted: true } }
+            : prev,
+        );
       }
-      const outcome = await resolveReport(reportId, "post_deleted");
-      setDetail((prev) =>
-        prev && prev.target.kind === "post"
-          ? {
-              ...prev,
-              status: outcome.status,
-              action_detail: outcome.action_detail,
-              target: { ...prev.target, is_deleted: true },
-            }
-          : prev,
+      const outcome = await resolveReport(
+        reportId,
+        alreadyDeleted ? "already_deleted" : "post_deleted",
       );
-      setNotice("投稿を削除し、通報を対応済みにしました。");
+      setDetail((prev) =>
+        prev ? { ...prev, status: outcome.status, action_detail: outcome.action_detail } : prev,
+      );
+      setNotice(
+        alreadyDeleted
+          ? "投稿は削除済みのため、通報を対応済みにしました。"
+          : "投稿を削除し、通報を対応済みにしました。",
+      );
     } catch (e: unknown) {
       handleActionError(e, "投稿の削除または対応済み更新に失敗しました。");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  // 主催者が先に消していたイベントの通報は、消さずに「イベントは削除済み」として対応済みにする
+  async function handleResolveDeletedEvent() {
+    if (!detail || detail.target.kind !== "event" || !detail.target.is_deleted) return;
+    setBusyAction("resolve-event");
+    setActionError(null);
+    setNotice(null);
+    try {
+      const outcome = await resolveReport(reportId, "already_deleted");
+      setDetail((prev) =>
+        prev ? { ...prev, status: outcome.status, action_detail: outcome.action_detail } : prev,
+      );
+      setNotice("イベントは削除済みのため、通報を対応済みにしました。");
+    } catch (e: unknown) {
+      handleActionError(e, "通報の対応済み更新に失敗しました。");
     } finally {
       setBusyAction(null);
     }
@@ -364,17 +393,31 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
                     {busyAction === "delete-post"
                       ? "処理中..."
                       : detail.target.is_deleted
-                        ? "対応済みにする（投稿削除済み）"
+                        ? "対応済みにする（投稿は削除済み）"
                         : "投稿を削除"}
                   </button>
                 </div>
               )}
 
-              {detail.target.kind === "event" && (
-                <p className="muted">
-                  イベントの削除(sd40)はイベント機能の取り込み後につなぐ(#152)。
-                </p>
-              )}
+              {detail.target.kind === "event" &&
+                (detail.target.is_deleted ? (
+                  <div className="action-block">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={busyAction !== null}
+                      onClick={() => void handleResolveDeletedEvent()}
+                    >
+                      {busyAction === "resolve-event"
+                        ? "処理中..."
+                        : "対応済みにする（イベントは削除済み）"}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="muted">
+                    イベントの削除(sd40)はイベント機能の取り込み後につなぐ(#152)。
+                  </p>
+                ))}
 
               <div className="action-block stack-form narrow-form">
                 <label>
