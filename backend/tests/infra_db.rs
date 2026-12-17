@@ -6779,3 +6779,220 @@ async fn pg_social_プロフィール編集とフォロー物理削除と通知�
     .expect("ops");
     assert_eq!(ops, vec![(15,), (16,), (17,), (18,), (19,)]);
 }
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_events_sd19_sd22_ユーザー別イベント一覧は公開範囲と中止日と利用中ユーザーを守る() {
+    use kamatta_backend::domain::department::DepartmentId;
+    use kamatta_backend::domain::event::{
+        CreateEventData, EventRepo, EventVenueType, EventVisibility,
+    };
+    use kamatta_backend::infra::pg_events::PgEventRepo;
+
+    let pool = connect_test_db().await;
+    sqlx::query(
+        "TRUNCATE TABLE event_shares, event_likes, event_questions, event_announcements,
+                        event_participations, event_visibility_targets, events,
+                        profiles, users, google_accounts, departments
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(&pool)
+    .await
+    .expect("truncate");
+
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 3, 0, 0).single().expect("now");
+
+    let (dept1,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('ITカレッジ', 'AI科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept1");
+    let (dept2,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('デザインカレッジ', 'デザイン科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept2");
+
+    // 4 人: u1(学生・dept1), u2(学生・dept2), u3(教職員), u4(停止済み), u5(削除済み)
+    let mut uids = Vec::new();
+    for (idx, (utype, dept, status, deleted)) in [
+        (1, Some(dept1), 1, false),
+        (1, Some(dept2), 1, false),
+        (2, None, 1, false),
+        (1, Some(dept1), 2, false),
+        (1, Some(dept1), 1, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let i = idx + 1;
+        let sub = format!("prof-ev-u{i}");
+        let (ga_id,): (i64,) = sqlx::query_as(
+            "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
+             VALUES ($1, $2, $3, CASE WHEN $3 = 2 THEN '規約違反' ELSE NULL END, CASE WHEN $3 = 2 THEN $4 ELSE NULL END)
+             RETURNING google_account_id",
+        )
+        .bind(&sub)
+        .bind(format!("a024c400{i}@g.neec.ac.jp"))
+        .bind(status)
+        .bind(now)
+        .fetch_one(&pool)
+        .await
+        .expect("ga");
+        let (uid,): (i64,) = sqlx::query_as(
+            "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, is_deleted, deleted_at, created_at)
+             VALUES ($1, 1, $2, $3, true, $4, CASE WHEN $4 THEN $5 ELSE NULL END, $5)
+             RETURNING user_id",
+        )
+        .bind(ga_id)
+        .bind(utype)
+        .bind(if utype == 1 { Some(format!("a024c400{i}")) } else { None })
+        .bind(deleted)
+        .bind(now)
+        .fetch_one(&pool)
+        .await
+        .expect("u");
+        sqlx::query(
+            "INSERT INTO profiles (user_id, display_name, department_id) VALUES ($1, $2, $3)",
+        )
+        .bind(uid)
+        .bind(format!("利用者{i}"))
+        .bind(dept)
+        .execute(&pool)
+        .await
+        .expect("p");
+        uids.push(UserId(uid));
+    }
+    let (u1, u2, u3_staff, u4_suspended, u5_deleted) =
+        (uids[0], uids[1], uids[2], uids[3], uids[4]);
+
+    let repo = PgEventRepo::new(pool.clone());
+    assert!(repo.is_active_user(u1).await.expect("u1 active"));
+    assert!(!repo.is_active_user(u4_suspended).await.expect("u4 suspended"));
+    assert!(!repo.is_active_user(u5_deleted).await.expect("u5 deleted"));
+    assert!(!repo.is_active_user(UserId(99999)).await.expect("missing"));
+
+    let make_data =
+        |title: &str, starts: DateTime<Utc>, vis: EventVisibility, depts: Vec<DepartmentId>| {
+            CreateEventData {
+                title: title.into(),
+                organizer_display_name: "主催者".into(),
+                cover_image_path: None,
+                starts_at: starts,
+                ends_at: starts + TimeDelta::hours(2),
+                doors_open_at: None,
+                venue_type: EventVenueType::Online,
+                facility_id: None,
+                place: Some("https://meet.example/e".into()),
+                visibility: vis,
+                department_ids: depts,
+                has_capacity: false,
+                capacity: None,
+                entry_deadline: None,
+                description: None,
+            }
+        };
+
+    // u1 主催: 学科1限定(2日後)
+    let e_dept1 = repo
+        .create_event(
+            u1,
+            &make_data(
+                "学科1限定",
+                now + TimeDelta::days(2),
+                EventVisibility::SelectedDepartments,
+                vec![DepartmentId(dept1)],
+            ),
+            now,
+        )
+        .await
+        .expect("e_dept1");
+    // u2 主催・全体公開(1日後)に u1 が参加
+    let e_joined = repo
+        .create_event(
+            u2,
+            &make_data(
+                "参加中全体公開",
+                now + TimeDelta::days(1),
+                EventVisibility::WholeCampus,
+                vec![],
+            ),
+            now,
+        )
+        .await
+        .expect("e_joined");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 1, $3)",
+    )
+    .bind(u1.0)
+    .bind(e_joined.0)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("join");
+
+    // u1 主催・当日中止(残る) & 前日中止(消える) & 削除済み(消える)
+    let e_cancel_today = repo
+        .create_event(
+            u1,
+            &make_data("今日中止", now + TimeDelta::hours(2), EventVisibility::WholeCampus, vec![]),
+            now,
+        )
+        .await
+        .expect("e_cancel_today");
+    repo.cancel_event(e_cancel_today, u1, "雨天", now).await.expect("cancel today");
+
+    let e_cancel_past = repo
+        .create_event(
+            u1,
+            &make_data("昨日中止", now - TimeDelta::days(1), EventVisibility::WholeCampus, vec![]),
+            now - TimeDelta::days(2),
+        )
+        .await
+        .expect("e_cancel_past");
+    sqlx::query(
+        "UPDATE events SET event_status = 2, cancel_reason = '過去中止', canceled_at = $2 WHERE event_id = $1",
+    )
+    .bind(e_cancel_past.0)
+    .bind(now - TimeDelta::days(2))
+    .execute(&pool)
+    .await
+    .expect("cancel past");
+
+    let e_deleted = repo
+        .create_event(
+            u1,
+            &make_data("削除済み", now + TimeDelta::days(3), EventVisibility::WholeCampus, vec![]),
+            now,
+        )
+        .await
+        .expect("e_deleted");
+    sqlx::query("UPDATE events SET is_deleted = true, deleted_at = $2 WHERE event_id = $1")
+        .bind(e_deleted.0)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("soft delete");
+
+    let v1 = repo.find_viewer(u1).await.expect("v1").expect("some");
+    let v2 = repo.find_viewer(u2).await.expect("v2").expect("some");
+    let v3 = repo.find_viewer(u3_staff).await.expect("v3").expect("some");
+
+    // u1 自身: 今日中止 → 参加中全体公開 → 学科1限定(日付昇順。昨日中止・削除済みは出ない)
+    let own = repo.list_user_events(u1, &v1, now, 20, 0).await.expect("own");
+    let own_ids: Vec<_> = own.iter().map(|e| e.event_id).collect();
+    assert_eq!(own_ids, vec![e_cancel_today, e_joined, e_dept1]);
+
+    // u2(他学科)から u1 を見る: 学科1限定イベントは絶対に出ない
+    let from_u2 = repo.list_user_events(u1, &v2, now, 20, 0).await.expect("from_u2");
+    let from_u2_ids: Vec<_> = from_u2.iter().map(|e| e.event_id).collect();
+    assert_eq!(from_u2_ids, vec![e_cancel_today, e_joined]);
+
+    // 教職員(u3)から u1 を見る: 学科1限定も含めて 3 件すべて見える
+    let from_staff = repo.list_user_events(u1, &v3, now, 20, 0).await.expect("from_staff");
+    let from_staff_ids: Vec<_> = from_staff.iter().map(|e| e.event_id).collect();
+    assert_eq!(from_staff_ids, vec![e_cancel_today, e_joined, e_dept1]);
+}

@@ -198,7 +198,9 @@ pub fn app_router(state: AppState) -> Router {
         .route("/dm/rooms", get(dm_list_rooms).post(dm_open_room))
         .route("/dm/rooms/{room_id}/messages", get(dm_list_messages).post(dm_send_message))
         .route("/dm/media/upload-urls", post(dm_issue_upload_urls))
-        // --- イベント機能(sd07・sd08・sd09・sd40・sd42) ---
+        // --- イベント機能(sd07・sd08・sd09・sd40・sd42・sd19/sd22 イベントタブ) ---
+        .route("/profile/me/events", get(list_own_events))
+        .route("/users/{user_id}/events", get(list_user_events))
         .route("/events", get(list_events).post(create_event))
         .route("/events/cover/upload-url", post(issue_event_cover_upload_url))
         .route("/events/{event_id}", get(get_event_detail).put(update_event).delete(delete_event))
@@ -267,6 +269,8 @@ pub fn events_router(
         }
     }
     Router::new()
+        .route("/profile/me/events", get(list_own_events))
+        .route("/users/{user_id}/events", get(list_user_events))
         .route("/events", get(list_events).post(create_event))
         .route("/events/cover/upload-url", post(issue_event_cover_upload_url))
         .route("/events/{event_id}", get(get_event_detail).put(update_event).delete(delete_event))
@@ -1759,6 +1763,42 @@ async fn list_events(
         filter,
         query.sort.unwrap_or_default(),
         query.participating.unwrap_or(false),
+        query.limit,
+        query.offset,
+    )
+    .await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize)]
+struct UserEventsQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd19-10〜18: 自分のプロフィールのイベントタブ(主催・参加中のイベント一覧)を取得する。
+async fn list_own_events(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Query(query): Query<UserEventsQuery>,
+) -> ApiResult<Json<EventListOutcome>> {
+    let user_id = require_user(auth)?;
+    let outcome = app::events::list_own_events(&deps, user_id, query.limit, query.offset).await?;
+    Ok(Json(outcome))
+}
+
+/// sd22-20〜25: 指定ユーザーのイベントタブ(公開範囲内の主催・参加中イベント一覧)を取得する。
+async fn list_user_events(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(target_user_id): Path<i64>,
+    Query(query): Query<UserEventsQuery>,
+) -> ApiResult<Json<EventListOutcome>> {
+    let viewer_id = require_user(auth)?;
+    let outcome = app::events::list_user_events(
+        &deps,
+        viewer_id,
+        UserId(target_user_id),
         query.limit,
         query.offset,
     )

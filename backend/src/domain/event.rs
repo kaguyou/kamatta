@@ -1085,6 +1085,9 @@ pub trait EventRepo: Send + Sync {
     /// 閲覧者(区分・所属学科・表示名)を取得する。
     async fn find_viewer(&self, user_id: UserId) -> DomainResult<Option<EventViewer>>;
 
+    /// 対象ユーザーが利用中(未削除かつ Google アカウントが利用中)かを返す(sd22)。
+    async fn is_active_user(&self, user_id: UserId) -> DomainResult<bool>;
+
     /// sd07-3〜8・12〜17・21〜26・33〜38: 公開範囲内で、中止したものは開催日(JST)が終わるまでのイベント一覧を取得する。
     #[allow(clippy::too_many_arguments)]
     async fn list_events(
@@ -1093,6 +1096,17 @@ pub trait EventRepo: Send + Sync {
         filter: &EventFilter,
         sort: EventSort,
         participating_only: bool,
+        now: DateTime<Utc>,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<StoredEventListItem>>;
+
+    /// sd19-11〜18・sd22-21〜25: 指定ユーザーが主催または参加中(状態=参加・未削除)のイベントのうち、
+    /// 閲覧者の公開範囲内で、中止したものは開催日(JST)が終わるまでのイベントを開始日時昇順で取得する。
+    async fn list_user_events(
+        &self,
+        target_user_id: UserId,
+        viewer: &EventViewer,
         now: DateTime<Utc>,
         limit: i64,
         offset: i64,

@@ -658,12 +658,25 @@ impl EventRepo for NoopPosts {
     async fn find_viewer(&self, _user_id: UserId) -> DomainResult<Option<EventViewer>> {
         Ok(None)
     }
+    async fn is_active_user(&self, _user_id: UserId) -> DomainResult<bool> {
+        Ok(false)
+    }
     async fn list_events(
         &self,
         _viewer: &EventViewer,
         _filter: &EventFilter,
         _sort: EventSort,
         _participating_only: bool,
+        _now: DateTime<Utc>,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredEventListItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_user_events(
+        &self,
+        _target_user_id: UserId,
+        _viewer: &EventViewer,
         _now: DateTime<Utc>,
         _limit: i64,
         _offset: i64,
