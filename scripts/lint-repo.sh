@@ -2,7 +2,7 @@
 # リポジトリ全体の lint(言語ごとの lint は Makefile の lint-backend / lint-admin-web / lint-android)。
 # 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無、マイグレーションの表の RLS、
 #       生成物(db-schema.md)の鮮度、ADR の本文の書き換え、ADR の状態と一覧の食い違い、README「構成」と AGENTS.md §3 と実物の一致、
-#       負債台帳に行を足していないか、停止時フックのふるまい。
+#       負債台帳に行を足していないか、番号の無い Issue への先送り、停止時フックのふるまい。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
@@ -113,6 +113,13 @@ fi
 # 負債台帳はやめた(ADR-0055)。案内だけにして、表の行を足さない
 if grep -qE '^[[:space:]]*[|]' docs/exec-plans/tech-debt-tracker.md 2>/dev/null; then
   fail "docs/exec-plans/tech-debt-tracker.md に表の行がある。台帳はやめた(ADR-0055)。後でやること・決めていないことは Issue に書く"
+fi
+# 後でやること・決めていないことは番号つきの Issue に書く(ADR-0055)。「Issue を作るときに入れる」のような
+# 番号の無い先送りは、誰も作らずに忘れられる(AGENTS.md §9、2026-12-17 #143 で同じ PR の中でくり返した)。
+# docs/references/ は届いた資料の写しなので見ない
+if unnumbered=$(git ls-files -z '*.md' ':!docs/references/**' | xargs -0 grep -nE 'Issue ?(を作るときに|はまだ作っていない|をまだ作っていない|に入れる)'); then
+  fail "番号の無い Issue への先送りがある。Issue を作って #番号で書く(ADR-0055):
+$unnumbered"
 fi
 ./scripts/check-structure.sh || status=1
 
