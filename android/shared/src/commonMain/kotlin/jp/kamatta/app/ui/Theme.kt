@@ -24,6 +24,14 @@ object KamattaColors {
     val ErrorDark = Color(0xFF9B2316)
     val ErrorSurface = Color(0xFFFDF3F1)
     val ErrorTextDark = Color(0xFF7A1C12)
+    val SaturdayBlue = Color(0xFF1F4FA8)
+    val SegmentBackground = Color(0xFFEBEDF3)
+    val CategoryClass = Color(0xFF0B6BB0)
+    val CategoryAssignment = Color(0xFFC8501A)
+    val CategoryEvent = Color(0xFFE5A000)
+    val CategoryPartTime = Color(0xFF0B7A57)
+    val CategoryPrivate = Color(0xFFA64D88)
+    val CategoryOther = Color(0xFF6B7280)
 }
 
 private val KamattaColorScheme = lightColorScheme(
