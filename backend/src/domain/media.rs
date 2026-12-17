@@ -167,6 +167,25 @@ pub fn validate_post_media_paths(
     kind: MediaKind,
     paths: &[String],
 ) -> DomainResult<Vec<String>> {
+    let required_prefix = format!("posts/{}/", author_id.0);
+    validate_media_paths_with_prefix(&required_prefix, kind, paths)
+}
+
+/// sd18-20: DM に登録する保存先一覧を検証する(自分のアップロード領域配下のみ許可)。
+pub fn validate_dm_media_paths(
+    sender_id: UserId,
+    kind: MediaKind,
+    paths: &[String],
+) -> DomainResult<Vec<String>> {
+    let required_prefix = format!("dm/{}/", sender_id.0);
+    validate_media_paths_with_prefix(&required_prefix, kind, paths)
+}
+
+fn validate_media_paths_with_prefix(
+    required_prefix: &str,
+    kind: MediaKind,
+    paths: &[String],
+) -> DomainResult<Vec<String>> {
     if paths.is_empty() {
         return Err(DomainError::Invalid("添付ファイルの保存先が空".into()));
     }
@@ -176,31 +195,75 @@ pub fn validate_post_media_paths(
             MediaKind::Video => format!("動画は {MAX_VIDEO_COUNT} 本まで添付できる"),
         }));
     }
-    let required_prefix = format!("posts/{}/", author_id.0);
     let mut seen = HashSet::with_capacity(paths.len());
     let mut normalized = Vec::with_capacity(paths.len());
     for raw in paths {
-        let p = raw.trim();
-        if p.is_empty() || p.chars().count() > MAX_STORAGE_PATH_CHARS {
-            return Err(DomainError::Invalid("保存先パスが不正".into()));
-        }
-        if !p.starts_with(&required_prefix)
-            || p.contains("..")
-            || p.contains('\\')
-            || p.bytes().any(|b| b.is_ascii_control())
-        {
-            return Err(DomainError::Invalid("保存先パスが不正".into()));
-        }
-        let rest = &p[required_prefix.len()..];
-        if rest.is_empty() || rest.contains('/') {
-            return Err(DomainError::Invalid("保存先パスが不正".into()));
-        }
-        if !seen.insert(p.to_string()) {
+        let p = validate_single_scoped_path(raw, required_prefix)?;
+        if !seen.insert(p.clone()) {
             return Err(DomainError::Invalid("同じファイルが重複指定されている".into()));
         }
-        normalized.push(p.to_string());
+        normalized.push(p);
     }
     Ok(normalized)
+}
+
+/// sd09-33: イベントのカバー画像保存先を検証する(自分のアップロード領域 `events/{user_id}/` 配下のみ許可)。
+pub fn validate_event_cover_path(organizer_id: UserId, raw_path: &str) -> DomainResult<String> {
+    let required_prefix = format!("events/{}/", organizer_id.0);
+    validate_single_scoped_path(raw_path, &required_prefix)
+}
+
+fn validate_single_scoped_path(raw: &str, required_prefix: &str) -> DomainResult<String> {
+    let p = raw.trim();
+    if p.is_empty() || p.chars().count() > MAX_STORAGE_PATH_CHARS {
+        return Err(DomainError::Invalid("保存先パスが不正".into()));
+    }
+    if !p.starts_with(required_prefix)
+        || p.contains("..")
+        || p.contains('\\')
+        || p.bytes().any(|b| b.is_ascii_control())
+    {
+        return Err(DomainError::Invalid("保存先パスが不正".into()));
+    }
+    let rest = &p[required_prefix.len()..];
+    if rest.is_empty() || rest.contains('/') {
+        return Err(DomainError::Invalid("保存先パスが不正".into()));
+    }
+    Ok(p.to_string())
+}
+
+/// 写真・動画ストレージの抽象(ADR-0016・ADR-0069)。
+/// 本番は `SupabaseMediaStorage`、開発時のみ `LocalDiskMediaStorage` を差し込む。
+#[async_trait]
+pub trait MediaStorage: Send + Sync {
+    /// sd04-22: 指定した保存先への一時アップロード URL を発行する。
+    async fn issue_upload_url(
+        &self,
+        storage_path: &str,
+        content_type: &str,
+        max_bytes: u64,
+    ) -> DomainResult<IssuedUploadUrl>;
+
+    /// sd03・sd05: 保存先の一覧から署名付き閲覧 URL をまとめて発行する。
+    /// 戻り値は `storage_paths` と同じ順・同じ件数。発行できなかった保存先(無いファイルなど)は `None` にし、
+    /// その理由は実装側(infra)がログに残す。ストレージ自体に届かないときだけ `Err` を返す。
+    async fn issue_download_urls(
+        &self,
+        storage_paths: &[String],
+    ) -> DomainResult<Vec<Option<String>>>;
+
+    /// 保存先 1 件の署名付き閲覧 URL を発行する(発行できなければ `NotFound`)。
+    async fn issue_download_url(&self, storage_path: &str) -> DomainResult<String> {
+        self.issue_download_urls(&[storage_path.to_string()])
+            .await?
+            .into_iter()
+            .next()
+            .flatten()
+            .ok_or(DomainError::NotFound)
+    }
+
+    /// sd04-24: 保存先に置かれたファイルの大きさと種類を返す。無ければ `None`。
+    async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>>;
 }
 
 /// 保存先パスが `profiles/` 配下のストレージパスか判定する(署名付き閲覧 URL 変換の対象)。
@@ -240,40 +303,6 @@ pub fn validate_profile_image_ref(
         return Err(DomainError::Invalid("画像の保存先パスが不正です".into()));
     }
     Ok(Some(trimmed.to_string()))
-}
-
-/// 写真・動画ストレージの抽象(ADR-0016・ADR-0069)。
-/// 本番は `SupabaseMediaStorage`、開発時のみ `LocalDiskMediaStorage` を差し込む。
-#[async_trait]
-pub trait MediaStorage: Send + Sync {
-    /// sd04-22: 指定した保存先への一時アップロード URL を発行する。
-    async fn issue_upload_url(
-        &self,
-        storage_path: &str,
-        content_type: &str,
-        max_bytes: u64,
-    ) -> DomainResult<IssuedUploadUrl>;
-
-    /// sd03・sd05: 保存先の一覧から署名付き閲覧 URL をまとめて発行する。
-    /// 戻り値は `storage_paths` と同じ順・同じ件数。発行できなかった保存先(無いファイルなど)は `None` にし、
-    /// その理由は実装側(infra)がログに残す。ストレージ自体に届かないときだけ `Err` を返す。
-    async fn issue_download_urls(
-        &self,
-        storage_paths: &[String],
-    ) -> DomainResult<Vec<Option<String>>>;
-
-    /// 保存先 1 件の署名付き閲覧 URL を発行する(発行できなければ `NotFound`)。
-    async fn issue_download_url(&self, storage_path: &str) -> DomainResult<String> {
-        self.issue_download_urls(&[storage_path.to_string()])
-            .await?
-            .into_iter()
-            .next()
-            .flatten()
-            .ok_or(DomainError::NotFound)
-    }
-
-    /// sd04-24: 保存先に置かれたファイルの大きさと種類を返す。無ければ `None`。
-    async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>>;
 }
 
 #[cfg(test)]
@@ -371,6 +400,29 @@ mod tests {
             )
             .is_err()
         );
+
+        // イベントカバー画像は events/{user_id}/ 配下のみ許可
+        assert_eq!(
+            validate_event_cover_path(uid, "events/42/cover.png").expect("valid cover"),
+            "events/42/cover.png"
+        );
+        assert!(validate_event_cover_path(uid, "posts/42/cover.png").is_err());
+        assert!(validate_event_cover_path(uid, "events/99/cover.png").is_err());
+        assert!(validate_event_cover_path(uid, "events/42/../99/cover.png").is_err());
+    }
+
+    #[test]
+    fn dmの保存先パスも本人のdmプレフィックス配下だけ許可する() {
+        let uid = UserId(7);
+        assert_eq!(
+            validate_dm_media_paths(uid, MediaKind::Photo, &["dm/7/abc.jpg".into()])
+                .expect("valid dm path"),
+            vec!["dm/7/abc.jpg"]
+        );
+        assert!(
+            validate_dm_media_paths(uid, MediaKind::Photo, &["posts/7/abc.jpg".into()]).is_err()
+        );
+        assert!(validate_dm_media_paths(uid, MediaKind::Photo, &["dm/8/abc.jpg".into()]).is_err());
     }
 
     #[test]

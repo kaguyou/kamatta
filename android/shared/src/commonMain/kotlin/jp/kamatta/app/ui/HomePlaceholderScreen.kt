@@ -1,6 +1,6 @@
 package jp.kamatta.app.ui
 
-// ホーム画面(下部タブのタイムラインタブに sd03 タイムライン画面を組み込み、DM タブに未読目印を表示する)。
+// ホーム画面(下部タブのタイムラインタブに sd03 タイムライン画面、イベントタブに sd07 イベント一覧画面を組み込み、DM タブに未読目印を表示する)。
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +60,9 @@ fun HomePlaceholderScreen(
     onOpenNotifications: (() -> Unit)? = null,
     onOpenUserProfile: ((Long) -> Unit)? = null,
     onReportPost: ((Long) -> Unit)? = null,
+    eventsTabContent: (@Composable () -> Unit)? = null,
+    searchTabContent: (@Composable () -> Unit)? = null,
+    dmTabContent: (@Composable (onUnreadDmChanged: (Boolean) -> Unit) -> Unit)? = null,
     calendarTabContent: (@Composable () -> Unit)? = null,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -152,6 +155,13 @@ fun HomePlaceholderScreen(
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             if (selectedTab == HomeTab.MAP && mapTabContent != null) {
                 mapTabContent()
+            } else if (selectedTab == HomeTab.EVENTS && eventsTabContent != null) {
+                // sd07 イベント一覧画面
+                eventsTabContent()
+            } else if (selectedTab == HomeTab.SEARCH && searchTabContent != null) {
+                searchTabContent()
+            } else if (selectedTab == HomeTab.DM && dmTabContent != null) {
+                dmTabContent { hasUnreadDm = it }
             } else if (selectedTab == HomeTab.CALENDAR && calendarTabContent != null) {
                 calendarTabContent()
             } else if (selectedTab == HomeTab.TIMELINE) {

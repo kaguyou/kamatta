@@ -24,10 +24,13 @@ use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
+use crate::app::dm::{DmDeps, SendDmCommand};
+use crate::app::events::{CreateEventCommand, EventsDeps, UpdateEventCommand};
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::{CreatePostCommand, PostsDeps, SaveDraftCommand};
 use crate::app::register::RegisterDeps;
 use crate::app::schedule_editor::{ScheduleEditorDeps, UpsertScheduleCommand};
+use crate::app::search::{SearchCommand, SearchDeps};
 use crate::app::settings::SettingsDeps;
 use crate::app::social::{CreateReportCommand, SocialDeps, UpdateProfileCommand};
 use crate::domain::admin::{AdminListItem, AdminLoginOutcome, AdminProfile};
@@ -48,7 +51,17 @@ use crate::domain::calendar::{
     UserScheduleItem,
 };
 use crate::domain::department::{DepartmentId, DepartmentOptions};
+use crate::domain::dm::{
+    DirectMessageRoomId, DmMessageItem, DmMessagesOutcome, DmRoomListOutcome, NewDmMedia,
+    OpenDmRoomOutcome,
+};
 use crate::domain::error::DomainError;
+use crate::domain::event::{
+    DayBeforeRemindersOutcome, DeleteEventOutcome, DeleteEventQuestionOutcome,
+    EventAnnouncementItem, EventCancelParticipationOutcome, EventDetail, EventFilter, EventId,
+    EventJoinOutcome, EventLikeToggleOutcome, EventListOutcome, EventQuestionId, EventQuestionItem,
+    EventQuestionReplyItem, EventShareToggleOutcome, EventSort, EventVenueType, EventVisibility,
+};
 use crate::domain::facility::{
     AdminBuildingFacilityStatus, AdminDeleteFacilityPostOutcome, AdminOutdoorFacilityStatus,
     Building, BuildingId, BuildingInfo, CongestionSummary, Facility, FacilityId, FacilityUsePlanId,
@@ -68,6 +81,7 @@ use crate::domain::report::{
     ReportActionOutcome, ReportDetail, ReportId, ReportListOutcome, ReportStatusFilter,
     ResolveReportAction, SuspendUserFromReportOutcome,
 };
+use crate::domain::search::{SearchDiscoverOutcome, SearchOutcome, SearchTab};
 use crate::domain::settings::{
     DeleteAccountOutcome, LogoutOutcome, NotificationKindUpdated, NotifyOnUpdated, UserSettings,
 };
@@ -178,6 +192,29 @@ pub fn app_router(state: AppState) -> Router {
         .route("/notifications", get(list_notifications))
         .route("/reports/target", get(get_report_target))
         .route("/reports", post(create_report))
+        // --- 検索・DM 関連(sd15・sd17・sd18) ---
+        .route("/search/discover", get(search_discover))
+        .route("/search", get(search_execute))
+        .route("/dm/rooms", get(dm_list_rooms).post(dm_open_room))
+        .route("/dm/rooms/{room_id}/messages", get(dm_list_messages).post(dm_send_message))
+        .route("/dm/media/upload-urls", post(dm_issue_upload_urls))
+        // --- イベント機能(sd07・sd08・sd09・sd40・sd42) ---
+        .route("/events", get(list_events).post(create_event))
+        .route("/events/cover/upload-url", post(issue_event_cover_upload_url))
+        .route("/events/{event_id}", get(get_event_detail).put(update_event).delete(delete_event))
+        .route("/events/{event_id}/cancel", post(cancel_event))
+        .route("/events/{event_id}/like", post(toggle_event_like))
+        .route("/events/{event_id}/share", post(toggle_event_share))
+        .route("/events/{event_id}/participations", post(join_event))
+        .route("/events/{event_id}/participations/me", delete(cancel_event_participation))
+        .route("/events/{event_id}/announcements", post(create_event_announcement))
+        .route("/events/{event_id}/questions", post(create_event_question))
+        .route(
+            "/events/{event_id}/questions/{question_id}/replies",
+            post(create_event_question_reply),
+        )
+        .route("/events/{event_id}/questions/{question_id}", delete(delete_event_question))
+        .route("/internal/jobs/events/day-before-reminders", post(run_day_before_reminders))
         // --- 管理の通報と閲覧(sd25〜28・sd36・sd38) ---
         .route("/admin/reports", get(admin_list_reports))
         .route("/admin/reports/{report_id}", get(admin_get_report_detail))
@@ -200,6 +237,58 @@ pub fn app_router(state: AppState) -> Router {
             get(get_schedule).put(update_schedule).delete(delete_schedule),
         )
         .with_state(state)
+}
+
+/// イベント機能と認証だけで組み立てるルータ(イベントの統合テスト用)。
+pub fn events_router(
+    auth: AuthDeps,
+    events: EventsDeps,
+    dev_media_storage: DevMediaStorage,
+) -> Router {
+    #[derive(Clone)]
+    struct EventsTestState {
+        auth: AuthDeps,
+        events: EventsDeps,
+        dev_media_storage: DevMediaStorage,
+    }
+    impl axum::extract::FromRef<EventsTestState> for AuthDeps {
+        fn from_ref(s: &EventsTestState) -> Self {
+            s.auth.clone()
+        }
+    }
+    impl axum::extract::FromRef<EventsTestState> for EventsDeps {
+        fn from_ref(s: &EventsTestState) -> Self {
+            s.events.clone()
+        }
+    }
+    impl axum::extract::FromRef<EventsTestState> for DevMediaStorage {
+        fn from_ref(s: &EventsTestState) -> Self {
+            s.dev_media_storage.clone()
+        }
+    }
+    Router::new()
+        .route("/events", get(list_events).post(create_event))
+        .route("/events/cover/upload-url", post(issue_event_cover_upload_url))
+        .route("/events/{event_id}", get(get_event_detail).put(update_event).delete(delete_event))
+        .route("/events/{event_id}/cancel", post(cancel_event))
+        .route("/events/{event_id}/like", post(toggle_event_like))
+        .route("/events/{event_id}/share", post(toggle_event_share))
+        .route("/events/{event_id}/participations", post(join_event))
+        .route("/events/{event_id}/participations/me", delete(cancel_event_participation))
+        .route("/events/{event_id}/announcements", post(create_event_announcement))
+        .route("/events/{event_id}/questions", post(create_event_question))
+        .route(
+            "/events/{event_id}/questions/{question_id}/replies",
+            post(create_event_question_reply),
+        )
+        .route("/events/{event_id}/questions/{question_id}", delete(delete_event_question))
+        .route("/internal/jobs/events/day-before-reminders", post(run_day_before_reminders))
+        .route(
+            "/dev/media/upload/{token}",
+            put(dev_media_upload).layer(DefaultBodyLimit::max(MAX_VIDEO_BYTES as usize + 1024)),
+        )
+        .route("/dev/media/files/{token}", get(dev_media_download))
+        .with_state(EventsTestState { auth, events, dev_media_storage })
 }
 
 /// 投稿機能と認証だけで組み立てるルータ(投稿の統合テスト用)。
@@ -256,55 +345,6 @@ pub fn router_with_deps(deps: AuthDeps) -> Router {
         .route("/auth/login", post(login))
         .route("/auth/session", get(session))
         .with_state(deps)
-}
-
-/// 交流機能と認証だけで組み立てるルータ(交流の統合テスト用)。
-pub fn social_router(
-    auth: AuthDeps,
-    social: SocialDeps,
-    dev_media_storage: DevMediaStorage,
-) -> Router {
-    #[derive(Clone)]
-    struct SocialTestState {
-        auth: AuthDeps,
-        social: SocialDeps,
-        dev_media_storage: DevMediaStorage,
-    }
-    impl axum::extract::FromRef<SocialTestState> for AuthDeps {
-        fn from_ref(s: &SocialTestState) -> Self {
-            s.auth.clone()
-        }
-    }
-    impl axum::extract::FromRef<SocialTestState> for SocialDeps {
-        fn from_ref(s: &SocialTestState) -> Self {
-            s.social.clone()
-        }
-    }
-    impl axum::extract::FromRef<SocialTestState> for DevMediaStorage {
-        fn from_ref(s: &SocialTestState) -> Self {
-            s.dev_media_storage.clone()
-        }
-    }
-    Router::new()
-        .route("/profile/me", get(get_own_profile).patch(update_profile))
-        .route("/profile/me/shares", get(list_own_shared_posts))
-        .route("/profile/me/edit", get(get_editable_profile))
-        .route("/profile/me/media/upload-url", post(issue_profile_image_upload_url))
-        .route("/posts/{post_id}", patch(edit_post))
-        .route("/posts/{post_id}/pin", post(toggle_pin_post))
-        .route("/users/{user_id}/follows", get(list_follows))
-        .route("/users/{user_id}/profile", get(get_user_profile))
-        .route("/users/{user_id}/follow", post(toggle_follow))
-        .route("/users/{user_id}/notification", post(toggle_user_notification))
-        .route("/notifications", get(list_notifications))
-        .route("/reports/target", get(get_report_target))
-        .route("/reports", post(create_report))
-        .route(
-            "/dev/media/upload/{token}",
-            put(dev_media_upload).layer(DefaultBodyLimit::max(MAX_VIDEO_BYTES as usize + 1024)),
-        )
-        .route("/dev/media/files/{token}", get(dev_media_download))
-        .with_state(SocialTestState { auth, social, dev_media_storage })
 }
 
 /// 管理の通報と閲覧(sd25〜28・sd36・sd38)と sd41 投稿削除をまとめて検証する統合テスト用ルータ。
@@ -1274,6 +1314,220 @@ async fn admin_delete_facility_use_plan(
     Ok(Json(outcome))
 }
 
+// --- 検索・DM 関連(sd15・sd17・sd18) -----------------------------------------
+
+/// 検索・DM と認証だけで組み立てるルータ(sd15・sd17・sd18 の統合テスト用)。
+pub fn search_dm_router(
+    auth: AuthDeps,
+    search: SearchDeps,
+    dm: DmDeps,
+    dev_media_storage: DevMediaStorage,
+) -> Router {
+    #[derive(Clone)]
+    struct SearchDmTestState {
+        auth: AuthDeps,
+        search: SearchDeps,
+        dm: DmDeps,
+        dev_media_storage: DevMediaStorage,
+    }
+    impl axum::extract::FromRef<SearchDmTestState> for AuthDeps {
+        fn from_ref(s: &SearchDmTestState) -> Self {
+            s.auth.clone()
+        }
+    }
+    impl axum::extract::FromRef<SearchDmTestState> for SearchDeps {
+        fn from_ref(s: &SearchDmTestState) -> Self {
+            s.search.clone()
+        }
+    }
+    impl axum::extract::FromRef<SearchDmTestState> for DmDeps {
+        fn from_ref(s: &SearchDmTestState) -> Self {
+            s.dm.clone()
+        }
+    }
+    impl axum::extract::FromRef<SearchDmTestState> for DevMediaStorage {
+        fn from_ref(s: &SearchDmTestState) -> Self {
+            s.dev_media_storage.clone()
+        }
+    }
+    Router::new()
+        .route("/search/discover", get(search_discover))
+        .route("/search", get(search_execute))
+        .route("/dm/rooms", get(dm_list_rooms).post(dm_open_room))
+        .route("/dm/rooms/{room_id}/messages", get(dm_list_messages).post(dm_send_message))
+        .route("/dm/media/upload-urls", post(dm_issue_upload_urls))
+        .route(
+            "/dev/media/upload/{token}",
+            put(dev_media_upload).layer(DefaultBodyLimit::max(MAX_VIDEO_BYTES as usize + 1024)),
+        )
+        .route("/dev/media/files/{token}", get(dev_media_download))
+        .with_state(SearchDmTestState { auth, search, dm, dev_media_storage })
+}
+
+/// sd15-2〜15: 検索前の情報(最近の検索・話題・次の予定)を取得する。
+async fn search_discover(
+    auth: Authenticated,
+    State(deps): State<SearchDeps>,
+) -> ApiResult<Json<SearchDiscoverOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::search::get_discover(&deps, user_id).await?))
+}
+
+#[derive(Deserialize)]
+struct SearchQueryParams {
+    q: String,
+    tab: Option<String>,
+    college: Option<String>,
+    department_id: Option<i64>,
+    grade: Option<i32>,
+    record_history: Option<bool>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd15-16〜40: キーワード検索(投稿・施設・ユーザー・イベント)と検索履歴の登録。
+async fn search_execute(
+    auth: Authenticated,
+    State(deps): State<SearchDeps>,
+    Query(query): Query<SearchQueryParams>,
+) -> ApiResult<Json<SearchOutcome>> {
+    let user_id = require_user(auth)?;
+    let tab = SearchTab::parse(query.tab.as_deref())?;
+    let filter =
+        PostFilter::normalized(query.college.as_deref(), query.department_id, query.grade)?;
+    let out = app::search::search(
+        &deps,
+        user_id,
+        SearchCommand {
+            query: query.q,
+            tab,
+            filter,
+            record_history: query.record_history.unwrap_or(true),
+            limit: query.limit,
+            offset: query.offset,
+        },
+    )
+    .await?;
+    Ok(Json(out))
+}
+
+/// sd17-2〜9: DM ルーム一覧と未読件数を取得する。
+async fn dm_list_rooms(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+) -> ApiResult<Json<DmRoomListOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::dm::list_rooms(&deps, user_id).await?))
+}
+
+#[derive(Deserialize)]
+struct OpenDmRoomRequest {
+    partner_user_id: i64,
+}
+
+/// sd18-1〜5: 相手ユーザーとの DM ルームを開く(初めての相手なら作成する)。
+async fn dm_open_room(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+    Json(body): Json<OpenDmRoomRequest>,
+) -> ApiResult<(StatusCode, Json<OpenDmRoomOutcome>)> {
+    let user_id = require_user(auth)?;
+    if body.partner_user_id <= 0 {
+        return Err(DomainError::Invalid("partner_user_id は 1 以上にする".into()).into());
+    }
+    let out = app::dm::open_room(&deps, user_id, UserId(body.partner_user_id)).await?;
+    let status = if out.created { StatusCode::CREATED } else { StatusCode::OK };
+    Ok((status, Json(out)))
+}
+
+#[derive(Deserialize)]
+struct DmMessagesQuery {
+    after_id: Option<i64>,
+    limit: Option<i64>,
+}
+
+/// sd18-2・6〜12: DM トークのメッセージ一覧を取得し、相手の未読メッセージを既読にする。
+async fn dm_list_messages(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+    Path(room_id): Path<i64>,
+    Query(query): Query<DmMessagesQuery>,
+) -> ApiResult<Json<DmMessagesOutcome>> {
+    let user_id = require_user(auth)?;
+    if room_id <= 0 {
+        return Err(DomainError::NotFound.into());
+    }
+    let out = app::dm::list_messages(
+        &deps,
+        user_id,
+        DirectMessageRoomId(room_id),
+        query.after_id,
+        query.limit,
+    )
+    .await?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct DmUploadUrlsRequest {
+    file_kind: MediaKind,
+    files: Vec<UploadFileSpec>,
+}
+
+#[derive(Serialize)]
+struct DmUploadUrlsResponse {
+    uploads: Vec<IssuedUploadUrl>,
+}
+
+/// sd18-16〜18: DM 添付の写真・動画の一時アップロード URL を発行する。
+async fn dm_issue_upload_urls(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+    Json(body): Json<DmUploadUrlsRequest>,
+) -> ApiResult<Json<DmUploadUrlsResponse>> {
+    let user_id = require_user(auth)?;
+    let uploads = app::dm::issue_upload_urls(&deps, user_id, body.file_kind, &body.files).await?;
+    Ok(Json(DmUploadUrlsResponse { uploads }))
+}
+
+#[derive(Deserialize)]
+struct DmMediaInput {
+    file_kind: MediaKind,
+    storage_paths: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct SendDmRequest {
+    body: Option<String>,
+    media: Option<DmMediaInput>,
+}
+
+/// sd18-20〜31: DM を送信する。
+async fn dm_send_message(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+    Path(room_id): Path<i64>,
+    Json(body): Json<SendDmRequest>,
+) -> ApiResult<(StatusCode, Json<DmMessageItem>)> {
+    let user_id = require_user(auth)?;
+    if room_id <= 0 {
+        return Err(DomainError::NotFound.into());
+    }
+    let sent = app::dm::send_message(
+        &deps,
+        user_id,
+        DirectMessageRoomId(room_id),
+        SendDmCommand {
+            body: body.body,
+            media: body
+                .media
+                .map(|m| NewDmMedia { file_kind: m.file_kind, storage_paths: m.storage_paths }),
+        },
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(sent)))
+}
+
 // === 管理の通報と閲覧(sd25〜28・sd36・sd38) ========================================
 
 #[derive(Deserialize)]
@@ -1477,7 +1731,483 @@ async fn admin_get_event_detail(
     Ok(Json(detail))
 }
 
-// === 交流機能(sd19・20・21・22・16・06) ===================================================
+// === イベント機能ハンドラ(sd07・sd08・sd09・sd40・sd42) =================================
+
+#[derive(Deserialize)]
+struct EventListQuery {
+    sort: Option<EventSort>,
+    participating: Option<bool>,
+    college: Option<String>,
+    department_id: Option<i64>,
+    grade: Option<i32>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd07: 公開範囲内のイベント一覧を取得する。
+async fn list_events(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Query(query): Query<EventListQuery>,
+) -> ApiResult<Json<EventListOutcome>> {
+    let user_id = require_user(auth)?;
+    let filter =
+        EventFilter::normalized(query.college.as_deref(), query.department_id, query.grade)?;
+    let outcome = app::events::list_events(
+        &deps,
+        user_id,
+        filter,
+        query.sort.unwrap_or_default(),
+        query.participating.unwrap_or(false),
+        query.limit,
+        query.offset,
+    )
+    .await?;
+    Ok(Json(outcome))
+}
+
+/// sd09-29〜31: イベントのカバー画像一時アップロード URL を発行する。
+async fn issue_event_cover_upload_url(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Json(body): Json<UploadFileSpec>,
+) -> ApiResult<Json<IssuedUploadUrl>> {
+    let user_id = require_user(auth)?;
+    let issued = app::events::issue_cover_upload_url(&deps, user_id, &body).await?;
+    Ok(Json(issued))
+}
+
+#[derive(Deserialize)]
+struct CreateEventRequest {
+    title: String,
+    organizer_display_name: Option<String>,
+    cover_image_path: Option<String>,
+    starts_at: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
+    doors_open_at: Option<DateTime<Utc>>,
+    venue_type: EventVenueType,
+    facility_id: Option<i64>,
+    place: Option<String>,
+    visibility: EventVisibility,
+    #[serde(default)]
+    department_ids: Vec<i64>,
+    has_capacity: bool,
+    capacity: Option<i32>,
+    entry_deadline: Option<DateTime<Utc>>,
+    description: Option<String>,
+}
+
+/// sd09-33〜47: イベントを新規投稿する。
+async fn create_event(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Json(body): Json<CreateEventRequest>,
+) -> ApiResult<(StatusCode, Json<EventDetail>)> {
+    let user_id = require_user(auth)?;
+    let cmd = CreateEventCommand {
+        title: body.title,
+        organizer_display_name: body.organizer_display_name,
+        cover_image_path: body.cover_image_path,
+        starts_at: body.starts_at,
+        ends_at: body.ends_at,
+        doors_open_at: body.doors_open_at,
+        venue_type: body.venue_type,
+        facility_id: body.facility_id.map(FacilityId),
+        place: body.place,
+        visibility: body.visibility,
+        department_ids: body.department_ids.into_iter().map(DepartmentId).collect(),
+        has_capacity: body.has_capacity,
+        capacity: body.capacity,
+        entry_deadline: body.entry_deadline,
+        description: body.description,
+    };
+    let created = app::events::create_event(&deps, user_id, cmd).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// sd08-2〜25: イベント詳細を取得する。
+async fn get_event_detail(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+) -> ApiResult<Json<EventDetail>> {
+    let user_id = require_user(auth)?;
+    let detail = app::events::get_event_detail(&deps, user_id, EventId(event_id)).await?;
+    Ok(Json(detail))
+}
+
+#[derive(Deserialize)]
+struct UpdateEventRequest {
+    title: String,
+    organizer_display_name: Option<String>,
+    cover_image_path: Option<String>,
+    #[serde(default)]
+    clear_cover_image: bool,
+    starts_at: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
+    doors_open_at: Option<DateTime<Utc>>,
+    venue_type: EventVenueType,
+    facility_id: Option<i64>,
+    place: Option<String>,
+    visibility: EventVisibility,
+    #[serde(default)]
+    department_ids: Vec<i64>,
+    capacity: Option<i32>,
+    entry_deadline: Option<DateTime<Utc>>,
+    description: Option<String>,
+}
+
+/// sd09-48〜64: イベントを編集更新する。
+async fn update_event(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+    Json(body): Json<UpdateEventRequest>,
+) -> ApiResult<Json<EventDetail>> {
+    let user_id = require_user(auth)?;
+    let cmd = UpdateEventCommand {
+        title: body.title,
+        organizer_display_name: body.organizer_display_name,
+        cover_image_path: body.cover_image_path,
+        clear_cover_image: body.clear_cover_image,
+        starts_at: body.starts_at,
+        ends_at: body.ends_at,
+        doors_open_at: body.doors_open_at,
+        venue_type: body.venue_type,
+        facility_id: body.facility_id.map(FacilityId),
+        place: body.place,
+        visibility: body.visibility,
+        department_ids: body.department_ids.into_iter().map(DepartmentId).collect(),
+        capacity: body.capacity,
+        entry_deadline: body.entry_deadline,
+        description: body.description,
+    };
+    let updated = app::events::update_event(&deps, user_id, EventId(event_id), cmd).await?;
+    Ok(Json(updated))
+}
+
+/// sd40: イベントを論理削除する(主催者または管理者)。
+async fn delete_event(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+) -> ApiResult<Json<DeleteEventOutcome>> {
+    let outcome = app::events::delete_event(&deps, auth.principal(), EventId(event_id)).await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize)]
+struct CancelEventRequest {
+    cancel_reason: String,
+}
+
+/// sd08-148〜164: 主催者がイベントを中止にする。
+async fn cancel_event(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+    Json(body): Json<CancelEventRequest>,
+) -> ApiResult<Json<EventDetail>> {
+    let user_id = require_user(auth)?;
+    let detail =
+        app::events::cancel_event(&deps, user_id, EventId(event_id), &body.cancel_reason).await?;
+    Ok(Json(detail))
+}
+
+/// sd07-41〜56: イベントへのいいねを切り替える。
+async fn toggle_event_like(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+) -> ApiResult<Json<EventLikeToggleOutcome>> {
+    let user_id = require_user(auth)?;
+    let outcome = app::events::toggle_like(&deps, user_id, EventId(event_id)).await?;
+    Ok(Json(outcome))
+}
+
+/// sd07-58〜73: イベントの共有を切り替える。
+async fn toggle_event_share(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+) -> ApiResult<Json<EventShareToggleOutcome>> {
+    let user_id = require_user(auth)?;
+    let outcome = app::events::toggle_share(&deps, user_id, EventId(event_id)).await?;
+    Ok(Json(outcome))
+}
+
+/// sd08-27〜51: イベントへ参加登録する。
+async fn join_event(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+) -> ApiResult<Json<EventJoinOutcome>> {
+    let user_id = require_user(auth)?;
+    let outcome = app::events::join_event(&deps, user_id, EventId(event_id)).await?;
+    Ok(Json(outcome))
+}
+
+/// sd08-55〜65: イベント参加を取り消す。
+async fn cancel_event_participation(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+) -> ApiResult<Json<EventCancelParticipationOutcome>> {
+    let user_id = require_user(auth)?;
+    let outcome = app::events::cancel_participation(&deps, user_id, EventId(event_id)).await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize)]
+struct TextBodyRequest {
+    body: String,
+}
+
+/// sd08-67〜85: イベントお知らせを投稿する。
+async fn create_event_announcement(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+    Json(body): Json<TextBodyRequest>,
+) -> ApiResult<(StatusCode, Json<EventAnnouncementItem>)> {
+    let user_id = require_user(auth)?;
+    let created =
+        app::events::create_announcement(&deps, user_id, EventId(event_id), &body.body).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// sd08-89〜105: イベントへ質問を投稿する。
+async fn create_event_question(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path(event_id): Path<i64>,
+    Json(body): Json<TextBodyRequest>,
+) -> ApiResult<(StatusCode, Json<EventQuestionItem>)> {
+    let user_id = require_user(auth)?;
+    let created =
+        app::events::create_question(&deps, user_id, EventId(event_id), &body.body).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// sd08-107〜125: イベント質問へ返信を投稿する。
+async fn create_event_question_reply(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path((event_id, question_id)): Path<(i64, i64)>,
+    Json(body): Json<TextBodyRequest>,
+) -> ApiResult<(StatusCode, Json<EventQuestionReplyItem>)> {
+    let user_id = require_user(auth)?;
+    let created = app::events::create_question_reply(
+        &deps,
+        user_id,
+        EventId(event_id),
+        EventQuestionId(question_id),
+        &body.body,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// sd08-131〜138: 質問・回答を論理削除する。
+async fn delete_event_question(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Path((event_id, question_id)): Path<(i64, i64)>,
+) -> ApiResult<Json<DeleteEventQuestionOutcome>> {
+    let user_id = require_user(auth)?;
+    let outcome = app::events::delete_question(
+        &deps,
+        user_id,
+        EventId(event_id),
+        EventQuestionId(question_id),
+    )
+    .await?;
+    Ok(Json(outcome))
+}
+
+/// sd42: 翌日開催イベントの前日のお知らせを定期実行する(`X-Scheduler-Secret` 必須: ADR-0081)。
+async fn run_day_before_reminders(
+    State(deps): State<EventsDeps>,
+    headers: HeaderMap,
+) -> ApiResult<Json<DayBeforeRemindersOutcome>> {
+    let provided = headers.get("x-scheduler-secret").and_then(|v| v.to_str().ok());
+    let outcome = app::events::send_day_before_reminders(&deps, provided).await?;
+    Ok(Json(outcome))
+}
+
+// === カレンダー・予定関連(sd11・sd12) ================================================
+
+#[derive(Deserialize)]
+struct CalendarPeriodQuery {
+    from: Option<String>,
+    to: Option<String>,
+}
+
+fn parse_period_query(q: &CalendarPeriodQuery) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
+    let raw_from = q
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| DomainError::Invalid("from は必須".to_string()))?;
+    let raw_to =
+        q.to.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| DomainError::Invalid("to は必須".to_string()))?;
+    let from = DateTime::parse_from_rfc3339(raw_from)
+        .map_err(|_| DomainError::Invalid("from の日時形式が不正".to_string()))?
+        .with_timezone(&Utc);
+    let to = DateTime::parse_from_rfc3339(raw_to)
+        .map_err(|_| DomainError::Invalid("to の日時形式が不正".to_string()))?
+        .with_timezone(&Utc);
+    Ok((from, to))
+}
+
+/// sd11-2〜12・23〜30: 個人カレンダー(自分の予定 + 参加中イベント)を取得する。
+async fn get_personal_calendar(
+    auth: Authenticated,
+    State(deps): State<CalendarDeps>,
+    Query(q): Query<CalendarPeriodQuery>,
+) -> ApiResult<Json<PersonalCalendarResponse>> {
+    let user_id = require_user(auth)?;
+    let (from, to) = parse_period_query(&q)?;
+    let res = app::calendar::get_personal_calendar(&deps, user_id, from, to).await?;
+    Ok(Json(res))
+}
+
+/// sd11-14〜18・23〜30: 全体カレンダー(公開範囲内のイベント)を取得する。
+async fn get_all_calendar(
+    auth: Authenticated,
+    State(deps): State<CalendarDeps>,
+    Query(q): Query<CalendarPeriodQuery>,
+) -> ApiResult<Json<AllCalendarResponse>> {
+    let user_id = require_user(auth)?;
+    let (from, to) = parse_period_query(&q)?;
+    let res = app::calendar::get_all_calendar(&deps, user_id, from, to).await?;
+    Ok(Json(res))
+}
+
+/// sd12-2〜5: 編集対象の個人予定を取得する(本人のみ)。
+async fn get_schedule(
+    auth: Authenticated,
+    State(deps): State<ScheduleEditorDeps>,
+    Path(schedule_id): Path<i64>,
+) -> ApiResult<Json<UserScheduleItem>> {
+    let user_id = require_user(auth)?;
+    let item = app::schedule_editor::get_schedule(&deps, user_id, ScheduleId(schedule_id)).await?;
+    Ok(Json(item))
+}
+
+#[derive(Deserialize)]
+struct UpsertScheduleRequest {
+    title: String,
+    category: i32,
+    starts_at: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
+    all_day: bool,
+    place: Option<String>,
+    memo: Option<String>,
+}
+
+impl From<UpsertScheduleRequest> for UpsertScheduleCommand {
+    fn from(r: UpsertScheduleRequest) -> Self {
+        Self {
+            title: r.title,
+            category: r.category,
+            starts_at: r.starts_at,
+            ends_at: r.ends_at,
+            all_day: r.all_day,
+            place: r.place,
+            memo: r.memo,
+        }
+    }
+}
+
+/// sd12-15〜19・23〜25: 個人予定を新規追加する。
+async fn create_schedule(
+    auth: Authenticated,
+    State(deps): State<ScheduleEditorDeps>,
+    Json(body): Json<UpsertScheduleRequest>,
+) -> ApiResult<(StatusCode, Json<UserScheduleItem>)> {
+    let user_id = require_user(auth)?;
+    let created = app::schedule_editor::create_schedule(&deps, user_id, body.into()).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// sd12-15〜16・20〜25: 個人予定を更新する(本人のみ)。
+async fn update_schedule(
+    auth: Authenticated,
+    State(deps): State<ScheduleEditorDeps>,
+    Path(schedule_id): Path<i64>,
+    Json(body): Json<UpsertScheduleRequest>,
+) -> ApiResult<Json<UserScheduleItem>> {
+    let user_id = require_user(auth)?;
+    let updated =
+        app::schedule_editor::update_schedule(&deps, user_id, ScheduleId(schedule_id), body.into())
+            .await?;
+    Ok(Json(updated))
+}
+
+/// sd11-43〜49: 個人予定を削除する(本人のみ)。
+async fn delete_schedule(
+    auth: Authenticated,
+    State(deps): State<CalendarDeps>,
+    Path(schedule_id): Path<i64>,
+) -> ApiResult<Json<DeleteScheduleOutcome>> {
+    let user_id = require_user(auth)?;
+    let out = app::calendar::delete_schedule(&deps, user_id, ScheduleId(schedule_id)).await?;
+    Ok(Json(out))
+}
+
+/// 交流機能と認証だけで組み立てるルータ(交流の統合テスト用)。
+pub fn social_router(
+    auth: AuthDeps,
+    social: SocialDeps,
+    dev_media_storage: DevMediaStorage,
+) -> Router {
+    #[derive(Clone)]
+    struct SocialTestState {
+        auth: AuthDeps,
+        social: SocialDeps,
+        dev_media_storage: DevMediaStorage,
+    }
+    impl axum::extract::FromRef<SocialTestState> for AuthDeps {
+        fn from_ref(s: &SocialTestState) -> Self {
+            s.auth.clone()
+        }
+    }
+    impl axum::extract::FromRef<SocialTestState> for SocialDeps {
+        fn from_ref(s: &SocialTestState) -> Self {
+            s.social.clone()
+        }
+    }
+    impl axum::extract::FromRef<SocialTestState> for DevMediaStorage {
+        fn from_ref(s: &SocialTestState) -> Self {
+            s.dev_media_storage.clone()
+        }
+    }
+    Router::new()
+        .route("/profile/me", get(get_own_profile).patch(update_profile))
+        .route("/profile/me/shares", get(list_own_shared_posts))
+        .route("/profile/me/edit", get(get_editable_profile))
+        .route("/profile/me/media/upload-url", post(issue_profile_image_upload_url))
+        .route("/posts/{post_id}", patch(edit_post))
+        .route("/posts/{post_id}/pin", post(toggle_pin_post))
+        .route("/users/{user_id}/follows", get(list_follows))
+        .route("/users/{user_id}/profile", get(get_user_profile))
+        .route("/users/{user_id}/follow", post(toggle_follow))
+        .route("/users/{user_id}/notification", post(toggle_user_notification))
+        .route("/notifications", get(list_notifications))
+        .route("/reports/target", get(get_report_target))
+        .route("/reports", post(create_report))
+        .route(
+            "/dev/media/upload/{token}",
+            put(dev_media_upload).layer(DefaultBodyLimit::max(MAX_VIDEO_BYTES as usize + 1024)),
+        )
+        .route("/dev/media/files/{token}", get(dev_media_download))
+        .with_state(SocialTestState { auth, social, dev_media_storage })
+}
 
 #[derive(Deserialize)]
 struct PageQuery {
@@ -1721,129 +2451,4 @@ async fn create_report(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(outcome)))
-}
-
-// === カレンダー・予定関連(sd11・sd12) ================================================
-
-#[derive(Deserialize)]
-struct CalendarPeriodQuery {
-    from: Option<String>,
-    to: Option<String>,
-}
-
-fn parse_period_query(q: &CalendarPeriodQuery) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
-    let raw_from = q
-        .from
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| DomainError::Invalid("from は必須".to_string()))?;
-    let raw_to =
-        q.to.as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| DomainError::Invalid("to は必須".to_string()))?;
-    let from = DateTime::parse_from_rfc3339(raw_from)
-        .map_err(|_| DomainError::Invalid("from の日時形式が不正".to_string()))?
-        .with_timezone(&Utc);
-    let to = DateTime::parse_from_rfc3339(raw_to)
-        .map_err(|_| DomainError::Invalid("to の日時形式が不正".to_string()))?
-        .with_timezone(&Utc);
-    Ok((from, to))
-}
-
-/// sd11-2〜12・23〜30: 個人カレンダー(自分の予定 + 参加中イベント)を取得する。
-async fn get_personal_calendar(
-    auth: Authenticated,
-    State(deps): State<CalendarDeps>,
-    Query(q): Query<CalendarPeriodQuery>,
-) -> ApiResult<Json<PersonalCalendarResponse>> {
-    let user_id = require_user(auth)?;
-    let (from, to) = parse_period_query(&q)?;
-    let res = app::calendar::get_personal_calendar(&deps, user_id, from, to).await?;
-    Ok(Json(res))
-}
-
-/// sd11-14〜18・23〜30: 全体カレンダー(公開範囲内のイベント)を取得する。
-async fn get_all_calendar(
-    auth: Authenticated,
-    State(deps): State<CalendarDeps>,
-    Query(q): Query<CalendarPeriodQuery>,
-) -> ApiResult<Json<AllCalendarResponse>> {
-    let user_id = require_user(auth)?;
-    let (from, to) = parse_period_query(&q)?;
-    let res = app::calendar::get_all_calendar(&deps, user_id, from, to).await?;
-    Ok(Json(res))
-}
-
-/// sd12-2〜5: 編集対象の個人予定を取得する(本人のみ)。
-async fn get_schedule(
-    auth: Authenticated,
-    State(deps): State<ScheduleEditorDeps>,
-    Path(schedule_id): Path<i64>,
-) -> ApiResult<Json<UserScheduleItem>> {
-    let user_id = require_user(auth)?;
-    let item = app::schedule_editor::get_schedule(&deps, user_id, ScheduleId(schedule_id)).await?;
-    Ok(Json(item))
-}
-
-#[derive(Deserialize)]
-struct UpsertScheduleRequest {
-    title: String,
-    category: i32,
-    starts_at: DateTime<Utc>,
-    ends_at: DateTime<Utc>,
-    all_day: bool,
-    place: Option<String>,
-    memo: Option<String>,
-}
-
-impl From<UpsertScheduleRequest> for UpsertScheduleCommand {
-    fn from(r: UpsertScheduleRequest) -> Self {
-        Self {
-            title: r.title,
-            category: r.category,
-            starts_at: r.starts_at,
-            ends_at: r.ends_at,
-            all_day: r.all_day,
-            place: r.place,
-            memo: r.memo,
-        }
-    }
-}
-
-/// sd12-15〜19・23〜25: 個人予定を新規追加する。
-async fn create_schedule(
-    auth: Authenticated,
-    State(deps): State<ScheduleEditorDeps>,
-    Json(body): Json<UpsertScheduleRequest>,
-) -> ApiResult<(StatusCode, Json<UserScheduleItem>)> {
-    let user_id = require_user(auth)?;
-    let created = app::schedule_editor::create_schedule(&deps, user_id, body.into()).await?;
-    Ok((StatusCode::CREATED, Json(created)))
-}
-
-/// sd12-15〜16・20〜25: 個人予定を更新する(本人のみ)。
-async fn update_schedule(
-    auth: Authenticated,
-    State(deps): State<ScheduleEditorDeps>,
-    Path(schedule_id): Path<i64>,
-    Json(body): Json<UpsertScheduleRequest>,
-) -> ApiResult<Json<UserScheduleItem>> {
-    let user_id = require_user(auth)?;
-    let updated =
-        app::schedule_editor::update_schedule(&deps, user_id, ScheduleId(schedule_id), body.into())
-            .await?;
-    Ok(Json(updated))
-}
-
-/// sd11-43〜49: 個人予定を削除する(本人のみ)。
-async fn delete_schedule(
-    auth: Authenticated,
-    State(deps): State<CalendarDeps>,
-    Path(schedule_id): Path<i64>,
-) -> ApiResult<Json<DeleteScheduleOutcome>> {
-    let user_id = require_user(auth)?;
-    let out = app::calendar::delete_schedule(&deps, user_id, ScheduleId(schedule_id)).await?;
-    Ok(Json(out))
 }

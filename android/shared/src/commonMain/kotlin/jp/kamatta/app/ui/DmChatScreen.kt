@@ -1,0 +1,325 @@
+package jp.kamatta.app.ui
+
+// sd18 DMトーク画面(1対1チャット・写真/動画添付・5秒ポーリング: ADR-0092)。
+// レイアウト参照: docs/references/android-layout/.../fragment_dm_chat.xml
+// 通報(sd06)のメッセージメニューは S3 担当のため未接続(#152)。
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import jp.kamatta.app.data.DmMessageItem
+import jp.kamatta.app.util.formatJstMonthDayTime
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+@Composable
+fun DmChatScreen(
+    presenter: DmChatPresenter,
+    onBack: () -> Unit,
+    onSessionExpired: () -> Unit,
+) {
+    val state by presenter.state.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(presenter) {
+        presenter.loadInitial()
+    }
+
+    // ADR-0092: トーク画面を開いている間は 5 秒間隔で新着メッセージをポーリングする
+    LaunchedEffect(presenter, state.roomId) {
+        if (state.roomId == null) return@LaunchedEffect
+        while (isActive) {
+            delay(DM_POLL_INTERVAL_MS)
+            presenter.pollNewMessages()
+        }
+    }
+
+    LaunchedEffect(state.sessionExpired) {
+        if (state.sessionExpired) onSessionExpired()
+    }
+
+    Scaffold(
+        containerColor = KamattaColors.Background,
+        topBar = {
+            Column(modifier = Modifier.background(KamattaColors.Surface)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        TextButton(onClick = onBack) {
+                            Text("戻る", fontWeight = FontWeight.Bold, color = KamattaColors.OnPrimaryContainer)
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val title = state.partner?.displayName?.ifEmpty { "DMトーク" } ?: "DMトーク"
+                        Text(
+                            text = title,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = KamattaColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        state.partner?.inactiveStatusLabel()?.let { label ->
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "($label)",
+                                fontSize = 12.sp,
+                                color = KamattaColors.TextSecondary,
+                            )
+                        }
+                    }
+                    TextButton(onClick = { scope.launch { presenter.pollNewMessages() } }) {
+                        Text("更新", fontSize = 13.sp, color = KamattaColors.TextSecondary)
+                    }
+                }
+                HorizontalDivider(color = KamattaColors.Border)
+            }
+        },
+        bottomBar = {
+            Column(modifier = Modifier.background(KamattaColors.Surface)) {
+                HorizontalDivider(color = KamattaColors.Border)
+                if (!state.canSendToPartner) {
+                    Text(
+                        text = "この相手には新しいメッセージを送信できません",
+                        fontSize = 12.sp,
+                        color = KamattaColors.TextSecondary,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                } else {
+                    if (state.attachedMedia.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            state.attachedMedia.forEachIndexed { idx, item ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = KamattaColors.PrimaryContainer,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = if (item.isVideo) "動画" else "写真${idx + 1}",
+                                            fontSize = 11.sp,
+                                            color = KamattaColors.OnPrimaryContainer,
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        TextButton(
+                                            onClick = { presenter.removeAttachment(idx) },
+                                            contentPadding = PaddingValues(0.dp),
+                                        ) {
+                                            Text("×", fontSize = 12.sp, color = KamattaColors.ErrorDark)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    state.validationError?.let { err ->
+                        Text(
+                            text = err,
+                            fontSize = 12.sp,
+                            color = KamattaColors.ErrorDark,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { scope.launch { presenter.pickPhotos() } },
+                            enabled = !state.isSending && !state.hasVideo,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Text("写真", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { scope.launch { presenter.pickVideo() } },
+                            enabled = !state.isSending && !state.hasPhotos && !state.hasVideo,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Text("動画", fontSize = 12.sp)
+                        }
+                        OutlinedTextField(
+                            value = state.messageInput,
+                            onValueChange = presenter::updateMessageInput,
+                            placeholder = { Text("メッセージを入力", fontSize = 13.sp) },
+                            singleLine = false,
+                            maxLines = 3,
+                            enabled = !state.isSending,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = { scope.launch { presenter.sendMessage() } },
+                            enabled = !state.isSending,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KamattaColors.Primary,
+                                contentColor = KamattaColors.TextPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = if (state.isSending) "送信中" else "送信",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            state.errorMessage?.let { msg ->
+                Surface(
+                    color = KamattaColors.ErrorContainer,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(
+                        text = msg,
+                        color = KamattaColors.ErrorDark,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            if (state.isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (state.messages.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "最初のメッセージを送ってみましょう",
+                        fontSize = 13.sp,
+                        color = KamattaColors.TextSecondary,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(state.messages, key = { it.messageId }) { msg ->
+                        DmMessageBubble(msg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DmMessageBubble(message: DmMessageItem) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (message.isMine) KamattaColors.Avatar else KamattaColors.Surface,
+            border = if (message.isMine) null else BorderStroke(1.dp, KamattaColors.Border),
+            modifier = Modifier.widthIn(max = 280.dp),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                message.body?.takeIf { it.isNotBlank() }?.let { text ->
+                    Text(
+                        text = text,
+                        fontSize = 14.sp,
+                        color = KamattaColors.TextPrimary,
+                    )
+                }
+                if (message.media.isNotEmpty()) {
+                    if (!message.body.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                    // 写真・動画の実画像表示は #152(PostCard と同じ)
+                    val firstKind = message.media.first().fileKind
+                    val label = if (firstKind == "video") {
+                        "添付: 動画 1件"
+                    } else {
+                        "添付: 写真 ${message.media.size}枚"
+                    }
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = KamattaColors.OnPrimaryContainer,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (message.isMine && message.isRead) {
+                Text(
+                    text = "既読",
+                    fontSize = 11.sp,
+                    color = KamattaColors.TextSecondary,
+                )
+            }
+            Text(
+                text = formatJstMonthDayTime(message.sentAt),
+                fontSize = 11.sp,
+                color = KamattaColors.TextSecondary,
+            )
+        }
+    }
+}

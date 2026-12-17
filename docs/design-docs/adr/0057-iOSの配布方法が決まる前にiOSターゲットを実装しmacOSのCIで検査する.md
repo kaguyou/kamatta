@@ -1,6 +1,6 @@
 # ADR-0057: iOS の配布方法が決まる前に iOS ターゲットを実装し、macOS の CI で検査する
 
-- 状態: 採用
+- 状態: 採用(CI を動かす時は ADR-0093 で一部を置き換え)
 - 日付: 2026-12-17
 - 関係する計画: docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md
 - 出どころ: Issue #59(オーナーの判断「なんとかする」)

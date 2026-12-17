@@ -50,12 +50,34 @@ pub enum UserOperation {
     ToggleUserNotification = 18,
     /// 19: 通報の作成(sd06-24)
     CreateReport = 19,
+    /// 25: イベントの投稿(sd09-45)
+    CreateEvent = 25,
+    /// 26: イベントの編集(sd09-62)
+    UpdateEvent = 26,
+    /// 27: イベントの中止(sd08-159)
+    CancelEvent = 27,
+    /// 28: イベントの削除(sd40-33)
+    DeleteEvent = 28,
+    /// 29: イベントへの参加・取り消し(sd08-43・62)
+    ToggleEventParticipation = 29,
+    /// 30: イベントのいいね・取り消し(sd07-53)
+    ToggleEventLike = 30,
+    /// 31: イベントの共有・取り消し(sd07-70)
+    ToggleEventShare = 31,
+    /// 32: イベントお知らせの投稿(sd08-80)
+    CreateEventAnnouncement = 32,
+    /// 33: イベント質問・返信の投稿(sd08-99・120)
+    CreateEventQuestion = 33,
+    /// 34: イベント質問・返信の削除(sd08-135)
+    DeleteEventQuestion = 34,
     /// 35: 予定の追加(sd12-23)
     CreateSchedule = 35,
     /// 36: 予定の編集(sd12-23)
     UpdateSchedule = 36,
     /// 37: 予定の削除(sd11-46)
     DeleteSchedule = 37,
+    /// 45: ダイレクトメッセージの送信(sd18-27)
+    SendDirectMessage = 45,
 }
 
 impl UserOperation {
@@ -85,9 +107,20 @@ impl UserOperation {
             17 => "フォロー・解除",
             18 => "相手別通知設定の切り替え",
             19 => "通報の作成",
+            25 => "イベントの投稿",
+            26 => "イベントの編集",
+            27 => "イベントの中止",
+            28 => "イベントの削除",
+            29 => "イベントへの参加・取り消し",
+            30 => "イベントのいいね・取り消し",
+            31 => "イベントの共有・取り消し",
+            32 => "イベントお知らせの投稿",
+            33 => "イベント質問・返信の投稿",
+            34 => "イベント質問・返信の削除",
             35 => "予定の追加",
             36 => "予定の編集",
             37 => "予定の削除",
+            45 => "ダイレクトメッセージの送信",
             _ => "その他",
         }
     }
@@ -151,9 +184,20 @@ mod tests {
         assert_eq!(UserOperation::ToggleFollow.code(), 17);
         assert_eq!(UserOperation::ToggleUserNotification.code(), 18);
         assert_eq!(UserOperation::CreateReport.code(), 19);
+        assert_eq!(UserOperation::CreateEvent.code(), 25);
+        assert_eq!(UserOperation::UpdateEvent.code(), 26);
+        assert_eq!(UserOperation::CancelEvent.code(), 27);
+        assert_eq!(UserOperation::DeleteEvent.code(), 28);
+        assert_eq!(UserOperation::ToggleEventParticipation.code(), 29);
+        assert_eq!(UserOperation::ToggleEventLike.code(), 30);
+        assert_eq!(UserOperation::ToggleEventShare.code(), 31);
+        assert_eq!(UserOperation::CreateEventAnnouncement.code(), 32);
+        assert_eq!(UserOperation::CreateEventQuestion.code(), 33);
+        assert_eq!(UserOperation::DeleteEventQuestion.code(), 34);
         assert_eq!(UserOperation::CreateSchedule.code(), 35);
         assert_eq!(UserOperation::UpdateSchedule.code(), 36);
         assert_eq!(UserOperation::DeleteSchedule.code(), 37);
+        assert_eq!(UserOperation::SendDirectMessage.code(), 45);
 
         assert_eq!(UserOperation::label_for(1), "ログイン");
         assert_eq!(UserOperation::label_for(2), "自動ログイン");
@@ -174,9 +218,20 @@ mod tests {
         assert_eq!(UserOperation::label_for(17), "フォロー・解除");
         assert_eq!(UserOperation::label_for(18), "相手別通知設定の切り替え");
         assert_eq!(UserOperation::label_for(19), "通報の作成");
+        assert_eq!(UserOperation::label_for(25), "イベントの投稿");
+        assert_eq!(UserOperation::label_for(26), "イベントの編集");
+        assert_eq!(UserOperation::label_for(27), "イベントの中止");
+        assert_eq!(UserOperation::label_for(28), "イベントの削除");
+        assert_eq!(UserOperation::label_for(29), "イベントへの参加・取り消し");
+        assert_eq!(UserOperation::label_for(30), "イベントのいいね・取り消し");
+        assert_eq!(UserOperation::label_for(31), "イベントの共有・取り消し");
+        assert_eq!(UserOperation::label_for(32), "イベントお知らせの投稿");
+        assert_eq!(UserOperation::label_for(33), "イベント質問・返信の投稿");
+        assert_eq!(UserOperation::label_for(34), "イベント質問・返信の削除");
         assert_eq!(UserOperation::label_for(35), "予定の追加");
         assert_eq!(UserOperation::label_for(36), "予定の編集");
         assert_eq!(UserOperation::label_for(37), "予定の削除");
+        assert_eq!(UserOperation::label_for(45), "ダイレクトメッセージの送信");
         assert_eq!(UserOperation::label_for(99), "その他");
     }
 }

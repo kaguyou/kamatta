@@ -45,11 +45,14 @@ data class FilterUiState(
     }
 }
 
-/** sd10 絞り込み画面(タイムライン用: カレッジ・学科・学年)の Presenter。 */
+/**
+ * sd10 絞り込み画面(カレッジ・学科・学年)の Presenter。
+ * tab が null のときはイベント一覧(sd07-29〜30)から開いたもの。イベントの件数を数える API(sd10-12〜)はまだ無いので件数は出さない(#152)。
+ */
 class FilterPresenter(
     private val api: PostApi,
     private val tokenStorage: TokenStorage,
-    private val tab: TimelineTab,
+    private val tab: TimelineTab?,
     initialFilter: PostFilter,
 ) {
     private val _state = MutableStateFlow(
@@ -121,10 +124,11 @@ class FilterPresenter(
     }
 
     private suspend fun refreshCount() {
+        val countTab = tab ?: return
         val token = tokenStorage.load() ?: return expireSession()
         _state.update { it.copy(isLoadingCount = true, errorMessage = null) }
         val filter = _state.value.toPostFilter()
-        runCatching { api.getPostCount(token, tab.apiValue, filter) }.fold(
+        runCatching { api.getPostCount(token, countTab.apiValue, filter) }.fold(
             onSuccess = { res ->
                 _state.update { it.copy(isLoadingCount = false, matchingCount = res.count) }
             },

@@ -768,9 +768,16 @@ impl TestEnv {
             facilities: noop_admin.clone(),
             congestion: noop_admin.clone(),
             use_plans: noop_admin.clone(),
-            admin_operation_logs: noop_admin,
+            admin_operation_logs: noop_admin.clone(),
             clock: self.clock.clone(),
         };
+        let events = common::noop_events_deps(
+            Arc::new(InMemoryDepartments),
+            token_gen.clone(),
+            self.logs.clone(),
+            noop_admin,
+            self.clock.clone(),
+        );
         let (calendar, schedule_editor) = common::noop_calendar_deps(self.clock.clone());
         app_router(AppState {
             auth,
@@ -787,7 +794,14 @@ impl TestEnv {
             campus_map,
             facility_posts,
             admin_facilities,
-            social: common::noop_social_deps(token_gen, self.logs.clone(), self.clock.clone()),
+            social: common::noop_social_deps(
+                token_gen.clone(),
+                self.logs.clone(),
+                self.clock.clone(),
+            ),
+            events,
+            search: common::noop_search_deps(self.clock.clone()),
+            dm: common::noop_dm_deps(token_gen, self.clock.clone()),
             calendar,
             schedule_editor,
             admin_reports: common::noop_admin_reports_deps(self.clock.clone()),
