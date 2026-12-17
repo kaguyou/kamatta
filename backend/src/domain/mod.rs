@@ -1,11 +1,15 @@
 //! 領域(ドメイン): 型・不変条件・純粋な計算・リポジトリ trait。他の層を import しない。
 pub mod account_lifecycle;
 pub mod admin;
+pub mod admin_browsing;
+pub mod admin_event;
 pub mod admin_operation_log;
 pub mod auth;
 pub mod auto_login_token;
+pub mod calendar;
 pub mod clock;
 pub mod department;
+pub mod dm;
 pub mod error;
 pub mod facility;
 pub mod google_account;
@@ -15,6 +19,8 @@ pub mod notification_setting;
 pub mod permission_request;
 pub mod post;
 pub mod profile;
+pub mod report;
+pub mod search;
 pub mod settings;
 pub mod user;
 pub mod user_operation_log;

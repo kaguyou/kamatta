@@ -6,16 +6,23 @@ use axum::extract::FromRef;
 
 use crate::app::admin_accounts::AdminAccountsDeps;
 use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_browsing::AdminBrowsingDeps;
+use crate::app::admin_events::AdminEventsDeps;
 use crate::app::admin_facilities::AdminFacilitiesDeps;
 use crate::app::admin_logs::AdminLogsDeps;
 use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use crate::app::admin_profile::AdminProfileDeps;
+use crate::app::admin_reports::AdminReportsDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
+use crate::app::dm::DmDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
+use crate::app::schedule_editor::ScheduleEditorDeps;
+use crate::app::search::SearchDeps;
 use crate::app::settings::SettingsDeps;
 use crate::infra::local_storage::LocalDiskMediaStorage;
 
@@ -53,6 +60,20 @@ pub struct AppState {
     pub facility_posts: FacilityPostsDeps,
     /// 学内マップ(施設状況)(sd37)
     pub admin_facilities: AdminFacilitiesDeps,
+    /// 検索(sd15)
+    pub search: SearchDeps,
+    /// ダイレクトメッセージ(sd17・sd18)
+    pub dm: DmDeps,
+    /// カレンダー(sd11)
+    pub calendar: CalendarDeps,
+    /// 予定の追加・編集(sd12)
+    pub schedule_editor: ScheduleEditorDeps,
+    /// 通報対象閲覧・通報詳細(sd25・sd26)
+    pub admin_reports: AdminReportsDeps,
+    /// 管理者検索・管理者タイムライン(sd27・sd28)
+    pub admin_browsing: AdminBrowsingDeps,
+    /// イベント画面・イベントカレンダー(管理者・読み取り専用)(sd36・sd38)
+    pub admin_events: AdminEventsDeps,
 }
 
 impl FromRef<AppState> for AuthDeps {
@@ -136,5 +157,47 @@ impl FromRef<AppState> for FacilityPostsDeps {
 impl FromRef<AppState> for AdminFacilitiesDeps {
     fn from_ref(state: &AppState) -> Self {
         state.admin_facilities.clone()
+    }
+}
+
+impl FromRef<AppState> for SearchDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.search.clone()
+    }
+}
+
+impl FromRef<AppState> for DmDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.dm.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminReportsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_reports.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminBrowsingDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_browsing.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminEventsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_events.clone()
+    }
+}
+
+impl FromRef<AppState> for CalendarDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.calendar.clone()
+    }
+}
+
+impl FromRef<AppState> for ScheduleEditorDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.schedule_editor.clone()
     }
 }

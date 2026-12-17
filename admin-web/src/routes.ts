@@ -7,7 +7,13 @@ export type AdminRoute =
   | "permission-requests"
   | "facilities"
   | "profile"
-  | "profile-edit";
+  | "profile-edit"
+  | "reports"
+  | "report-detail"
+  | "search"
+  | "timeline"
+  | "events"
+  | "event-calendar";
 
 export const ROUTE_HASH: Record<AdminRoute, string> = {
   logs: "#/logs",
@@ -18,6 +24,12 @@ export const ROUTE_HASH: Record<AdminRoute, string> = {
   facilities: "#/facilities",
   profile: "#/profile",
   "profile-edit": "#/profile/edit",
+  reports: "#/reports",
+  "report-detail": "#/reports",
+  search: "#/search",
+  timeline: "#/timeline",
+  events: "#/events",
+  "event-calendar": "#/events/calendar",
 };
 
 export function parseHashRoute(hash: string): AdminRoute {
@@ -38,9 +50,29 @@ export function parseHashRoute(hash: string): AdminRoute {
       return "profile";
     case "#/profile/edit":
       return "profile-edit";
+    case "#/reports":
+      return "reports";
+    case "#/search":
+      return "search";
+    case "#/timeline":
+      return "timeline";
+    case "#/events":
+      return "events";
+    case "#/events/calendar":
+      return "event-calendar";
     default:
-      return "logs";
+      if (/^#\/reports\/\d+$/.test(hash)) {
+        return "report-detail";
+      }
+      return "reports";
   }
+}
+
+export function parseReportIdFromHash(hash: string): number | null {
+  const m = /^#\/reports\/(\d+)$/.exec(hash);
+  if (!m) return null;
+  const id = Number(m[1]);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 export function formatDateTime(iso: string | null): string {

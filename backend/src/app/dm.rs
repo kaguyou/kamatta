@@ -1,0 +1,745 @@
+//! DM一覧画面ctl(sd17)と DMトーク画面ctl(sd18)。
+//! - `list_rooms`: sd17-2〜9(ルーム一覧・未読件数・未読有無)
+//! - `open_room`: sd18-1〜5(相手ユーザーとのルームを開く/初めての相手なら作成)
+//! - `list_messages`: sd18-2・6〜12(メッセージ取得・相手の未読を既読化・差分ポーリング: ADR-0092)
+//! - `issue_upload_urls`: sd18-16〜18(写真・動画の一時アップロード URL 発行: ADR-0069)
+//! - `send_message`: sd18-20〜31(本文・添付 `stat` 検証・操作ログ 45 も含めたトランザクション登録: ADR-0086)
+use std::sync::Arc;
+
+use crate::domain::auto_login_token::TokenGenerator;
+use crate::domain::clock::Clock;
+use crate::domain::dm::{
+    DEFAULT_DM_MESSAGES_LIMIT, DirectMessageId, DirectMessageRepo, DirectMessageRoomId,
+    DirectMessageRoomRepo, DmMediaItem, DmMessageItem, DmMessagesOutcome, DmRoomListOutcome,
+    MAX_DM_MESSAGES_LIMIT, NewDmMedia, OpenDmRoomOutcome, RoomMembers, StoredDmMessage,
+    validate_dm_body,
+};
+use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::media::{
+    IssuedUploadUrl, MediaKind, MediaStorage, UploadFileSpec, validate_dm_media_paths,
+    validate_stored_object, validate_upload_request,
+};
+use crate::domain::user::UserId;
+
+/// DM(sd17・sd18)の依存まとめ(ADR-0085)。
+#[derive(Clone)]
+pub struct DmDeps {
+    pub rooms: Arc<dyn DirectMessageRoomRepo>,
+    pub messages: Arc<dyn DirectMessageRepo>,
+    pub media_storage: Arc<dyn MediaStorage>,
+    pub token_generator: Arc<dyn TokenGenerator>,
+    pub clock: Arc<dyn Clock>,
+}
+
+/// sd18-20: DM 送信の入力。
+#[derive(Debug, Clone)]
+pub struct SendDmCommand {
+    pub body: Option<String>,
+    pub media: Option<NewDmMedia>,
+}
+
+/// sd17-2〜9: 自分のダイレクトメッセージルーム一覧と各ルームの未読件数を取得する。
+pub async fn list_rooms(deps: &DmDeps, user_id: UserId) -> DomainResult<DmRoomListOutcome> {
+    let rooms = deps.rooms.list_rooms_for_user(user_id).await?;
+    let has_unread_dm = rooms.iter().any(|r| r.unread_count > 0);
+    Ok(DmRoomListOutcome { rooms, has_unread_dm })
+}
+
+/// sd18-1〜5: 相手ユーザー ID を指定してルームを開く(初めての相手なら作成する)。
+pub async fn open_room(
+    deps: &DmDeps,
+    user_id: UserId,
+    partner_user_id: UserId,
+) -> DomainResult<OpenDmRoomOutcome> {
+    // 自分自身とのルームは作れない(400)
+    let members = RoomMembers::new(user_id, partner_user_id)?;
+
+    // すでにルームがあれば、相手が後から退会・停止していても過去履歴の閲覧用に返す
+    if let Some(existing) = deps.rooms.find_room_by_members(members, user_id).await? {
+        return Ok(OpenDmRoomOutcome {
+            room_id: existing.room_id,
+            partner: existing.partner,
+            created: false,
+        });
+    }
+
+    // 初めての相手: 存在しない・退会済み・利用停止中なら 404(仮仕様 #149)
+    let partner =
+        deps.rooms.find_partner_profile(partner_user_id).await?.ok_or(DomainError::NotFound)?;
+    if !partner.can_send {
+        return Err(DomainError::NotFound);
+    }
+
+    // sd18-3〜5: ダイレクトメッセージルームを作成する
+    let now = deps.clock.now();
+    let (access, created) = deps.rooms.create_room(members, user_id, now).await?;
+    Ok(OpenDmRoomOutcome { room_id: access.room_id, partner: access.partner, created })
+}
+
+/// sd18-2・6〜12: ルーム内のメッセージ一覧を取得し、相手の未読メッセージを既読にする。
+/// ルームの 2 人のメンバー以外は 404 を返す。
+pub async fn list_messages(
+    deps: &DmDeps,
+    viewer_id: UserId,
+    room_id: DirectMessageRoomId,
+    after_id: Option<i64>,
+    limit: Option<i64>,
+) -> DomainResult<DmMessagesOutcome> {
+    let after_id = match after_id {
+        None => None,
+        Some(v) if v <= 0 => {
+            return Err(DomainError::Invalid("after_id は 1 以上にする".into()));
+        }
+        Some(v) => Some(DirectMessageId(v)),
+    };
+    let limit = match limit {
+        None => DEFAULT_DM_MESSAGES_LIMIT,
+        Some(v) if v <= 0 => {
+            return Err(DomainError::Invalid("limit は 1 以上にする".into()));
+        }
+        Some(v) => v.min(MAX_DM_MESSAGES_LIMIT),
+    };
+
+    // ルームのメンバー外または不存在は 404
+    let access =
+        deps.rooms.find_room_for_member(room_id, viewer_id).await?.ok_or(DomainError::NotFound)?;
+
+    // sd18-6〜8: ダイレクトメッセージを取得する
+    let mut stored = deps.messages.list_messages(room_id, after_id, limit).await?;
+
+    // sd18-9〜11: 相手のダイレクトメッセージを既読にする
+    deps.messages.mark_partner_messages_read(room_id, viewer_id).await?;
+    for msg in &mut stored {
+        if msg.sender_id != viewer_id {
+            msg.is_read = true;
+        }
+    }
+
+    let messages = sign_message_list(deps, viewer_id, stored).await?;
+    Ok(DmMessagesOutcome { room_id: access.room_id, partner: access.partner, messages })
+}
+
+/// sd18-16〜18: DM 添付の写真・動画の一時アップロード URL を発行する(ADR-0016・ADR-0069)。
+pub async fn issue_upload_urls(
+    deps: &DmDeps,
+    user_id: UserId,
+    file_kind: MediaKind,
+    files: &[UploadFileSpec],
+) -> DomainResult<Vec<IssuedUploadUrl>> {
+    // sd18-17: 種類・件数・容量を確認する
+    let extensions = validate_upload_request(file_kind, files)?;
+    let max_bytes = file_kind.max_bytes();
+    let mut issued = Vec::with_capacity(files.len());
+    for (file, ext) in files.iter().zip(extensions) {
+        let rand = deps.token_generator.generate()?;
+        let key_token: String = rand.as_str().chars().take(32).collect();
+        let storage_path = format!("dm/{}/{}.{}", user_id.0, key_token, ext);
+        // sd18-18: 一時アップロード URL を発行する
+        let url = deps
+            .media_storage
+            .issue_upload_url(&storage_path, file.content_type.trim(), max_bytes)
+            .await?;
+        issued.push(url);
+    }
+    Ok(issued)
+}
+
+/// sd18-20〜31: メッセージ(本文・写真/動画)を送信し、ユーザー操作ログ(45)を記録する。
+/// DM は通知欄に出さず `notifications` にも登録しない(product-specs/通知.md・ADR-0018)。
+pub async fn send_message(
+    deps: &DmDeps,
+    sender_id: UserId,
+    room_id: DirectMessageRoomId,
+    cmd: SendDmCommand,
+) -> DomainResult<DmMessageItem> {
+    // ルームのメンバー外または不存在は 404
+    let access =
+        deps.rooms.find_room_for_member(room_id, sender_id).await?.ok_or(DomainError::NotFound)?;
+
+    // 相手が退会済み・利用停止中なら送信を断る(仮仕様 #149: product-specs/投稿とDM.md)
+    if !access.partner.can_send {
+        return Err(DomainError::Invalid("この相手にはメッセージを送信できない".into()));
+    }
+
+    let body = validate_dm_body(cmd.body.as_deref())?;
+    let media = match cmd.media {
+        Some(m) => {
+            let paths = validate_dm_media_paths(sender_id, m.file_kind, &m.storage_paths)?;
+            // ADR-0069・product-specs/投稿とDM.md: 置かれたファイルの存在・容量・形式を確かめる
+            for path in &paths {
+                let info = deps.media_storage.stat(path).await?.ok_or_else(|| {
+                    DomainError::Invalid(format!("添付ファイルがアップロードされていない: {path}"))
+                })?;
+                validate_stored_object(m.file_kind, path, &info)?;
+            }
+            Some(NewDmMedia { file_kind: m.file_kind, storage_paths: paths })
+        }
+        None => None,
+    };
+
+    // sd18-31: メッセージも画像・動画もない場合は断る
+    if body.is_none() && media.is_none() {
+        return Err(DomainError::Invalid(
+            "メッセージ本文か写真・動画のどちらかを入力してください".into(),
+        ));
+    }
+
+    let now = deps.clock.now();
+    // sd18-21〜29: メッセージ・添付ファイルの登録、ルームの最終日時の更新、ユーザー操作ログ(45)を
+    // 1 トランザクションで行う(ADR-0086 形 1。図の sd18-27 は非同期の矢印だが、送信とログがずれないようにまとめる)
+    let stored = deps
+        .messages
+        .create_message(room_id, sender_id, body.as_deref(), media.as_ref(), now)
+        .await?;
+
+    sign_message_list(deps, sender_id, vec![stored])
+        .await?
+        .pop()
+        .ok_or_else(|| DomainError::Internal("署名したメッセージが空".into()))
+}
+
+/// DM 一覧に添付の署名付き閲覧 URL を一括付与する(ADR-0069)。
+/// 1 件の添付の署名失敗でトーク全体を 500 にせず、その添付だけ外して返す。
+async fn sign_message_list(
+    deps: &DmDeps,
+    viewer_id: UserId,
+    stored_list: Vec<StoredDmMessage>,
+) -> DomainResult<Vec<DmMessageItem>> {
+    let paths: Vec<String> =
+        stored_list.iter().flat_map(|m| m.media.iter().map(|f| f.storage_path.clone())).collect();
+    let urls = if paths.is_empty() {
+        Vec::new()
+    } else {
+        deps.media_storage.issue_download_urls(&paths).await?
+    };
+    if urls.len() != paths.len() {
+        return Err(DomainError::Internal(
+            "署名付き閲覧 URL の件数が保存先の件数と合わない".into(),
+        ));
+    }
+    let mut urls = urls.into_iter();
+    let mut out = Vec::with_capacity(stored_list.len());
+    for stored in stored_list {
+        let mut media = Vec::with_capacity(stored.media.len());
+        for item in &stored.media {
+            if let Some(url) = urls.next().flatten() {
+                media.push(DmMediaItem {
+                    sort_order: item.sort_order,
+                    file_kind: item.file_kind,
+                    url,
+                });
+            }
+        }
+        out.push(stored.into_item(viewer_id, media));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use chrono::{DateTime, TimeZone, Utc};
+
+    use super::*;
+    use crate::domain::auto_login_token::RawToken;
+    use crate::domain::dm::{
+        DmPartner, DmRoomAccess, DmRoomSummary, StoredDmMedia, dm_send_log_detail,
+    };
+    use crate::domain::media::{MAX_PHOTO_BYTES, StoredObjectInfo, UPLOAD_URL_TTL_SECS};
+    use crate::domain::user::UserType;
+    use crate::domain::user_operation_log::UserOperation;
+
+    fn utc(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(y, m, d, h, min, 0).single().expect("valid utc")
+    }
+
+    struct FixedClock(DateTime<Utc>);
+    impl Clock for FixedClock {
+        fn now(&self) -> DateTime<Utc> {
+            self.0
+        }
+    }
+
+    struct SeqTokenGen(Mutex<u64>);
+    impl TokenGenerator for SeqTokenGen {
+        fn generate(&self) -> DomainResult<RawToken> {
+            let mut n = self.0.lock().expect("lock");
+            *n += 1;
+            RawToken::new(format!("{:064x}", *n))
+        }
+    }
+
+    type LoggedOps = Arc<Mutex<Vec<(UserId, UserOperation, Option<String>)>>>;
+
+    struct FakeMediaStorage {
+        objects: HashMap<String, StoredObjectInfo>,
+        missing_sign: Vec<String>,
+    }
+
+    #[async_trait]
+    impl MediaStorage for FakeMediaStorage {
+        async fn issue_upload_url(
+            &self,
+            storage_path: &str,
+            content_type: &str,
+            _max_bytes: u64,
+        ) -> DomainResult<IssuedUploadUrl> {
+            Ok(IssuedUploadUrl {
+                upload_url: format!("https://upload.example/{storage_path}"),
+                storage_path: storage_path.into(),
+                method: "PUT".into(),
+                content_type: content_type.into(),
+                expires_in_secs: UPLOAD_URL_TTL_SECS,
+            })
+        }
+
+        async fn issue_download_urls(
+            &self,
+            storage_paths: &[String],
+        ) -> DomainResult<Vec<Option<String>>> {
+            Ok(storage_paths
+                .iter()
+                .map(|p| {
+                    if self.missing_sign.contains(p) {
+                        None
+                    } else {
+                        Some(format!("https://signed.example/{p}"))
+                    }
+                })
+                .collect())
+        }
+
+        async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>> {
+            Ok(self.objects.get(storage_path).cloned())
+        }
+    }
+
+    #[derive(Clone)]
+    struct FakeRoom {
+        room_id: DirectMessageRoomId,
+        members: RoomMembers,
+        last_message_at: Option<DateTime<Utc>>,
+    }
+
+    struct FakeRoomRepo {
+        partners: HashMap<UserId, DmPartner>,
+        rooms: Mutex<Vec<FakeRoom>>,
+        messages: Arc<Mutex<Vec<StoredDmMessage>>>,
+    }
+
+    impl FakeRoomRepo {
+        fn access(&self, room: &FakeRoom, viewer_id: UserId) -> Option<DmRoomAccess> {
+            let pid = room.members.partner_of(viewer_id)?;
+            let partner = self.partners.get(&pid)?.clone();
+            Some(DmRoomAccess { room_id: room.room_id, members: room.members, partner })
+        }
+    }
+
+    #[async_trait]
+    impl DirectMessageRoomRepo for FakeRoomRepo {
+        async fn list_rooms_for_user(&self, user_id: UserId) -> DomainResult<Vec<DmRoomSummary>> {
+            let rooms = self.rooms.lock().expect("lock").clone();
+            let msgs = self.messages.lock().expect("lock").clone();
+            let mut out = Vec::new();
+            for room in rooms {
+                let Some(access) = self.access(&room, user_id) else { continue };
+                let room_msgs: Vec<_> =
+                    msgs.iter().filter(|m| m.room_id == room.room_id).cloned().collect();
+                let unread_count =
+                    room_msgs.iter().filter(|m| m.sender_id != user_id && !m.is_read).count()
+                        as i64;
+                // 本物と同じく、メッセージが 1 件も無い部屋は出さない
+                let Some(last) = room_msgs.last() else { continue };
+                let last = Some(last);
+                out.push(DmRoomSummary {
+                    room_id: room.room_id,
+                    partner: access.partner,
+                    last_message_body: last.and_then(|m| m.body.clone()),
+                    last_message_media_kind: last
+                        .and_then(|m| m.media.first().map(|f| f.file_kind)),
+                    last_message_at: last.map(|m| m.sent_at).or(room.last_message_at),
+                    last_message_sender_id: last.map(|m| m.sender_id),
+                    unread_count,
+                });
+            }
+            out.sort_by_key(|a| std::cmp::Reverse(a.last_message_at));
+            Ok(out)
+        }
+
+        async fn find_room_for_member(
+            &self,
+            room_id: DirectMessageRoomId,
+            viewer_id: UserId,
+        ) -> DomainResult<Option<DmRoomAccess>> {
+            let rooms = self.rooms.lock().expect("lock");
+            Ok(rooms
+                .iter()
+                .find(|r| r.room_id == room_id && r.members.contains(viewer_id))
+                .and_then(|r| self.access(r, viewer_id)))
+        }
+
+        async fn find_room_by_members(
+            &self,
+            members: RoomMembers,
+            viewer_id: UserId,
+        ) -> DomainResult<Option<DmRoomAccess>> {
+            let rooms = self.rooms.lock().expect("lock");
+            Ok(rooms.iter().find(|r| r.members == members).and_then(|r| self.access(r, viewer_id)))
+        }
+
+        async fn find_partner_profile(
+            &self,
+            partner_id: UserId,
+        ) -> DomainResult<Option<DmPartner>> {
+            Ok(self.partners.get(&partner_id).cloned())
+        }
+
+        async fn create_room(
+            &self,
+            members: RoomMembers,
+            viewer_id: UserId,
+            _created_at: DateTime<Utc>,
+        ) -> DomainResult<(DmRoomAccess, bool)> {
+            let mut rooms = self.rooms.lock().expect("lock");
+            if let Some(existing) = rooms.iter().find(|r| r.members == members) {
+                let acc = self.access(existing, viewer_id).ok_or(DomainError::NotFound)?;
+                return Ok((acc, false));
+            }
+            let next_id = DirectMessageRoomId((rooms.len() as i64) + 1);
+            let room = FakeRoom { room_id: next_id, members, last_message_at: None };
+            let acc = self.access(&room, viewer_id).ok_or(DomainError::NotFound)?;
+            rooms.push(room);
+            Ok((acc, true))
+        }
+    }
+
+    struct FakeMessageRepo {
+        messages: Arc<Mutex<Vec<StoredDmMessage>>>,
+        /// 本物はメッセージと同じトランザクションでユーザー操作ログ(45)を書く(ADR-0086)
+        logs: LoggedOps,
+    }
+
+    #[async_trait]
+    impl DirectMessageRepo for FakeMessageRepo {
+        async fn list_messages(
+            &self,
+            room_id: DirectMessageRoomId,
+            after_id: Option<DirectMessageId>,
+            limit: i64,
+        ) -> DomainResult<Vec<StoredDmMessage>> {
+            let guard = self.messages.lock().expect("lock");
+            let mut list: Vec<_> = guard
+                .iter()
+                .filter(|m| {
+                    m.room_id == room_id && after_id.is_none_or(|aid| m.message_id.0 > aid.0)
+                })
+                .cloned()
+                .collect();
+            list.sort_by_key(|m| m.message_id.0);
+            list.truncate(limit as usize);
+            Ok(list)
+        }
+
+        async fn mark_partner_messages_read(
+            &self,
+            room_id: DirectMessageRoomId,
+            reader_id: UserId,
+        ) -> DomainResult<u64> {
+            let mut guard = self.messages.lock().expect("lock");
+            let mut updated = 0u64;
+            for m in guard.iter_mut() {
+                if m.room_id == room_id && m.sender_id != reader_id && !m.is_read {
+                    m.is_read = true;
+                    updated += 1;
+                }
+            }
+            Ok(updated)
+        }
+
+        async fn create_message(
+            &self,
+            room_id: DirectMessageRoomId,
+            sender_id: UserId,
+            body: Option<&str>,
+            media: Option<&NewDmMedia>,
+            sent_at: DateTime<Utc>,
+        ) -> DomainResult<StoredDmMessage> {
+            let mut guard = self.messages.lock().expect("lock");
+            let next_id = DirectMessageId((guard.len() as i64) + 1);
+            let media_items = media
+                .map(|m| {
+                    m.storage_paths
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| StoredDmMedia {
+                            sort_order: (i + 1) as i32,
+                            file_kind: m.file_kind,
+                            storage_path: p.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let stored = StoredDmMessage {
+                message_id: next_id,
+                room_id,
+                sender_id,
+                body: body.map(String::from),
+                sent_at,
+                is_read: false,
+                media: media_items,
+            };
+            guard.push(stored.clone());
+            self.logs.lock().expect("lock").push((
+                sender_id,
+                UserOperation::SendDirectMessage,
+                Some(dm_send_log_detail(room_id, next_id)),
+            ));
+            Ok(stored)
+        }
+    }
+
+    fn partner(id: i64, name: &str, deleted: bool, suspended: bool) -> DmPartner {
+        DmPartner {
+            user_id: UserId(id),
+            display_name: name.into(),
+            user_type: UserType::Student,
+            icon_url: None,
+            is_deleted: deleted,
+            can_send: DmPartner::can_send_to(deleted, suspended),
+        }
+    }
+
+    fn build_deps(
+        objects: HashMap<String, StoredObjectInfo>,
+        missing_sign: Vec<String>,
+    ) -> (DmDeps, LoggedOps) {
+        let now = utc(2026, 12, 17, 4, 0);
+        let messages = Arc::new(Mutex::new(vec![StoredDmMessage {
+            message_id: DirectMessageId(1),
+            room_id: DirectMessageRoomId(1),
+            sender_id: UserId(2),
+            body: Some("図書館空いてますか？".into()),
+            sent_at: utc(2026, 12, 17, 3, 50),
+            is_read: false,
+            media: vec![
+                StoredDmMedia {
+                    sort_order: 1,
+                    file_kind: MediaKind::Photo,
+                    storage_path: "dm/2/ok.jpg".into(),
+                },
+                StoredDmMedia {
+                    sort_order: 2,
+                    file_kind: MediaKind::Photo,
+                    storage_path: "dm/2/missing.jpg".into(),
+                },
+            ],
+        }]));
+        let mut partners = HashMap::new();
+        partners.insert(UserId(1), partner(1, "田中 太郎", false, false));
+        partners.insert(UserId(2), partner(2, "山田 花子", false, false));
+        partners.insert(UserId(3), partner(3, "退会 ユーザー", true, false));
+        partners.insert(UserId(4), partner(4, "停止 ユーザー", false, true));
+        partners.insert(UserId(5), partner(5, "新規 相手", false, false));
+
+        let rooms = Arc::new(FakeRoomRepo {
+            partners,
+            rooms: Mutex::new(vec![
+                FakeRoom {
+                    room_id: DirectMessageRoomId(1),
+                    members: RoomMembers::new(UserId(1), UserId(2)).expect("ordered"),
+                    last_message_at: Some(utc(2026, 12, 17, 3, 50)),
+                },
+                FakeRoom {
+                    room_id: DirectMessageRoomId(2),
+                    members: RoomMembers::new(UserId(1), UserId(3)).expect("ordered"),
+                    last_message_at: Some(utc(2026, 12, 16, 10, 0)),
+                },
+            ]),
+            messages: messages.clone(),
+        });
+        let logs: LoggedOps = Arc::new(Mutex::new(Vec::new()));
+        let deps = DmDeps {
+            rooms,
+            messages: Arc::new(FakeMessageRepo { messages, logs: logs.clone() }),
+            media_storage: Arc::new(FakeMediaStorage { objects, missing_sign }),
+            token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
+            clock: Arc::new(FixedClock(now)),
+        };
+        (deps, logs)
+    }
+
+    #[tokio::test]
+    async fn sd17_dm一覧は未読件数と未読有無を返す() {
+        let (deps, _) = build_deps(HashMap::new(), vec![]);
+        let list = list_rooms(&deps, UserId(1)).await.expect("list ok");
+        assert!(list.has_unread_dm);
+        // ルーム 2 はメッセージが無いので出ない(product-specs/投稿とDM.md)
+        assert_eq!(list.rooms.len(), 1);
+        assert_eq!(list.rooms[0].room_id, DirectMessageRoomId(1));
+        assert_eq!(list.rooms[0].unread_count, 1);
+    }
+
+    #[tokio::test]
+    async fn sd18_ルームメンバー以外は閲覧も送信も404になる() {
+        let (deps, _) = build_deps(HashMap::new(), vec![]);
+        let read_res = list_messages(&deps, UserId(5), DirectMessageRoomId(1), None, None).await;
+        assert!(matches!(read_res, Err(DomainError::NotFound)));
+
+        let send_res = send_message(
+            &deps,
+            UserId(5),
+            DirectMessageRoomId(1),
+            SendDmCommand { body: Some("侵入".into()), media: None },
+        )
+        .await;
+        assert!(matches!(send_res, Err(DomainError::NotFound)));
+    }
+
+    #[tokio::test]
+    async fn sd18_メッセージ取得で相手の未読が既読になり署名失敗の添付だけ外される() {
+        let (deps, _) = build_deps(HashMap::new(), vec!["dm/2/missing.jpg".into()]);
+        let out = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None)
+            .await
+            .expect("list messages ok");
+        assert_eq!(out.messages.len(), 1);
+        assert!(out.messages[0].is_read);
+        assert_eq!(out.messages[0].media.len(), 1);
+        assert_eq!(out.messages[0].media[0].url, "https://signed.example/dm/2/ok.jpg");
+
+        // 既読化したので未読件数は 0 になる
+        let rooms = list_rooms(&deps, UserId(1)).await.expect("rooms ok");
+        assert!(!rooms.has_unread_dm);
+        assert_eq!(rooms.rooms[0].unread_count, 0);
+    }
+
+    #[tokio::test]
+    async fn sd18_ルーム作成は自分自身を400で断り停止済み新規相手を404で断る() {
+        let (deps, _) = build_deps(HashMap::new(), vec![]);
+        assert!(matches!(
+            open_room(&deps, UserId(1), UserId(1)).await,
+            Err(DomainError::Invalid(_))
+        ));
+        assert!(matches!(open_room(&deps, UserId(1), UserId(4)).await, Err(DomainError::NotFound)));
+        // 既に存在する退会済み相手(room 2)は過去閲覧用に開ける
+        let existing = open_room(&deps, UserId(1), UserId(3)).await.expect("existing ok");
+        assert!(!existing.created);
+        assert_eq!(existing.room_id, DirectMessageRoomId(2));
+        // 新規の通常相手(UserId 5)は新規ルームを作成できる
+        let created = open_room(&deps, UserId(1), UserId(5)).await.expect("create ok");
+        assert!(created.created);
+        assert_eq!(created.partner.user_id, UserId(5));
+    }
+
+    #[tokio::test]
+    async fn sd18_本文と添付が両方空や退会済み相手への送信や未アップロード添付は400で断る() {
+        let mut objects = HashMap::new();
+        objects.insert(
+            "dm/1/big.jpg".into(),
+            StoredObjectInfo {
+                size_bytes: MAX_PHOTO_BYTES + 1,
+                content_type: Some("image/jpeg".into()),
+            },
+        );
+        let (deps, _) = build_deps(objects, vec![]);
+
+        // 本文も添付も空
+        let empty = send_message(
+            &deps,
+            UserId(1),
+            DirectMessageRoomId(1),
+            SendDmCommand { body: Some("  ".into()), media: None },
+        )
+        .await;
+        assert!(matches!(empty, Err(DomainError::Invalid(_))));
+
+        // 退会済み相手への新規送信は 400
+        let to_deleted = send_message(
+            &deps,
+            UserId(1),
+            DirectMessageRoomId(2),
+            SendDmCommand { body: Some("こんにちは".into()), media: None },
+        )
+        .await;
+        assert!(matches!(to_deleted, Err(DomainError::Invalid(_))));
+
+        // ストレージに無い添付は 400
+        let not_uploaded = send_message(
+            &deps,
+            UserId(1),
+            DirectMessageRoomId(1),
+            SendDmCommand {
+                body: None,
+                media: Some(NewDmMedia {
+                    file_kind: MediaKind::Photo,
+                    storage_paths: vec!["dm/1/none.jpg".into()],
+                }),
+            },
+        )
+        .await;
+        assert!(matches!(not_uploaded, Err(DomainError::Invalid(_))));
+
+        // 上限超過ファイルは 400
+        let too_big = send_message(
+            &deps,
+            UserId(1),
+            DirectMessageRoomId(1),
+            SendDmCommand {
+                body: None,
+                media: Some(NewDmMedia {
+                    file_kind: MediaKind::Photo,
+                    storage_paths: vec!["dm/1/big.jpg".into()],
+                }),
+            },
+        )
+        .await;
+        assert!(matches!(too_big, Err(DomainError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn sd18_写真付きメッセージ送信で操作ログ45が記録され署名付きurlが返る() {
+        let mut objects = HashMap::new();
+        objects.insert(
+            "dm/1/photo1.jpg".into(),
+            StoredObjectInfo { size_bytes: 2048, content_type: Some("image/jpeg".into()) },
+        );
+        let (deps, logs) = build_deps(objects, vec![]);
+
+        let issued = issue_upload_urls(
+            &deps,
+            UserId(1),
+            MediaKind::Photo,
+            &[UploadFileSpec { content_type: "image/jpeg".into(), size_bytes: 2048 }],
+        )
+        .await
+        .expect("upload url ok");
+        assert!(issued[0].storage_path.starts_with("dm/1/"));
+
+        let sent = send_message(
+            &deps,
+            UserId(1),
+            DirectMessageRoomId(1),
+            SendDmCommand {
+                body: Some("窓側が空いています".into()),
+                media: Some(NewDmMedia {
+                    file_kind: MediaKind::Photo,
+                    storage_paths: vec!["dm/1/photo1.jpg".into()],
+                }),
+            },
+        )
+        .await
+        .expect("send ok");
+
+        assert!(sent.is_mine);
+        assert_eq!(sent.body.as_deref(), Some("窓側が空いています"));
+        assert_eq!(sent.media.len(), 1);
+        assert_eq!(sent.media[0].url, "https://signed.example/dm/1/photo1.jpg");
+
+        let recorded = logs.lock().expect("lock");
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].1, UserOperation::SendDirectMessage);
+        assert_eq!(recorded[0].2.as_deref(), Some("room_id=1,message_id=2"));
+    }
+}

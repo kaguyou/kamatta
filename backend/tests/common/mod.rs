@@ -1,19 +1,51 @@
 //! 複数の統合テストから共有する未接続のスタブ依存(他機能の統合テストが `AppState` を組み立てる用)。
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use kamatta_backend::app::admin_browsing::AdminBrowsingDeps;
+use kamatta_backend::app::admin_events::AdminEventsDeps;
+use kamatta_backend::app::admin_reports::AdminReportsDeps;
+use kamatta_backend::app::calendar::CalendarDeps;
+use kamatta_backend::app::dm::DmDeps;
 use kamatta_backend::app::posts::PostsDeps;
+use kamatta_backend::app::schedule_editor::ScheduleEditorDeps;
+use kamatta_backend::app::search::SearchDeps;
+use kamatta_backend::domain::admin_browsing::{
+    AdminBrowsingRepo, AdminSearchUserItem, StoredAdminPostItem,
+};
+use kamatta_backend::domain::admin_event::{
+    AdminEventCalendarItem, AdminEventDetail, AdminEventId, AdminEventListItem,
+    AdminEventQueryRepo, AdminEventStatusFilter,
+};
 use kamatta_backend::domain::admin_operation_log::AdminOperationLogRepo;
 use kamatta_backend::domain::auto_login_token::TokenGenerator;
+use kamatta_backend::domain::calendar::{
+    CalendarEventItem, CalendarEventRepo, CalendarPeriod, ScheduleId, UserScheduleItem,
+    UserScheduleRepo, ValidatedScheduleInput,
+};
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
+use kamatta_backend::domain::dm::{
+    DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo, DmPartner,
+    DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMessage,
+};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::facility::FacilityId;
 use kamatta_backend::domain::media::{IssuedUploadUrl, MediaStorage, StoredObjectInfo};
 use kamatta_backend::domain::post::{
     CreatePostInput, DirectMessageUnreadRepo, DraftItem, FollowQueryRepo, LikeToggleOutcome,
     PostDeleteTarget, PostFilter, PostId, PostNotificationRepo, PostPoll, PostRepo, PostViewer,
     PostVisibility, SaveDraftInput, ShareToggleOutcome, StoredPostItem, VisiblePostMeta,
+};
+use kamatta_backend::domain::report::{
+    ReportActionTx, ReportId, ReportListItem, ReportRepo, ReportStatusFilter, StoredReportDetail,
+};
+use kamatta_backend::domain::search::{
+    NextScheduleCandidate, SearchEventItem, SearchEventQueryRepo, SearchFacilityItem,
+    SearchFacilityQueryRepo, SearchHistoryRepo, SearchPostQueryRepo, SearchPostSort,
+    SearchUserItem, SearchUserQueryRepo,
 };
 use kamatta_backend::domain::user::UserId;
 use kamatta_backend::domain::user_operation_log::UserOperationLogRepo;
@@ -231,4 +263,377 @@ pub fn noop_posts_deps(
         admin_operation_logs,
         clock,
     }
+}
+
+#[async_trait]
+impl SearchHistoryRepo for NoopPosts {
+    async fn list_recent(&self, _user_id: UserId, _limit: i64) -> DomainResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+    async fn upsert(
+        &self,
+        _user_id: UserId,
+        _keyword: &str,
+        _searched_at: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SearchPostQueryRepo for NoopPosts {
+    async fn find_viewer(&self, _user_id: UserId) -> DomainResult<Option<PostViewer>> {
+        Ok(None)
+    }
+    async fn list_recent_visible_post_texts(
+        &self,
+        _viewer: &PostViewer,
+        _since: DateTime<Utc>,
+        _limit: i64,
+    ) -> DomainResult<Vec<(String, Option<String>)>> {
+        Ok(Vec::new())
+    }
+    async fn search_visible_posts(
+        &self,
+        _viewer: &PostViewer,
+        _keyword: &str,
+        _sort: SearchPostSort,
+        _filter: &PostFilter,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredPostItem>> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl SearchFacilityQueryRepo for NoopPosts {
+    async fn search_facilities(
+        &self,
+        _keyword: &str,
+        _viewer_id: UserId,
+        _congestion_since: DateTime<Utc>,
+        _limit: i64,
+    ) -> DomainResult<Vec<SearchFacilityItem>> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl SearchUserQueryRepo for NoopPosts {
+    async fn search_active_users(
+        &self,
+        _keyword: &str,
+        _filter: &PostFilter,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<SearchUserItem>> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl SearchEventQueryRepo for NoopPosts {
+    async fn list_upcoming_user_schedules(
+        &self,
+        _user_id: UserId,
+        _jst_today_start_utc: DateTime<Utc>,
+    ) -> DomainResult<Vec<NextScheduleCandidate>> {
+        Ok(Vec::new())
+    }
+    async fn list_upcoming_user_events(
+        &self,
+        _viewer: &PostViewer,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<NextScheduleCandidate>> {
+        Ok(Vec::new())
+    }
+    async fn search_visible_events(
+        &self,
+        _viewer: &PostViewer,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<SearchEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn count_today_visible_events_by_facility(
+        &self,
+        _viewer: &PostViewer,
+        _facility_ids: &[FacilityId],
+        _day_start_utc: DateTime<Utc>,
+        _day_end_utc: DateTime<Utc>,
+    ) -> DomainResult<HashMap<FacilityId, i64>> {
+        Ok(HashMap::new())
+    }
+}
+
+#[async_trait]
+impl DirectMessageRoomRepo for NoopPosts {
+    async fn list_rooms_for_user(&self, _user_id: UserId) -> DomainResult<Vec<DmRoomSummary>> {
+        Ok(Vec::new())
+    }
+    async fn find_room_for_member(
+        &self,
+        _room_id: DirectMessageRoomId,
+        _viewer_id: UserId,
+    ) -> DomainResult<Option<DmRoomAccess>> {
+        Ok(None)
+    }
+    async fn find_room_by_members(
+        &self,
+        _members: RoomMembers,
+        _viewer_id: UserId,
+    ) -> DomainResult<Option<DmRoomAccess>> {
+        Ok(None)
+    }
+    async fn find_partner_profile(&self, _partner_id: UserId) -> DomainResult<Option<DmPartner>> {
+        Ok(None)
+    }
+    async fn create_room(
+        &self,
+        _members: RoomMembers,
+        _viewer_id: UserId,
+        _created_at: DateTime<Utc>,
+    ) -> DomainResult<(DmRoomAccess, bool)> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+}
+
+#[async_trait]
+impl DirectMessageRepo for NoopPosts {
+    async fn list_messages(
+        &self,
+        _room_id: DirectMessageRoomId,
+        _after_id: Option<DirectMessageId>,
+        _limit: i64,
+    ) -> DomainResult<Vec<StoredDmMessage>> {
+        Ok(Vec::new())
+    }
+    async fn mark_partner_messages_read(
+        &self,
+        _room_id: DirectMessageRoomId,
+        _reader_id: UserId,
+    ) -> DomainResult<u64> {
+        Ok(0)
+    }
+    async fn create_message(
+        &self,
+        _room_id: DirectMessageRoomId,
+        _sender_id: UserId,
+        _body: Option<&str>,
+        _media: Option<&NewDmMedia>,
+        _sent_at: DateTime<Utc>,
+    ) -> DomainResult<StoredDmMessage> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+}
+
+pub fn noop_search_deps(clock: Arc<dyn Clock>) -> SearchDeps {
+    let noop = Arc::new(NoopPosts);
+    SearchDeps {
+        search_histories: noop.clone(),
+        posts: noop.clone(),
+        facilities: noop.clone(),
+        users: noop.clone(),
+        events: noop.clone(),
+        media_storage: noop,
+        clock,
+    }
+}
+
+pub fn noop_dm_deps(token_generator: Arc<dyn TokenGenerator>, clock: Arc<dyn Clock>) -> DmDeps {
+    let noop = Arc::new(NoopPosts);
+    DmDeps {
+        rooms: noop.clone(),
+        messages: noop.clone(),
+        media_storage: noop,
+        token_generator,
+        clock,
+    }
+}
+
+#[async_trait]
+impl ReportRepo for NoopPosts {
+    async fn list_reports(&self, _status: ReportStatusFilter) -> DomainResult<Vec<ReportListItem>> {
+        Ok(Vec::new())
+    }
+    async fn count_pending_reports(&self) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn count_suspended_users(&self) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn count_pending_permission_requests(&self) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn find_report_detail(
+        &self,
+        _report_id: ReportId,
+    ) -> DomainResult<Option<StoredReportDetail>> {
+        Ok(None)
+    }
+    async fn begin_action(&self) -> DomainResult<Box<dyn ReportActionTx>> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+}
+
+#[async_trait]
+impl AdminBrowsingRepo for NoopPosts {
+    async fn search_users(
+        &self,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<AdminSearchUserItem>> {
+        Ok(Vec::new())
+    }
+    async fn search_posts(
+        &self,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredAdminPostItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_all_posts(
+        &self,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredAdminPostItem>> {
+        Ok(Vec::new())
+    }
+    async fn count_all_posts(&self) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn find_post_by_id(&self, _post_id: PostId) -> DomainResult<Option<StoredAdminPostItem>> {
+        Ok(None)
+    }
+    async fn list_comments_by_post_id(
+        &self,
+        _post_id: PostId,
+    ) -> DomainResult<Vec<StoredAdminPostItem>> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl AdminEventQueryRepo for NoopPosts {
+    async fn list_events(
+        &self,
+        _keyword: Option<&str>,
+        _status: AdminEventStatusFilter,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminEventListItem>> {
+        Ok(Vec::new())
+    }
+    async fn find_event_detail(
+        &self,
+        _event_id: AdminEventId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<AdminEventDetail>> {
+        Ok(None)
+    }
+    async fn list_calendar_events(
+        &self,
+        _range_start: DateTime<Utc>,
+        _range_end: DateTime<Utc>,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminEventCalendarItem>> {
+        Ok(Vec::new())
+    }
+}
+
+#[allow(dead_code)]
+pub fn noop_admin_reports_deps(clock: Arc<dyn Clock>) -> AdminReportsDeps {
+    let noop = Arc::new(NoopPosts);
+    AdminReportsDeps { reports: noop.clone(), media_storage: noop, clock }
+}
+
+#[allow(dead_code)]
+pub fn noop_admin_browsing_deps() -> AdminBrowsingDeps {
+    let noop = Arc::new(NoopPosts);
+    AdminBrowsingDeps { browsing: noop.clone(), media_storage: noop }
+}
+
+#[allow(dead_code)]
+pub fn noop_admin_events_deps(clock: Arc<dyn Clock>) -> AdminEventsDeps {
+    AdminEventsDeps { events: Arc::new(NoopPosts), clock }
+}
+
+struct NoopCalendar;
+
+#[async_trait]
+impl UserScheduleRepo for NoopCalendar {
+    async fn list_by_period(
+        &self,
+        _user_id: UserId,
+        _period: CalendarPeriod,
+    ) -> DomainResult<Vec<UserScheduleItem>> {
+        Ok(Vec::new())
+    }
+    async fn find_owned(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+    ) -> DomainResult<Option<UserScheduleItem>> {
+        Ok(None)
+    }
+    async fn create(
+        &self,
+        _user_id: UserId,
+        _input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<UserScheduleItem> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+    async fn update(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+        _input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<UserScheduleItem>> {
+        Ok(None)
+    }
+    async fn delete(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl CalendarEventRepo for NoopCalendar {
+    async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+        Ok(Vec::new())
+    }
+    async fn list_visible_by_ids_in_period(
+        &self,
+        _event_ids: &[i64],
+        _viewer_id: UserId,
+        _period: CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<CalendarEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_visible_in_period(
+        &self,
+        _viewer_id: UserId,
+        _period: CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<CalendarEventItem>> {
+        Ok(Vec::new())
+    }
+}
+
+pub fn noop_calendar_deps(clock: Arc<dyn Clock>) -> (CalendarDeps, ScheduleEditorDeps) {
+    let noop = Arc::new(NoopCalendar);
+    (
+        CalendarDeps { schedules: noop.clone(), events: noop.clone(), clock: clock.clone() },
+        ScheduleEditorDeps { schedules: noop, clock },
+    )
 }

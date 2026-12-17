@@ -17,6 +17,11 @@ const NAV_ITEMS: { route: AdminRoute; label: string }[] = [
   { route: "permission-requests", label: "権限申請閲覧" },
   { route: "facilities", label: "学内マップ（施設状況）" },
   { route: "profile", label: "プロフィール" },
+  { route: "reports", label: "通報対象閲覧" },
+  { route: "search", label: "検索" },
+  { route: "timeline", label: "タイムライン" },
+  { route: "events", label: "イベント" },
+  { route: "event-calendar", label: "イベントカレンダー" },
 ];
 
 export function Layout({ currentRoute, profile, onNavigate, children }: LayoutProps) {
@@ -38,7 +43,8 @@ export function Layout({ currentRoute, profile, onNavigate, children }: LayoutPr
             {NAV_ITEMS.map((item) => {
               const active =
                 currentRoute === item.route ||
-                (item.route === "profile" && currentRoute === "profile-edit");
+                (item.route === "profile" && currentRoute === "profile-edit") ||
+                (item.route === "reports" && currentRoute === "report-detail");
               return (
                 <li key={item.route}>
                   <button

@@ -15,6 +15,9 @@ use kamatta_backend::domain::auth::{IdTokenVerifier, IdentityClaims};
 use kamatta_backend::domain::auto_login_token::{
     AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, TokenHasher,
 };
+use kamatta_backend::domain::calendar::{
+    CalendarEventRepo, CalendarPeriod, ScheduleId, UserScheduleRepo, ValidatedScheduleInput,
+};
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::DomainResult;
 use kamatta_backend::domain::facility::{
@@ -28,6 +31,7 @@ use kamatta_backend::entry::{app_router, build_app_state, build_auth_deps, route
 use kamatta_backend::infra::crypto::Sha256TokenHasher;
 use kamatta_backend::infra::db;
 use kamatta_backend::infra::pg_auto_login_tokens::PgAutoLoginTokenRepo;
+use kamatta_backend::infra::pg_calendar::{PgCalendarEventRepo, PgUserScheduleRepo};
 use kamatta_backend::infra::pg_facilities::{
     PgCongestionStatusRepo, PgFacilityEventRepo, PgFacilityRepo, PgFacilityUsePlanRepo,
 };
@@ -2618,4 +2622,2071 @@ async fn 実db経由でsd13_sd14_sd37のルータが一貫して動く() {
             .await
             .expect("user logs");
     assert_eq!(user_log_count, 2);
+}
+
+#[tokio::test]
+#[ignore = "make test-db が KAMATTA_TEST_DATABASE_URL を渡して実行する"]
+async fn pg_search_公開範囲と退会者の除外と履歴上書きと次の予定が実dbで正しく動く() {
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+
+    // 2026-12-17 12:00 JST = 2026-12-17 03:00 UTC
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 3, 0, 0).single().expect("now");
+
+    let (dept1,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('IT', '情報処理科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept1");
+    let (dept2,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('デザイン', 'デザイン科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept2");
+
+    // ユーザー 5 名: 学生1(dept1)・学生2(dept2)・教職員・退会済み・停止済み
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
+         VALUES
+           ('ga-s1', 'a024c0101@g.neec.ac.jp', 1, NULL, NULL),
+           ('ga-s2', 'a024c0102@g.neec.ac.jp', 1, NULL, NULL),
+           ('ga-st', 'staff@g.neec.ac.jp', 1, NULL, NULL),
+           ('ga-dl', 'a024c0103@g.neec.ac.jp', 1, NULL, NULL),
+           ('ga-sp', 'a024c0104@g.neec.ac.jp', 2, '規約違反', $1)",
+    )
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ga");
+
+    let insert_user = |ga: &'static str, utype: i32, num: Option<&'static str>, deleted: bool| {
+        let pool = pool.clone();
+        async move {
+            let (uid,): (i64,) = sqlx::query_as(
+                "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
+                 VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, $2, $3, true, $4, $5, $6) RETURNING user_id",
+            )
+            .bind(ga)
+            .bind(utype)
+            .bind(num)
+            .bind(now)
+            .bind(deleted)
+            .bind(if deleted { Some(now) } else { None })
+            .fetch_one(&pool)
+            .await
+            .expect("user");
+            uid
+        }
+    };
+    let u_s1 = insert_user("ga-s1", 1, Some("a024c0101"), false).await;
+    let u_s2 = insert_user("ga-s2", 1, Some("a024c0102"), false).await;
+    let u_staff = insert_user("ga-st", 2, None, false).await;
+    let u_del = insert_user("ga-dl", 1, Some("a024c0103"), true).await;
+    let u_susp = insert_user("ga-sp", 1, Some("a024c0104"), false).await;
+
+    sqlx::query(
+        "INSERT INTO profiles (user_id, department_id, grade, display_name, bio)
+         VALUES
+           ($1, $6, 2, '図書館 太郎', 'IT学生'),
+           ($2, $7, 2, '図書館 花子', 'デザイン学生'),
+           ($3, NULL, NULL, '教職員 一郎', '図書館担当'),
+           ($4, $6, 2, '図書館 退会者', '退会'),
+           ($5, $6, 2, '図書館 停止者', '停止')",
+    )
+    .bind(u_s1)
+    .bind(u_s2)
+    .bind(u_staff)
+    .bind(u_del)
+    .bind(u_susp)
+    .bind(dept1)
+    .bind(dept2)
+    .execute(&pool)
+    .await
+    .expect("profiles");
+
+    // 建物・施設(共有施設 + 混雑投票: 直近15分内と期限切れ)
+    let (bid,): (i64,) = sqlx::query_as(
+        "INSERT INTO buildings (building_name, map_position) VALUES ('1号館', '10,20') RETURNING building_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("building");
+    sqlx::query("INSERT INTO floors (building_id, floor_number) VALUES ($1, 3)")
+        .bind(bid)
+        .execute(&pool)
+        .await
+        .expect("floor");
+    let (fid,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 3, '中央図書館', 2) RETURNING facility_id",
+    )
+    .bind(bid)
+    .fetch_one(&pool)
+    .await
+    .expect("facility");
+    sqlx::query(
+        "INSERT INTO congestion_statuses (facility_id, user_id, level, selected_at)
+         VALUES ($1, $2, 1, $3), ($1, $4, 3, $5)",
+    )
+    .bind(fid)
+    .bind(u_s1)
+    .bind(now - TimeDelta::minutes(5))
+    .bind(u_s2)
+    .bind(now - TimeDelta::minutes(30))
+    .execute(&pool)
+    .await
+    .expect("congestion");
+
+    // 投稿: 全体(1)・dept2限定(2)・下書き(3)・削除済み(4)・停止ユーザーの投稿(5)・退会ユーザーの投稿(6)・%記号付き(7)
+    let (p_whole,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned, like_count)
+         VALUES ($1, '図書館 3階は空いてます', $2, 1, false, false, 3) RETURNING post_id",
+    )
+    .bind(u_s2)
+    .bind(now - TimeDelta::minutes(10))
+    .fetch_one(&pool)
+    .await
+    .expect("p_whole");
+    let (p_dept2,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned, like_count)
+         VALUES ($1, '図書館 秘密ワード デザイン限定', $2, 2, false, false, 99) RETURNING post_id",
+    )
+    .bind(u_s2)
+    .bind(now - TimeDelta::minutes(5))
+    .fetch_one(&pool)
+    .await
+    .expect("p_dept2");
+    sqlx::query("INSERT INTO post_visibility_targets (post_id, department_id) VALUES ($1, $2)")
+        .bind(p_dept2)
+        .bind(dept2)
+        .execute(&pool)
+        .await
+        .expect("pvt");
+    sqlx::query(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES
+           ($1, '図書館 下書き', $4, 1, true, false),
+           ($2, '図書館 停止ユーザー投稿', $4, 1, false, false),
+           ($3, '図書館 退会ユーザー投稿', $4, 1, false, false),
+           ($1, '割引100%キャンペーン', $4, 1, false, false)",
+    )
+    .bind(u_s1)
+    .bind(u_susp)
+    .bind(u_del)
+    .bind(now - TimeDelta::minutes(1))
+    .execute(&pool)
+    .await
+    .expect("other posts");
+
+    // 予定とイベント: 今日の終日予定・今日の未来の参加イベント(開催予定)・今日の中止イベント・dept2限定イベント
+    sqlx::query(
+        "INSERT INTO user_schedules (user_id, schedule_title, category, starts_at, ends_at, all_day)
+         VALUES ($1, '今日の終日タスク', 2, $2, $2, true)",
+    )
+    .bind(u_s1)
+    .bind(Utc.with_ymd_and_hms(2026, 12, 16, 15, 0, 0).single().expect("jst today 00:00"))
+    .execute(&pool)
+    .await
+    .expect("schedule");
+
+    let (ev_canceled,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+             (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at,
+              visibility, has_capacity, event_status, cancel_reason, canceled_at, posted_at, venue_type)
+         VALUES ($1, $2, '図書館 中止イベント', '花子', $3, $4, 1, false, 2, '雨天', $5, $5, 1)
+         RETURNING event_id",
+    )
+    .bind(u_s2)
+    .bind(fid)
+    .bind(now + TimeDelta::hours(1))
+    .bind(now + TimeDelta::hours(2))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_canceled");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 1, $3)",
+    )
+    .bind(u_s1)
+    .bind(ev_canceled)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ep_canceled");
+
+    let (ev_active,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+             (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at,
+              visibility, has_capacity, event_status, posted_at, venue_type)
+         VALUES ($1, $2, '図書館 LT会', '花子', $3, $4, 1, false, 1, $5, 1)
+         RETURNING event_id",
+    )
+    .bind(u_s2)
+    .bind(fid)
+    .bind(now + TimeDelta::hours(3))
+    .bind(now + TimeDelta::hours(4))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_active");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 1, $3)",
+    )
+    .bind(u_s1)
+    .bind(ev_active)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ep_active");
+
+    let (ev_dept2,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+             (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at,
+              visibility, has_capacity, event_status, posted_at, venue_type)
+         VALUES ($1, $2, '図書館 デザイン科限定会', '花子', $3, $4, 2, false, 1, $5, 1)
+         RETURNING event_id",
+    )
+    .bind(u_s2)
+    .bind(fid)
+    .bind(now + TimeDelta::hours(2))
+    .bind(now + TimeDelta::hours(3))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_dept2");
+    sqlx::query("INSERT INTO event_visibility_targets (event_id, department_id) VALUES ($1, $2)")
+        .bind(ev_dept2)
+        .bind(dept2)
+        .execute(&pool)
+        .await
+        .expect("evt");
+
+    let token_repo = PgAutoLoginTokenRepo::new(pool.clone());
+    let hasher = Sha256TokenHasher;
+    let tok_s1 = "1".repeat(64);
+    let tok_staff = "2".repeat(64);
+    token_repo
+        .insert(&AutoLoginToken::issue(hasher.hash(&tok_s1), Principal::User(UserId(u_s1)), now))
+        .await
+        .expect("tok_s1");
+    token_repo
+        .insert(&AutoLoginToken::issue(
+            hasher.hash(&tok_staff),
+            Principal::User(UserId(u_staff)),
+            now,
+        ))
+        .await
+        .expect("tok_staff");
+
+    let verifier = Arc::new(StubVerifier(IdentityClaims {
+        sub: "unused".into(),
+        email: "unused@g.neec.ac.jp".into(),
+        email_verified: true,
+        hd: Some("g.neec.ac.jp".into()),
+        name: None,
+    }));
+    let app = app_router(build_app_state(
+        pool.clone(),
+        verifier,
+        Arc::new(FixedClock(now)),
+        "g.neec.ac.jp",
+    ));
+
+    let get_json = |uri: String, tok: String| {
+        let app = app.clone();
+        async move {
+            let res = app
+                .oneshot(
+                    Request::builder()
+                        .method(Method::GET)
+                        .uri(&uri)
+                        .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+                        .body(Body::empty())
+                        .expect("req"),
+                )
+                .await
+                .expect("res");
+            let status = res.status();
+            let bytes = res.into_body().collect().await.expect("body").to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).expect("json"))
+        }
+    };
+
+    // 1. 検索前情報: 次の予定は中止イベントを除外し、今日の終日より今日の時刻ありイベント(ev_active)を優先
+    let (st, disc) = get_json("/search/discover".into(), tok_s1.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(disc["next_schedule"]["kind"], "event");
+    assert_eq!(disc["next_schedule"]["id"], ev_active);
+    // 話題キーワードに dept2 限定の「秘密ワード」が漏れない
+    let trending_str = disc["trending"].to_string();
+    assert!(!trending_str.contains("秘密ワード"));
+
+    // 2. 学生1が「　図書館 」で 2 回検索 → 履歴は 1 件のまま(ADR-0044)、範囲外・退会・下書きは除外
+    //    利用停止中の人の投稿はタイムラインと同じく隠さない(扱いは #149)
+    let (st, res1) = get_json(
+        "/search?q=%E3%80%80%E5%9B%B3%E6%9B%B8%E9%A4%A8%20&tab=popular".into(),
+        tok_s1.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res1["keyword"], "図書館");
+    let bodies1: Vec<&str> = res1["posts"]
+        .as_array()
+        .expect("posts")
+        .iter()
+        .filter_map(|p| p["body"].as_str())
+        .collect();
+    assert_eq!(bodies1.len(), 2, "{bodies1:?}");
+    assert_eq!(res1["posts"][0]["post_id"], p_whole);
+    assert!(bodies1.contains(&"図書館 停止ユーザー投稿"));
+    assert!(
+        !bodies1.iter().any(|b| b.contains("退会") || b.contains("下書き") || b.contains("秘密"))
+    );
+    assert_eq!(res1["facilities"][0]["facility_name"], "中央図書館");
+    assert_eq!(res1["facilities"][0]["congestion"]["current_level"], 1);
+    assert_eq!(res1["facilities"][0]["today_event_count"], 1);
+
+    let (st, _) =
+        get_json("/search?q=%E5%9B%B3%E6%9B%B8%E9%A4%A8&tab=popular".into(), tok_s1.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    let (hist_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM search_histories WHERE user_id = $1")
+            .bind(u_s1)
+            .fetch_one(&pool)
+            .await
+            .expect("hist count");
+    assert_eq!(hist_count, 1);
+
+    // 3. 教職員は dept2 限定投稿も閲覧できる
+    let (st, res_staff) =
+        get_json("/search?q=%E5%9B%B3%E6%9B%B8%E9%A4%A8&tab=popular".into(), tok_staff.clone())
+            .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res_staff["posts"].as_array().expect("staff posts").len(), 3);
+    assert_eq!(res_staff["posts"][0]["post_id"], p_dept2);
+
+    // 4. ユーザー検索: 退会済みユーザーは出ない(利用停止中はタイムラインと同じく隠さない: #149)
+    let (st, ures) = get_json(
+        "/search?q=%E5%9B%B3%E6%9B%B8%E9%A4%A8&tab=users&record_history=false".into(),
+        tok_s1.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let names: Vec<&str> = ures["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .filter_map(|u| u["display_name"].as_str())
+        .collect();
+    assert_eq!(names.len(), 4, "{names:?}");
+    assert!(!names.contains(&"図書館 退会者"));
+    assert!(names.contains(&"図書館 停止者"));
+
+    // 5. イベント検索: 学生1は dept2 限定イベントが見えない
+    let (st, eres) = get_json(
+        "/search?q=%E5%9B%B3%E6%9B%B8%E9%A4%A8&tab=events&record_history=false".into(),
+        tok_s1.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let ev_ids: Vec<i64> = eres["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter_map(|e| e["event_id"].as_i64())
+        .collect();
+    assert!(ev_ids.contains(&ev_active));
+    assert!(!ev_ids.contains(&ev_dept2));
+
+    // 6. ILIKE エスケープ(ADR-0091): 「%」単独で他の投稿にマッチせず「100%」を含む 1 件だけ返る
+    let (st, pct) =
+        get_json("/search?q=%25&tab=latest&record_history=false".into(), tok_s1.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(pct["posts"].as_array().expect("pct").len(), 1);
+    assert!(pct["posts"][0]["body"].as_str().expect("body").contains("100%"));
+}
+
+#[tokio::test]
+#[ignore = "make test-db が KAMATTA_TEST_DATABASE_URL を渡して実行する"]
+async fn pg_dm_ルーム作成とメンバー外404と既読未読と添付送信と停止相手が実dbで正しく動く() {
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 4, 0, 0).single().expect("now");
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
+         VALUES
+           ('ga-d1', 'a024c0201@g.neec.ac.jp', 1, NULL, NULL),
+           ('ga-d2', 'a024c0202@g.neec.ac.jp', 1, NULL, NULL),
+           ('ga-d3', 'a024c0203@g.neec.ac.jp', 1, NULL, NULL),
+           ('ga-d4', 'a024c0204@g.neec.ac.jp', 2, '停止', $1)",
+    )
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ga");
+
+    let mut uids = Vec::new();
+    for (ga, num, name) in [
+        ("ga-d1", "a024c0201", "送信者1"),
+        ("ga-d2", "a024c0202", "相手2"),
+        ("ga-d3", "a024c0203", "部外者3"),
+        ("ga-d4", "a024c0204", "停止4"),
+    ] {
+        let (uid,): (i64,) = sqlx::query_as(
+            "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+             VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 1, $2, true, $3) RETURNING user_id",
+        )
+        .bind(ga)
+        .bind(num)
+        .bind(now)
+        .fetch_one(&pool)
+        .await
+        .expect("user");
+        sqlx::query("INSERT INTO profiles (user_id, display_name) VALUES ($1, $2)")
+            .bind(uid)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .expect("profile");
+        uids.push(uid);
+    }
+    let (u1, u2, u3, u4) = (uids[0], uids[1], uids[2], uids[3]);
+
+    let token_repo = PgAutoLoginTokenRepo::new(pool.clone());
+    let hasher = Sha256TokenHasher;
+    let tok1 = "a".repeat(64);
+    let tok2 = "b".repeat(64);
+    let tok3 = "c".repeat(64);
+    for (raw, uid) in [(&tok1, u1), (&tok2, u2), (&tok3, u3)] {
+        token_repo
+            .insert(&AutoLoginToken::issue(hasher.hash(raw), Principal::User(UserId(uid)), now))
+            .await
+            .expect("tok");
+    }
+
+    let verifier = Arc::new(StubVerifier(IdentityClaims {
+        sub: "unused".into(),
+        email: "unused@g.neec.ac.jp".into(),
+        email_verified: true,
+        hd: Some("g.neec.ac.jp".into()),
+        name: None,
+    }));
+    let app = app_router(build_app_state(
+        pool.clone(),
+        verifier,
+        Arc::new(FixedClock(now)),
+        "g.neec.ac.jp",
+    ));
+
+    let call = |m: Method, uri: String, tok: String, body: Option<Value>| {
+        let app = app.clone();
+        async move {
+            let mut b = Request::builder()
+                .method(m)
+                .uri(&uri)
+                .header(header::AUTHORIZATION, format!("Bearer {tok}"));
+            let req = if let Some(v) = body {
+                b = b.header(header::CONTENT_TYPE, "application/json");
+                b.body(Body::from(v.to_string())).expect("req")
+            } else {
+                b.body(Body::empty()).expect("req")
+            };
+            let res = app.oneshot(req).await.expect("res");
+            let status = res.status();
+            let bytes = res.into_body().collect().await.expect("body").to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    // 1. 停止済み相手との新規ルーム作成は 404
+    let (st, _) =
+        call(Method::POST, "/dm/rooms".into(), tok1.clone(), Some(json!({"partner_user_id": u4})))
+            .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // 2. u1 <-> u2 のルーム作成(201)、再呼び出しは既存(200)
+    let (st, room) =
+        call(Method::POST, "/dm/rooms".into(), tok1.clone(), Some(json!({"partner_user_id": u2})))
+            .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let room_id = room["room_id"].as_i64().expect("room_id");
+    let (st, same) =
+        call(Method::POST, "/dm/rooms".into(), tok2.clone(), Some(json!({"partner_user_id": u1})))
+            .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(same["room_id"], room_id);
+
+    // 2b. まだメッセージが無い部屋は、どちらの DM 一覧にも出ない(product-specs/投稿とDM.md)
+    for tok in [tok1.clone(), tok2.clone()] {
+        let (st, list) = call(Method::GET, "/dm/rooms".into(), tok, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(list["rooms"].as_array().expect("rooms").len(), 0, "{list}");
+    }
+
+    // 3. 部外者 u3 は 404
+    let (st, _) =
+        call(Method::GET, format!("/dm/rooms/{room_id}/messages"), tok3.clone(), None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = call(
+        Method::POST,
+        format!("/dm/rooms/{room_id}/messages"),
+        tok3.clone(),
+        Some(json!({"body": "NG"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // 4. 写真アップロード + メッセージ送信(201) -> 操作ログ 45、notifications は 0 件(ADR-0018)
+    let (st, issued) = call(
+        Method::POST,
+        "/dm/media/upload-urls".into(),
+        tok1.clone(),
+        Some(json!({"file_kind": "photo", "files": [{"content_type": "image/png", "size_bytes": 8}]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let upload_url = issued["uploads"][0]["upload_url"].as_str().expect("upload_url").to_string();
+    let storage_path =
+        issued["uploads"][0]["storage_path"].as_str().expect("storage_path").to_string();
+    let put_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(&upload_url)
+                .header(header::CONTENT_TYPE, "image/png")
+                .body(Body::from(b"pngbytes".to_vec()))
+                .expect("put"),
+        )
+        .await
+        .expect("put res");
+    assert_eq!(put_res.status(), StatusCode::OK);
+
+    let (st, m1) = call(
+        Method::POST,
+        format!("/dm/rooms/{room_id}/messages"),
+        tok1.clone(),
+        Some(json!({
+            "body": "1通目",
+            "media": {"file_kind": "photo", "storage_paths": [storage_path]}
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let m1_id = m1["message_id"].as_i64().expect("m1_id");
+    assert_eq!(m1["media"].as_array().expect("media").len(), 1);
+
+    let (log45,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM user_operation_logs WHERE operation = 45")
+            .fetch_one(&pool)
+            .await
+            .expect("log45");
+    assert_eq!(log45, 1);
+    let (notif_cnt,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM notifications").fetch_one(&pool).await.expect("notif");
+    assert_eq!(notif_cnt, 0);
+
+    // 5. u2 の DM 一覧は未読 1 -> 取得で既読化 -> 未読 0
+    let (st, list1) = call(Method::GET, "/dm/rooms".into(), tok2.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list1["has_unread_dm"], true);
+    assert_eq!(list1["rooms"][0]["unread_count"], 1);
+
+    let (st, msgs1) =
+        call(Method::GET, format!("/dm/rooms/{room_id}/messages"), tok2.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(msgs1["messages"].as_array().expect("arr").len(), 1);
+    assert_eq!(msgs1["messages"][0]["is_read"], true);
+
+    let (st, list2) = call(Method::GET, "/dm/rooms".into(), tok2.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list2["has_unread_dm"], false);
+    assert_eq!(list2["rooms"][0]["unread_count"], 0);
+
+    // 6. 2 通目送信後、after_id ポーリングで 2 通目だけ返る(ADR-0092)
+    let (st, m2) = call(
+        Method::POST,
+        format!("/dm/rooms/{room_id}/messages"),
+        tok1.clone(),
+        Some(json!({"body": "2通目"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let m2_id = m2["message_id"].as_i64().expect("m2_id");
+
+    let (st, polled) = call(
+        Method::GET,
+        format!("/dm/rooms/{room_id}/messages?after_id={m1_id}"),
+        tok2.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(polled["messages"].as_array().expect("polled").len(), 1);
+    assert_eq!(polled["messages"][0]["message_id"], m2_id);
+
+    // 7. u2 が停止された後、u1 は過去履歴は読める(200)が新規送信は断られる(400)
+    sqlx::query(
+        "UPDATE google_accounts SET user_status = 2, suspend_reason = '停止', suspended_at = $1
+          WHERE google_sub = 'ga-d2'",
+    )
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("suspend u2");
+
+    let (st, hist) =
+        call(Method::GET, format!("/dm/rooms/{room_id}/messages"), tok1.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    // 停止中であることは見せず、送信できない相手であることだけを返す(product-specs/投稿とDM.md)
+    assert_eq!(hist["partner"]["can_send"], false);
+    assert!(hist["partner"].get("is_suspended").is_none());
+
+    let (st, _) = call(
+        Method::POST,
+        format!("/dm/rooms/{room_id}/messages"),
+        tok1.clone(),
+        Some(json!({"body": "停止相手へ送信"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+async fn reset_admin_reports_tables(pool: &PgPool) {
+    sqlx::query(
+        "TRUNCATE TABLE
+            post_reports,
+            event_reports,
+            user_reports,
+            question_reports,
+            direct_message_reports,
+            reports,
+            direct_messages,
+            direct_message_rooms,
+            event_questions,
+            event_announcements,
+            event_participations,
+            event_visibility_targets,
+            events,
+            post_media_files,
+            poll_votes,
+            poll_options,
+            post_likes,
+            post_shares,
+            post_visibility_targets,
+            posts,
+            facility_use_plans,
+            congestion_statuses,
+            facilities,
+            floors,
+            buildings,
+            request_approvals,
+            admin_operation_permission_requests,
+            admin_operation_logs,
+            user_operation_logs,
+            auto_login_tokens,
+            profiles,
+            departments,
+            admins,
+            users,
+            google_accounts
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(pool)
+    .await
+    .expect("truncate admin reports tables");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 実db経由でsd25_sd26の5種別通報と閉じる・投稿削除再利用・停止とトークン失効が動く() {
+    let pool = connect_test_db().await;
+    reset_admin_reports_tables(&pool).await;
+    let now = fixed_time();
+
+    // Googleアカウント・ユーザー(対象ユーザーは2世代あり、同じGoogleアカウントで管理者でもある: ADR-0050)
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
+         VALUES ('sub-rep', 'a024c0001@g.neec.ac.jp', 1),
+                ('sub-bad', 'a024c0002@g.neec.ac.jp', 1),
+                ('sub-adm', 'dev-admin@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("gacc");
+
+    let (dept_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name)
+         VALUES ('ITカレッジ', '情報処理科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept");
+
+    let (reporter_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-rep'), 1, 1, 'a024c0001', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("rep");
+    sqlx::query("INSERT INTO profiles (user_id, department_id, grade, display_name) VALUES ($1, $2, 2, '通報太郎')")
+        .bind(reporter_id)
+        .bind(dept_id)
+        .execute(&pool)
+        .await
+        .expect("rep prof");
+
+    // sub-bad: 世代1(削除済み) + 世代2(利用中)
+    let (bad_gen1,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-bad'), 1, 1, 'a024c0002', true, $1, true, $1) RETURNING user_id",
+    )
+    .bind(now - TimeDelta::days(5))
+    .fetch_one(&pool)
+    .await
+    .expect("bad gen1");
+    let (bad_gen2,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-bad'), 2, 1, 'a024c0002', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("bad gen2");
+    sqlx::query("INSERT INTO profiles (user_id, department_id, grade, display_name) VALUES ($1, $2, 2, '問題花子')")
+        .bind(bad_gen2)
+        .bind(dept_id)
+        .execute(&pool)
+        .await
+        .expect("bad prof");
+
+    // 管理者(操作する管理者 + sub-bad に紐づく管理者: ユーザー停止でも管理者トークンは残る確認用)
+    let (admin_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-adm'), 'dev-admin@g.neec.ac.jp', '管理者A', 1, $1) RETURNING admin_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("admin");
+    let (bad_admin_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-bad'), 'a024c0002@g.neec.ac.jp', '兼任管理者', 1, $1) RETURNING admin_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("bad admin");
+
+    // 承認待ち権限申請を 1 件投入(sd25 の件数確認用)
+    sqlx::query(
+        "INSERT INTO admin_operation_permission_requests
+            (requester_id, target_admin_id, requested_operation, target_detail, request_reason, requested_at, request_status)
+         VALUES ($1, NULL, 1, '{\"admin_name\":\"新任\",\"admin_email\":\"new@g.neec.ac.jp\"}', '増員', $2, 1)",
+    )
+    .bind(admin_id)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("perm req");
+
+    // トークン(管理者A・bad_gen1・bad_gen2・bad_admin)
+    let hasher = Sha256TokenHasher;
+    let token_repo = PgAutoLoginTokenRepo::new(pool.clone());
+    let admin_tok = "a".repeat(64);
+    let bad_u1_tok = "b".repeat(64);
+    let bad_u2_tok = "c".repeat(64);
+    let bad_adm_tok = "d".repeat(64);
+    for (raw, principal) in [
+        (&admin_tok, Principal::Admin(AdminId(admin_id))),
+        (&bad_u1_tok, Principal::User(UserId(bad_gen1))),
+        (&bad_u2_tok, Principal::User(UserId(bad_gen2))),
+        (&bad_adm_tok, Principal::Admin(AdminId(bad_admin_id))),
+    ] {
+        token_repo
+            .insert(&AutoLoginToken::issue(hasher.hash(raw), principal, now))
+            .await
+            .expect("insert tok");
+    }
+
+    // 5 種別の対象データ(投稿・イベント・質問・DM・ユーザー)を作成し、通報を直接 SQL で投入
+    let (post_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, '問題のある学科限定投稿', $2, 2, false, false) RETURNING post_id",
+    )
+    .bind(bad_gen2)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("post");
+    sqlx::query("INSERT INTO post_visibility_targets (post_id, department_id) VALUES ($1, $2)")
+        .bind(post_id)
+        .bind(dept_id)
+        .execute(&pool)
+        .await
+        .expect("pvt");
+
+    let (event_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+            (organizer_id, event_title, organizer_display_name, starts_at, ends_at, visibility,
+             has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '問題のイベント', '問題花子', $2, $3, 1, false, 1, $4, 3, 'https://meet.example')
+         RETURNING event_id",
+    )
+    .bind(bad_gen2)
+    .bind(now + TimeDelta::hours(2))
+    .bind(now + TimeDelta::hours(4))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("event");
+
+    let (question_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO event_questions (event_id, author_id, question_body, posted_at)
+         VALUES ($1, $2, '不適切な質問', $3) RETURNING question_id",
+    )
+    .bind(event_id)
+    .bind(bad_gen2)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("question");
+
+    let (m1, m2) =
+        if reporter_id < bad_gen2 { (reporter_id, bad_gen2) } else { (bad_gen2, reporter_id) };
+    let (room_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_message_rooms (member1_id, member2_id, created_at)
+         VALUES ($1, $2, $3) RETURNING direct_message_room_id",
+    )
+    .bind(m1)
+    .bind(m2)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("room");
+    let (dm_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, '迷惑DM本文', $3) RETURNING direct_message_id",
+    )
+    .bind(room_id)
+    .bind(bad_gen2)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("dm");
+
+    // 5 件の未対応通報 + 1 件の対応済み通報を投入
+    let insert_report = |reason: i32,
+                         detail: Option<&str>,
+                         at: DateTime<Utc>,
+                         status: i32,
+                         action: Option<&str>| {
+        let pool = pool.clone();
+        let detail = detail.map(String::from);
+        let action = action.map(String::from);
+        async move {
+            let (rid,): (i64,) = sqlx::query_as(
+                "INSERT INTO reports (reporter_id, report_reason, report_detail, reported_at, report_status, action_detail)
+                 VALUES ($1, $2, $3, $4, $5, $6) RETURNING report_id",
+            )
+            .bind(reporter_id)
+            .bind(reason)
+            .bind(detail)
+            .bind(at)
+            .bind(status)
+            .bind(action)
+            .fetch_one(&pool)
+            .await
+            .expect("report");
+            rid
+        }
+    };
+
+    let r_post = insert_report(1, Some("誹謗中傷"), now - TimeDelta::minutes(5), 1, None).await;
+    sqlx::query("INSERT INTO post_reports (report_id, post_id) VALUES ($1, $2)")
+        .bind(r_post)
+        .bind(post_id)
+        .execute(&pool)
+        .await
+        .expect("pr");
+
+    let r_event = insert_report(6, None, now - TimeDelta::minutes(4), 1, None).await;
+    sqlx::query("INSERT INTO event_reports (report_id, event_id) VALUES ($1, $2)")
+        .bind(r_event)
+        .bind(event_id)
+        .execute(&pool)
+        .await
+        .expect("er");
+
+    let r_user =
+        insert_report(7, Some("繰り返しの迷惑行為"), now - TimeDelta::minutes(3), 1, None).await;
+    sqlx::query("INSERT INTO user_reports (report_id, reported_user_id) VALUES ($1, $2)")
+        .bind(r_user)
+        .bind(bad_gen2)
+        .execute(&pool)
+        .await
+        .expect("ur");
+
+    let r_question = insert_report(3, None, now - TimeDelta::minutes(2), 1, None).await;
+    sqlx::query("INSERT INTO question_reports (report_id, question_id) VALUES ($1, $2)")
+        .bind(r_question)
+        .bind(question_id)
+        .execute(&pool)
+        .await
+        .expect("qr");
+
+    let r_dm = insert_report(6, None, now - TimeDelta::minutes(1), 1, None).await;
+    sqlx::query(
+        "INSERT INTO direct_message_reports (report_id, direct_message_id) VALUES ($1, $2)",
+    )
+    .bind(r_dm)
+    .bind(dm_id)
+    .execute(&pool)
+    .await
+    .expect("dmr");
+
+    let r_done = insert_report(6, None, now, 2, Some("問題なし")).await;
+    sqlx::query("INSERT INTO post_reports (report_id, post_id) VALUES ($1, $2)")
+        .bind(r_done)
+        .bind(post_id)
+        .execute(&pool)
+        .await
+        .expect("pr done");
+
+    let verifier = Arc::new(StubVerifier(IdentityClaims {
+        sub: "unused".into(),
+        email: "unused@g.neec.ac.jp".into(),
+        email_verified: true,
+        hd: Some("g.neec.ac.jp".into()),
+        name: None,
+    }));
+    let state = build_app_state(pool.clone(), verifier, Arc::new(FixedClock(now)), "g.neec.ac.jp");
+    let app = app_router(state);
+
+    let call = |method: Method, uri: String, body: Option<Value>| {
+        let app = app.clone();
+        let tok = admin_tok.clone();
+        async move {
+            let mut b = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {tok}"));
+            let req = if let Some(v) = body {
+                b = b.header(header::CONTENT_TYPE, "application/json");
+                b.body(Body::from(v.to_string())).expect("req")
+            } else {
+                b.body(Body::empty()).expect("req")
+            };
+            let res = app.oneshot(req).await.expect("res");
+            let st = res.status();
+            let bytes = res.into_body().collect().await.expect("body").to_bytes();
+            let val: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (st, val)
+        }
+    };
+
+    // 1. sd25: 既定(図どおり)は未対応 5 件だけ。件数も一致
+    let (st, list) = call(Method::GET, "/admin/reports".into(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list["counts"]["pending_reports"], 5);
+    assert_eq!(list["counts"]["suspended_users"], 0);
+    assert_eq!(list["counts"]["pending_permission_requests"], 1);
+    let pending = list["reports"].as_array().expect("reports");
+    assert_eq!(pending.len(), 5);
+    assert!(pending.iter().all(|r| r["status"] == "pending"));
+
+    // status=all なら未対応 5 件が先頭、対応済み 1 件が末尾
+    let (st, list) = call(Method::GET, "/admin/reports?status=all".into(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let items = list["reports"].as_array().expect("reports");
+    assert_eq!(items.len(), 6);
+    assert_eq!(items[0]["status"], "pending");
+    assert_eq!(items[5]["report_id"], r_done);
+    assert_eq!(items[5]["status"], "resolved");
+
+    // 2. sd26: 5 種別すべての詳細取得
+    for (rid, expected_kind) in [
+        (r_post, "post"),
+        (r_event, "event"),
+        (r_user, "user"),
+        (r_question, "question"),
+        (r_dm, "direct_message"),
+    ] {
+        let (st, detail) = call(Method::GET, format!("/admin/reports/{rid}"), None).await;
+        assert_eq!(st, StatusCode::OK, "rid={rid}");
+        assert_eq!(detail["target"]["kind"], expected_kind);
+    }
+
+    // 3. sd26: 問題なしとして閉じる(DM通報) → 1 Tx で status=2 & 種別9ログ
+    let (st, closed) = call(Method::POST, format!("/admin/reports/{r_dm}/close"), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(closed["action_detail"], "問題なし");
+    let (st_dup, _) = call(Method::POST, format!("/admin/reports/{r_dm}/close"), None).await;
+    assert_eq!(st_dup, StatusCode::CONFLICT);
+
+    // 4. sd26: 投稿削除は sd41(DELETE /posts/{id}) を再利用し、その後に resolve
+    let (st_pre, _) = call(
+        Method::POST,
+        format!("/admin/reports/{r_post}/resolve"),
+        Some(json!({ "action": "post_deleted" })),
+    )
+    .await;
+    assert_eq!(st_pre, StatusCode::CONFLICT);
+
+    let (st_del, _) = call(Method::DELETE, format!("/posts/{post_id}"), None).await;
+    assert_eq!(st_del, StatusCode::OK);
+
+    let (st_res, resolved) = call(
+        Method::POST,
+        format!("/admin/reports/{r_post}/resolve"),
+        Some(json!({ "action": "post_deleted" })),
+    )
+    .await;
+    assert_eq!(st_res, StatusCode::OK);
+    assert_eq!(resolved["action_detail"], "投稿を削除");
+
+    // 5. sd26: ユーザー利用停止 → google_accounts.user_status=2、全世代のユーザートークン失効(管理者トークンは維持)、種別7ログ
+    let (st_susp, susp) = call(
+        Method::POST,
+        format!("/admin/reports/{r_user}/suspend-user"),
+        Some(json!({ "reason": "繰り返しの迷惑行為" })),
+    )
+    .await;
+    assert_eq!(st_susp, StatusCode::OK);
+    assert_eq!(susp["suspended_user_id"], bad_gen2);
+
+    // すでに停止中の人への別通報からの停止は 409
+    let (st_already, _) = call(
+        Method::POST,
+        format!("/admin/reports/{r_question}/suspend-user"),
+        Some(json!({ "reason": "別件" })),
+    )
+    .await;
+    assert_eq!(st_already, StatusCode::CONFLICT);
+
+    // 全世代のユーザートークンが消え、管理者トークンは残っている(ADR-0050)
+    assert!(token_repo.find_by_hash(&hasher.hash(&bad_u1_tok)).await.expect("find").is_none());
+    assert!(token_repo.find_by_hash(&hasher.hash(&bad_u2_tok)).await.expect("find").is_none());
+    assert!(token_repo.find_by_hash(&hasher.hash(&bad_adm_tok)).await.expect("find").is_some());
+
+    // 管理者操作ログ: 7(SuspendUser), 9(CloseReport), 10(DeletePost) が各 1 件
+    let logs: Vec<(i32, i64)> =
+        sqlx::query_as("SELECT operation, target_id FROM admin_operation_logs ORDER BY log_id ASC")
+            .fetch_all(&pool)
+            .await
+            .expect("logs");
+    assert_eq!(logs, vec![(9, r_dm), (10, post_id), (7, bad_gen2)]);
+
+    // sd25 の停止済みアカウント件数が 1(Googleアカウント単位)になっている
+    let (st, list_after) = call(Method::GET, "/admin/reports?status=pending".into(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_after["counts"]["suspended_users"], 1);
+    assert_eq!(list_after["counts"]["pending_reports"], 2); // r_event と r_question
+    assert_eq!(list_after["reports"].as_array().expect("arr").len(), 2);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 実db経由でsd27_sd28_sd36_sd38の管理者検索とタイムラインとイベント読み取りが動く() {
+    let pool = connect_test_db().await;
+    reset_admin_reports_tables(&pool).await;
+    // 2026-12-17T10:00:00Z (= 2026-12-17T19:00:00 JST)
+    let now = fixed_time();
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
+         VALUES ('sub-u1', 'a024c0010@g.neec.ac.jp', 1, NULL, NULL),
+                ('sub-u2', 'a024c0020@g.neec.ac.jp', 2, '規約違反', $1),
+                ('sub-u3', 'a024c0030@g.neec.ac.jp', 1, NULL, NULL),
+                ('sub-a1', 'dev-admin@g.neec.ac.jp', 1, NULL, NULL)",
+    )
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("gacc");
+
+    let (dept_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name)
+         VALUES ('ITカレッジ', '情報処理科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept");
+
+    let (u1,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-u1'), 1, 1, 'a024c0010', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u1");
+    let (u2,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-u2'), 1, 1, 'a024c0020', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u2");
+    // 削除済みユーザー(sd27 検索に出ない)
+    let (u3_del,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-u3'), 1, 1, 'a024c0030', true, $1, true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u3");
+    for (uid, name) in [(u1, "山田100%太郎"), (u2, "停止山田"), (u3_del, "削除山田")] {
+        sqlx::query("INSERT INTO profiles (user_id, department_id, grade, display_name) VALUES ($1, $2, 2, $3)")
+            .bind(uid).bind(dept_id).bind(name).execute(&pool).await.expect("prof");
+    }
+
+    let (admin_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-a1'), 'dev-admin@g.neec.ac.jp', '管理者A', 1, $1) RETURNING admin_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("admin");
+    let hasher = Sha256TokenHasher;
+    let admin_tok = "e".repeat(64);
+    PgAutoLoginTokenRepo::new(pool.clone())
+        .insert(&AutoLoginToken::issue(
+            hasher.hash(&admin_tok),
+            Principal::Admin(AdminId(admin_id)),
+            now,
+        ))
+        .await
+        .expect("tok");
+
+    // 投稿: 全体公開 + 学科限定 + 削除済み + 下書き
+    let (p_public,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, '全体のキーワード投稿', $2, 1, false, false) RETURNING post_id",
+    )
+    .bind(u1)
+    .bind(now - TimeDelta::minutes(10))
+    .fetch_one(&pool)
+    .await
+    .expect("p_pub");
+
+    let (p_restricted,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, '学科限定のキーワード投稿', $2, 2, false, false) RETURNING post_id",
+    )
+    .bind(u1)
+    .bind(now - TimeDelta::minutes(5))
+    .fetch_one(&pool)
+    .await
+    .expect("p_res");
+    sqlx::query("INSERT INTO post_visibility_targets (post_id, department_id) VALUES ($1, $2)")
+        .bind(p_restricted)
+        .bind(dept_id)
+        .execute(&pool)
+        .await
+        .expect("pvt");
+
+    // 削除済み・下書きは検索にもタイムラインにも出ない
+    sqlx::query(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned, is_deleted, deleted_at)
+         VALUES ($1, '削除済みキーワード投稿', $2, 1, false, false, true, $2)",
+    )
+    .bind(u1).bind(now).execute(&pool).await.expect("p_del");
+    sqlx::query(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, '下書きキーワード投稿', $2, 1, true, false)",
+    )
+    .bind(u1)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("p_draft");
+
+    // 建物・施設とイベント(開催前/通報あり、中止、終了、翌月JST境界、削除済み)
+    let (bid,): (i64,) = sqlx::query_as(
+        "INSERT INTO buildings (building_name, map_position) VALUES ('3号館', 'x:1,y:1') RETURNING building_id",
+    )
+    .fetch_one(&pool).await.expect("bid");
+    sqlx::query("INSERT INTO floors (building_id, floor_number) VALUES ($1, 1)")
+        .bind(bid)
+        .execute(&pool)
+        .await
+        .expect("floor");
+    let (fid,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 1, '大ホール', 1) RETURNING facility_id",
+    )
+    .bind(bid)
+    .fetch_one(&pool)
+    .await
+    .expect("fid");
+
+    // 1. 開催前 & 学科限定 & 参加者1名(取消1名除外) & 通報1件
+    let (ev_up,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+            (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at,
+             visibility, has_capacity, capacity, event_status, posted_at, venue_type)
+         VALUES ($1, $2, '12月LT大会', 'ITサークル', '2026-12-20T05:00:00Z', '2026-12-20T07:00:00Z',
+                 2, true, 50, 1, $3, 1) RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(fid)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_up");
+    sqlx::query("INSERT INTO event_visibility_targets (event_id, department_id) VALUES ($1, $2)")
+        .bind(ev_up)
+        .bind(dept_id)
+        .execute(&pool)
+        .await
+        .expect("evt");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $3, 1, $4), ($2, $3, 2, $4)",
+    )
+    .bind(u1)
+    .bind(u2)
+    .bind(ev_up)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ep");
+    let (rep_ev,): (i64,) = sqlx::query_as(
+        "INSERT INTO reports (reporter_id, report_reason, reported_at, report_status)
+         VALUES ($1, 6, $2, 1) RETURNING report_id",
+    )
+    .bind(u1)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("rep_ev");
+    sqlx::query("INSERT INTO event_reports (report_id, event_id) VALUES ($1, $2)")
+        .bind(rep_ev)
+        .bind(ev_up)
+        .execute(&pool)
+        .await
+        .expect("er");
+
+    // 2. 中止(学外・2026-11-30T15:30:00Z = 2026-12-01T00:30 JST なので 12月カレンダーに入る)
+    let (ev_cancel,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+            (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+             visibility, has_capacity, event_status, cancel_reason, canceled_at, posted_at, venue_type, event_place)
+         VALUES ($1, '中止イベント', '実行委', '2026-11-30T15:30:00Z', '2026-11-30T17:00:00Z',
+                 1, false, 2, '悪天候', $2, $2, 2, '蒲田駅前') RETURNING event_id",
+    )
+    .bind(u1).bind(now).fetch_one(&pool).await.expect("ev_cancel");
+
+    // 3. 終了済み(オンライン・12月)
+    let (_ev_ended,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+            (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+             visibility, has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '終了イベント', 'ゼミ', '2026-12-05T01:00:00Z', '2026-12-05T03:00:00Z',
+                 1, false, 1, $2, 3, 'https://zoom.example') RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_ended");
+
+    // 4. 2026-12-31T15:30:00Z = 2027-01-01T00:30 JST (12月カレンダーには入らない、1月に入る)
+    let (_ev_jan,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+            (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+             visibility, has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '元旦イベント', '実行委', '2026-12-31T15:30:00Z', '2026-12-31T17:00:00Z',
+                 1, false, 1, $2, 3, 'https://zoom.example/newyear') RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_jan");
+
+    // 5. 削除済みイベント(一覧にもカレンダーにも出ない)
+    sqlx::query(
+        "INSERT INTO events
+            (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+             visibility, has_capacity, event_status, posted_at, venue_type, event_place, is_deleted, deleted_at)
+         VALUES ($1, '削除イベント', '実行委', '2026-12-18T01:00:00Z', '2026-12-18T02:00:00Z',
+                 1, false, 1, $2, 2, 'どこか', true, $2)",
+    )
+    .bind(u1).bind(now).execute(&pool).await.expect("ev_del");
+
+    let verifier = Arc::new(StubVerifier(IdentityClaims {
+        sub: "unused".into(),
+        email: "unused@g.neec.ac.jp".into(),
+        email_verified: true,
+        hd: Some("g.neec.ac.jp".into()),
+        name: None,
+    }));
+    let state = build_app_state(pool.clone(), verifier, Arc::new(FixedClock(now)), "g.neec.ac.jp");
+    let app = app_router(state);
+
+    let get_json = |uri: String| {
+        let app = app.clone();
+        let tok = admin_tok.clone();
+        async move {
+            let res = app
+                .oneshot(
+                    Request::builder()
+                        .method(Method::GET)
+                        .uri(uri)
+                        .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+                        .body(Body::empty())
+                        .expect("req"),
+                )
+                .await
+                .expect("res");
+            let st = res.status();
+            let bytes = res.into_body().collect().await.expect("body").to_bytes();
+            let val: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (st, val)
+        }
+    };
+
+    // sd27: ユーザー検索(利用中+停止中が出て削除済みは出ない。% エスケープも効く)
+    let (st, u_res) = get_json("/admin/search/users?q=%E5%B1%B1%E7%94%B0".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(u_res["users"].as_array().expect("u").len(), 2);
+
+    let (st, u_pct) = get_json("/admin/search/users?q=100%25".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(u_pct["users"].as_array().expect("u").len(), 1);
+    assert_eq!(u_pct["users"][0]["user_id"], u1);
+
+    // sd27: 投稿検索(全体+学科限定が出て、削除済み・下書きは出ない)
+    let (st, p_res) =
+        get_json("/admin/search/posts?q=%E3%82%AD%E3%83%BC%E3%83%AF%E3%83%BC%E3%83%89".into())
+            .await;
+    assert_eq!(st, StatusCode::OK);
+    let p_arr = p_res["posts"].as_array().expect("p");
+    assert_eq!(p_arr.len(), 2);
+    assert_eq!(p_arr[0]["post_id"], p_restricted);
+    assert_eq!(p_arr[1]["post_id"], p_public);
+
+    // sd28: タイムライン(新しい順・ページング)
+    let (st, tl1) = get_json("/admin/posts?limit=1&offset=0".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(tl1["total_count"], 2);
+    assert_eq!(tl1["posts"][0]["post_id"], p_restricted);
+
+    let (st, tl2) = get_json("/admin/posts?limit=1&offset=1".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(tl2["posts"][0]["post_id"], p_public);
+
+    // sd36: イベント一覧・状態フィルタ・詳細
+    let (st, ev_all) = get_json("/admin/events".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ev_all["events"].as_array().expect("evs").len(), 4); // 削除済み以外
+
+    let (st, ev_rep) = get_json("/admin/events?status=reported".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ev_rep["events"].as_array().expect("rep").len(), 1);
+    assert_eq!(ev_rep["events"][0]["event_id"], ev_up);
+    assert_eq!(ev_rep["events"][0]["participant_count"], 1);
+    assert_eq!(ev_rep["events"][0]["pending_report_count"], 1);
+
+    let (st, ev_can) = get_json("/admin/events?status=canceled".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ev_can["events"].as_array().expect("can").len(), 1);
+    assert_eq!(ev_can["events"][0]["event_id"], ev_cancel);
+
+    let (st, ev_end) = get_json("/admin/events?status=ended".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ev_end["events"].as_array().expect("end").len(), 1);
+
+    let (st, ev_det) = get_json(format!("/admin/events/{ev_up}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ev_det["place_display"], "3号館 1F 大ホール");
+    assert_eq!(ev_det["visibility_department_names"], json!(["情報処理科"]));
+
+    // sd38 の月の境目: 2026-12-01 00:00 JST(= 2026-11-30T15:00:00Z)ちょうどに終わるイベントは
+    // [開始, 終了) なので 11 月にだけ入り、12 月には入らない(sd36 の一覧の確認の後に入れる)
+    sqlx::query(
+        "INSERT INTO events
+            (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+             visibility, has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '月末の夜イベント', '実行委', '2026-11-30T14:00:00Z', '2026-11-30T15:00:00Z',
+                 1, false, 1, $2, 2, '蒲田駅前')",
+    )
+    .bind(u1)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ev_boundary");
+    let (st, cal_nov) = get_json("/admin/events/calendar?year=2026&month=11".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    let nov_titles: Vec<&str> = cal_nov["events"]
+        .as_array()
+        .expect("nov")
+        .iter()
+        .filter_map(|e| e["event_title"].as_str())
+        .collect();
+    assert!(nov_titles.contains(&"月末の夜イベント"), "{nov_titles:?}");
+
+    // sd38: カレンダー(2026-12 JST は 3 件(境目のイベントは入らない)、2027-01 JST は元旦の 1 件)
+    let (st, cal_dec) = get_json("/admin/events/calendar?year=2026&month=12".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cal_dec["events"].as_array().expect("dec").len(), 3);
+
+    let (st, cal_jan) = get_json("/admin/events/calendar?year=2027&month=1".into()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cal_jan["events"].as_array().expect("jan").len(), 1);
+    assert_eq!(cal_jan["events"][0]["event_title"], "元旦イベント");
+}
+
+// === カレンダー・予定(sd11・sd12)の PostgreSQL テスト ==================================
+
+async fn reset_calendar_tables(pool: &PgPool) {
+    sqlx::query(
+        "TRUNCATE TABLE user_schedules, event_participations, event_visibility_targets, events,
+                        facilities, floors, buildings, profiles, departments,
+                        user_operation_logs, auto_login_tokens, users, google_accounts
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(pool)
+    .await
+    .expect("truncate calendar tables");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_user_schedules_の作成更新削除と期間境界と終日予定と削除済み除外が正しく動く() {
+    let pool = connect_test_db().await;
+    reset_calendar_tables(&pool).await;
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 1, 0, 0).single().expect("valid");
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
+         VALUES ('cal-u1', 'a024c1001@g.neec.ac.jp', 1),
+                ('cal-u2', 'a024c1002@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert accounts");
+    let (u1,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'cal-u1'), 1, 1, 'a024c1001', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u1");
+    let (u2,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'cal-u2'), 1, 1, 'a024c1002', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u2");
+
+    let repo = PgUserScheduleRepo::new(pool.clone());
+    // 2026年12月(JST): 2026-11-30T15:00:00Z 〜 2026-12-31T15:00:00Z
+    let dec_from = Utc.with_ymd_and_hms(2026, 11, 30, 15, 0, 0).single().expect("t");
+    let dec_to = Utc.with_ymd_and_hms(2026, 12, 31, 15, 0, 0).single().expect("t");
+    let dec = CalendarPeriod::new(dec_from, dec_to).expect("period");
+
+    // 1. 月初ちょうど(dec_from)の 1 日終日予定(starts_at == ends_at == dec_from)
+    let all_day_start = ValidatedScheduleInput::new(
+        "月初終日",
+        6,
+        dec_from,
+        dec_from,
+        true,
+        None,
+        Some("境界テスト"),
+    )
+    .expect("valid");
+    let s1 = repo.create(UserId(u1), &all_day_start, now).await.expect("create s1");
+
+    // 2. 前月末 23:00 〜 月初 00:00(ends_at == dec_from の時刻付き予定 → 12 月には入らない)
+    let prev_end = ValidatedScheduleInput::new(
+        "前月末終了",
+        4,
+        dec_from - TimeDelta::hours(1),
+        dec_from,
+        false,
+        None,
+        None,
+    )
+    .expect("valid");
+    let _s_prev = repo.create(UserId(u1), &prev_end, now).await.expect("create prev");
+
+    // 3. 他人の予定(u1 の一覧には出ない)
+    let other_input = ValidatedScheduleInput::new(
+        "他人の予定",
+        5,
+        dec_from + TimeDelta::days(5),
+        dec_from + TimeDelta::days(5) + TimeDelta::hours(2),
+        false,
+        Some("渋谷"),
+        None,
+    )
+    .expect("valid");
+    let s_other = repo.create(UserId(u2), &other_input, now).await.expect("create other");
+
+    // 4. 論理削除済みの予定(アカウント削除由来の行は一覧・取得・更新・削除の対象外)
+    let (s_soft_del_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO user_schedules (user_id, schedule_title, category, starts_at, ends_at, all_day, is_deleted, deleted_at)
+         VALUES ($1, '論理削除済み', 1, $2, $3, false, true, $4) RETURNING schedule_id",
+    )
+    .bind(u1)
+    .bind(dec_from + TimeDelta::days(2))
+    .bind(dec_from + TimeDelta::days(2) + TimeDelta::hours(1))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("insert soft deleted");
+
+    let list = repo.list_by_period(UserId(u1), dec).await.expect("list");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].schedule_id, s1.schedule_id);
+
+    // find_owned: 本人のみ取得でき、他人・論理削除済みは None
+    assert!(repo.find_owned(UserId(u1), s1.schedule_id).await.expect("find").is_some());
+    assert!(repo.find_owned(UserId(u1), s_other.schedule_id).await.expect("other").is_none());
+    assert!(repo.find_owned(UserId(u1), ScheduleId(s_soft_del_id)).await.expect("soft").is_none());
+
+    // update: 本人の予定を更新でき、他人の予定は None
+    let upd_input = ValidatedScheduleInput::new(
+        "更新後タイトル",
+        2,
+        dec_from + TimeDelta::days(3),
+        dec_from + TimeDelta::days(3) + TimeDelta::hours(1),
+        false,
+        Some("Teams"),
+        Some("締切"),
+    )
+    .expect("valid");
+    let updated =
+        repo.update(UserId(u1), s1.schedule_id, &upd_input, now).await.expect("upd").expect("some");
+    assert_eq!(updated.title, "更新後タイトル");
+    assert_eq!(updated.category, 2);
+    assert_eq!(updated.place.as_deref(), Some("Teams"));
+    assert!(
+        repo.update(UserId(u1), s_other.schedule_id, &upd_input, now).await.expect("o").is_none()
+    );
+
+    // delete: 他人・論理削除済みは false、本人は true(物理削除)
+    assert!(!repo.delete(UserId(u1), s_other.schedule_id, now).await.expect("del other"));
+    assert!(!repo.delete(UserId(u1), ScheduleId(s_soft_del_id), now).await.expect("del soft"));
+    assert!(repo.delete(UserId(u1), s1.schedule_id, now).await.expect("del own"));
+    assert!(!repo.delete(UserId(u1), s1.schedule_id, now).await.expect("del again"));
+
+    // 操作ログ: 書き込めた操作だけが同じトランザクションで残る(追加 3 件・編集 1 件・削除 1 件)。
+    // 他人・削除済みへの更新と削除はログを書かない
+    let ops: Vec<(i64, i32, Option<String>)> = sqlx::query_as(
+        "SELECT user_id, operation, operation_detail FROM user_operation_logs ORDER BY log_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("logs");
+    let codes: Vec<i32> = ops.iter().map(|(_, op, _)| *op).collect();
+    assert_eq!(codes, vec![35, 35, 35, 36, 37]);
+    assert_eq!(ops[3], (u1, 36, Some(format!("schedule_id={}", s1.schedule_id.0))));
+    assert_eq!(ops[4], (u1, 37, Some(format!("schedule_id={}", s1.schedule_id.0))));
+}
+
+/// 予定の書き込みと操作ログの記録は 1 つのトランザクション(ADR-0086 の形 1)。
+/// 操作ログの INSERT を失敗させ、予定の追加・編集・削除がどれも残らない(元に戻る)ことを見る。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_user_schedules_は操作ログの記録に失敗したら予定の追加と編集と削除を残さない() {
+    let pool = connect_test_db().await;
+    reset_calendar_tables(&pool).await;
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 1, 0, 0).single().expect("valid");
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
+         VALUES ('cal-tx', 'a024c1101@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("account");
+    let (uid,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'cal-tx'), 1, 1, 'a024c1101', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("user");
+    let repo = PgUserScheduleRepo::new(pool.clone());
+    let input =
+        ValidatedScheduleInput::new("ゼミ", 1, now, now + TimeDelta::hours(1), false, None, None)
+            .expect("valid");
+    // 失敗させる前に 1 件作っておく(編集・削除の対象)
+    let existing = repo.create(UserId(uid), &input, now).await.expect("create existing");
+
+    // 操作ログの INSERT だけを失敗させるトリガー(このテストの中だけ。infra テストは 1 本ずつ回る)
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION kamatta_test_fail_user_log() RETURNS trigger AS $$
+         BEGIN RAISE EXCEPTION 'test: user_operation_logs insert fails'; END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_user_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old trigger");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_user_log BEFORE INSERT ON user_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_user_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let edited =
+        ValidatedScheduleInput::new("編集後", 2, now, now + TimeDelta::hours(2), false, None, None)
+            .expect("valid");
+    let create_res = repo.create(UserId(uid), &input, now).await;
+    let update_res = repo.update(UserId(uid), existing.schedule_id, &edited, now).await;
+    let delete_res = repo.delete(UserId(uid), existing.schedule_id, now).await;
+
+    // 後片付けを先にする(assert で落ちても次のテストに残さない)
+    sqlx::query("DROP TRIGGER kamatta_test_fail_user_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop trigger");
+    sqlx::query("DROP FUNCTION kamatta_test_fail_user_log()")
+        .execute(&pool)
+        .await
+        .expect("drop fn");
+
+    assert!(create_res.is_err(), "ログが書けなければ追加はエラー: {create_res:?}");
+    assert!(update_res.is_err(), "ログが書けなければ編集はエラー: {update_res:?}");
+    assert!(delete_res.is_err(), "ログが書けなければ削除はエラー: {delete_res:?}");
+
+    // 予定は失敗させる前の 1 件だけで、中身も元のまま(追加・編集・削除のどれも残っていない)
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT schedule_id, schedule_title FROM user_schedules WHERE user_id = $1 ORDER BY schedule_id",
+    )
+    .bind(uid)
+    .fetch_all(&pool)
+    .await
+    .expect("rows");
+    assert_eq!(rows, vec![(existing.schedule_id.0, "ゼミ".to_string())]);
+    let (logs,): (i64,) = sqlx::query_as("SELECT count(*) FROM user_operation_logs")
+        .fetch_one(&pool)
+        .await
+        .expect("logs");
+    assert_eq!(logs, 1, "失敗させる前の追加 1 件の記録だけが残る");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中止イベントを出さず教職員と参加中を正しく扱う()
+ {
+    let pool = connect_test_db().await;
+    reset_calendar_tables(&pool).await;
+    // JST 2026-12-17 23:59:59 = UTC 2026-12-17T14:59:59Z
+    let jst_today_end = Utc.with_ymd_and_hms(2026, 12, 17, 14, 59, 59).single().expect("t");
+    // JST 2026-12-18 00:00:00 = UTC 2026-12-17T15:00:00Z
+    let jst_next_day = Utc.with_ymd_and_hms(2026, 12, 17, 15, 0, 0).single().expect("t");
+
+    // 学科 2 つ
+    let (dept_a,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('ITカレッジ', '情報処理科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept_a");
+    let (dept_b,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('デザインカレッジ', 'グラフィック科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept_b");
+
+    // ユーザー 4 名: 主催者(dept_b)・学生A(dept_a)・学生B(dept_b)・教職員(user_type=2, dept NULL)
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
+         VALUES ('ev-org', 'a024c2001@g.neec.ac.jp', 1),
+                ('ev-sa',  'a024c2002@g.neec.ac.jp', 1),
+                ('ev-sb',  'a024c2003@g.neec.ac.jp', 1),
+                ('ev-stf', 'teacher@g.neec.ac.jp',   1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("accounts");
+    let (u_org,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-org'), 1, 1, 'a024c2001', true, $1) RETURNING user_id",
+    )
+    .bind(jst_today_end)
+    .fetch_one(&pool)
+    .await
+    .expect("org");
+    let (u_a,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-sa'), 1, 1, 'a024c2002', true, $1) RETURNING user_id",
+    )
+    .bind(jst_today_end)
+    .fetch_one(&pool)
+    .await
+    .expect("sa");
+    let (u_b,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-sb'), 1, 1, 'a024c2003', true, $1) RETURNING user_id",
+    )
+    .bind(jst_today_end)
+    .fetch_one(&pool)
+    .await
+    .expect("sb");
+    let (u_staff,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-stf'), 1, 2, NULL, true, $1) RETURNING user_id",
+    )
+    .bind(jst_today_end)
+    .fetch_one(&pool)
+    .await
+    .expect("staff");
+
+    sqlx::query(
+        "INSERT INTO profiles (user_id, department_id, display_name)
+         VALUES ($1, $5, '主催者'), ($2, $4, '学生A'), ($3, $5, '学生B'), ($6, NULL, '教職員')",
+    )
+    .bind(u_org)
+    .bind(u_a)
+    .bind(u_b)
+    .bind(dept_a)
+    .bind(dept_b)
+    .bind(u_staff)
+    .execute(&pool)
+    .await
+    .expect("profiles");
+
+    // 施設(3号館 3F 305)
+    let (bid,): (i64,) = sqlx::query_as(
+        "INSERT INTO buildings (building_name, map_position) VALUES ('3号館', 'x:50,y:50') RETURNING building_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("building");
+    sqlx::query("INSERT INTO floors (building_id, floor_number) VALUES ($1, 3)")
+        .bind(bid)
+        .execute(&pool)
+        .await
+        .expect("floor");
+    let (fid,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 3, '305', 1) RETURNING facility_id",
+    )
+    .bind(bid)
+    .fetch_one(&pool)
+    .await
+    .expect("facility");
+
+    // 1. 学内全体イベント(学内施設)
+    let ev1_start = Utc.with_ymd_and_hms(2026, 12, 17, 2, 0, 0).single().expect("t");
+    let (ev_public,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at, visibility, venue_type, has_capacity, event_status, posted_at)
+         VALUES ($1, $2, '学内全体トーク会', '主催者', $3, $4, 1, 1, false, 1, $3) RETURNING event_id",
+    )
+    .bind(u_org)
+    .bind(fid)
+    .bind(ev1_start)
+    .bind(ev1_start + TimeDelta::hours(1))
+    .fetch_one(&pool)
+    .await
+    .expect("ev_public");
+
+    // 2. dept_a 限定イベント(オンライン)
+    let (ev_dept_a,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_place, event_title, organizer_display_name, starts_at, ends_at, visibility, venue_type, has_capacity, event_status, posted_at)
+         VALUES ($1, 'https://meet.example.com/it', 'IT科限定勉強会', '主催者', $2, $3, 2, 3, false, 1, $2) RETURNING event_id",
+    )
+    .bind(u_org)
+    .bind(ev1_start + TimeDelta::hours(2))
+    .bind(ev1_start + TimeDelta::hours(3))
+    .fetch_one(&pool)
+    .await
+    .expect("ev_dept_a");
+    sqlx::query("INSERT INTO event_visibility_targets (event_id, department_id) VALUES ($1, $2)")
+        .bind(ev_dept_a)
+        .bind(dept_a)
+        .execute(&pool)
+        .await
+        .expect("target");
+
+    // 3. 中止イベント(開催日 JST 2026-12-17、学外)
+    let (ev_canceled_today,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_place, event_title, organizer_display_name, starts_at, ends_at, visibility, venue_type, has_capacity, event_status, cancel_reason, canceled_at, posted_at)
+         VALUES ($1, '蒲田駅前ホール', '中止イベント', '主催者', $2, $3, 1, 2, false, 2, '雨天中止', $2, $2) RETURNING event_id",
+    )
+    .bind(u_org)
+    .bind(ev1_start + TimeDelta::hours(4))
+    .bind(ev1_start + TimeDelta::hours(5))
+    .fetch_one(&pool)
+    .await
+    .expect("ev_canceled_today");
+
+    // 4. 論理削除済みイベント(どこにも出ない)
+    let (ev_deleted,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_place, event_title, organizer_display_name, starts_at, ends_at, visibility, venue_type, has_capacity, event_status, posted_at, is_deleted, deleted_at)
+         VALUES ($1, 'オンライン', '削除済みイベント', '主催者', $2, $3, 1, 3, false, 1, $2, true, $2) RETURNING event_id",
+    )
+    .bind(u_org)
+    .bind(ev1_start)
+    .bind(ev1_start + TimeDelta::hours(1))
+    .fetch_one(&pool)
+    .await
+    .expect("ev_deleted");
+
+    // 参加登録: 学生A は ev_public・ev_dept_a・ev_canceled_today(後で中止になった)・ev_deleted に参加
+    // 学生B は ev_dept_a(範囲外!) に参加行があっても個人カレンダーに出てはならない。ev_public は取消(status=2)
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $3, 1, $7), ($1, $4, 1, $7), ($1, $5, 1, $7), ($1, $6, 1, $7),
+                ($2, $4, 1, $7), ($2, $3, 2, $7)",
+    )
+    .bind(u_a)
+    .bind(u_b)
+    .bind(ev_public)
+    .bind(ev_dept_a)
+    .bind(ev_canceled_today)
+    .bind(ev_deleted)
+    .bind(ev1_start)
+    .execute(&pool)
+    .await
+    .expect("participations");
+
+    let repo = PgCalendarEventRepo::new(pool.clone());
+    let period = CalendarPeriod::new(
+        Utc.with_ymd_and_hms(2026, 11, 30, 15, 0, 0).single().expect("t"),
+        Utc.with_ymd_and_hms(2026, 12, 31, 15, 0, 0).single().expect("t"),
+    )
+    .expect("period");
+
+    // 学生A(dept_a): 全体カレンダーで ev_public, ev_dept_a, ev_canceled_today の 3 件が見える(削除済みは除外)
+    let all_a =
+        repo.list_visible_in_period(UserId(u_a), period, jst_today_end).await.expect("all_a");
+    let all_a_ids: Vec<i64> = all_a.iter().map(|e| e.event_id).collect();
+    assert_eq!(all_a_ids, vec![ev_public, ev_dept_a, ev_canceled_today]);
+    assert_eq!(all_a[0].place, "3号館 3F 305");
+    assert!(all_a[0].is_participating);
+    assert_eq!(all_a[1].place, "https://meet.example.com/it");
+    assert_eq!(all_a[2].place, "蒲田駅前ホール");
+    assert_eq!(all_a[2].event_status, 2);
+
+    // 翌日(JST 12/18 00:00)になると中止イベントは非表示になる
+    let all_a_next =
+        repo.list_visible_in_period(UserId(u_a), period, jst_next_day).await.expect("next");
+    let all_a_next_ids: Vec<i64> = all_a_next.iter().map(|e| e.event_id).collect();
+    assert_eq!(all_a_next_ids, vec![ev_public, ev_dept_a]);
+
+    // 学生B(dept_b): 範囲外の ev_dept_a は全体カレンダーにも個人カレンダーにも決して出ない
+    let all_b =
+        repo.list_visible_in_period(UserId(u_b), period, jst_today_end).await.expect("all_b");
+    let all_b_ids: Vec<i64> = all_b.iter().map(|e| e.event_id).collect();
+    assert_eq!(all_b_ids, vec![ev_public, ev_canceled_today]);
+    assert!(!all_b_ids.contains(&ev_dept_a));
+
+    let b_part_ids = repo.list_participating_event_ids(UserId(u_b)).await.expect("b_part");
+    assert_eq!(b_part_ids, vec![ev_dept_a]);
+    let b_personal = repo
+        .list_visible_by_ids_in_period(&b_part_ids, UserId(u_b), period, jst_today_end)
+        .await
+        .expect("b_personal");
+    assert!(b_personal.is_empty(), "公開範囲外のイベントは参加行があっても個人カレンダーに出ない");
+
+    // 教職員(user_type=2)と主催者本人(dept_b)は dept_a 限定イベントも見られる
+    let all_staff =
+        repo.list_visible_in_period(UserId(u_staff), period, jst_today_end).await.expect("staff");
+    assert!(all_staff.iter().any(|e| e.event_id == ev_dept_a));
+    let all_org =
+        repo.list_visible_in_period(UserId(u_org), period, jst_today_end).await.expect("org");
+    assert!(all_org.iter().any(|e| e.event_id == ev_dept_a));
+
+    // 学生A の個人カレンダー参加イベント: 開催日(JST 12/17)の終わりまでは、参加中の中止イベントも
+    // 中止の状態のまま出る(product-specs/イベント.md「参加者の個人カレンダーに…残す」)。削除済みの ev_deleted は出ない
+    let a_part_ids = repo.list_participating_event_ids(UserId(u_a)).await.expect("a_part");
+    assert!(a_part_ids.contains(&ev_canceled_today));
+    let a_personal = repo
+        .list_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_today_end)
+        .await
+        .expect("a_personal");
+    let a_personal_ids: Vec<i64> = a_personal.iter().map(|e| e.event_id).collect();
+    assert_eq!(a_personal_ids, vec![ev_public, ev_dept_a, ev_canceled_today]);
+    assert_eq!(a_personal[2].event_status, 2);
+    assert_eq!(a_personal[2].cancel_reason.as_deref(), Some("雨天中止"));
+    assert!(a_personal[2].is_participating);
+
+    // 翌日(JST 12/18 00:00)になると、参加中でも中止イベントは個人カレンダーから消える
+    let a_personal_next = repo
+        .list_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_next_day)
+        .await
+        .expect("a_personal_next");
+    let a_personal_next_ids: Vec<i64> = a_personal_next.iter().map(|e| e.event_id).collect();
+    assert_eq!(a_personal_next_ids, vec![ev_public, ev_dept_a]);
+
+    // 取消(status=2)の参加は「参加しているイベント」に入らない(学生B の ev_public)
+    assert!(!b_part_ids.contains(&ev_public));
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn カレンダーのエンドポイントが実dbで作成更新削除と個人全体切替と操作ログ35_36_37まで一貫して動く()
+ {
+    let pool = connect_test_db().await;
+    reset_calendar_tables(&pool).await;
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 2, 0, 0).single().expect("t");
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
+         VALUES ('cal-e2e', 'a024c3001@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("acc");
+    let (uid,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'cal-e2e'), 1, 1, 'a024c3001', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("uid");
+
+    let tok_raw = "e2e-cal-token";
+    let tok_hash = Sha256TokenHasher.hash(tok_raw);
+    let token_repo = PgAutoLoginTokenRepo::new(pool.clone());
+    token_repo
+        .insert(&AutoLoginToken::issue(tok_hash, Principal::User(UserId(uid)), now))
+        .await
+        .expect("tok");
+
+    let state = build_app_state(
+        pool.clone(),
+        Arc::new(StubVerifier(IdentityClaims {
+            sub: "cal-e2e".into(),
+            email: "a024c3001@g.neec.ac.jp".into(),
+            email_verified: true,
+            hd: Some("g.neec.ac.jp".into()),
+            name: Some("学生".into()),
+        })),
+        Arc::new(FixedClock(now)),
+        "g.neec.ac.jp",
+    );
+    let app = app_router(state);
+
+    // 1. 予定追加(POST /calendar/schedules)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/calendar/schedules")
+                .header(header::AUTHORIZATION, format!("Bearer {tok_raw}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "英語プレゼン準備",
+                        "category": 2,
+                        "all_day": false,
+                        "starts_at": "2026-12-17T04:00:00Z",
+                        "ends_at": "2026-12-17T06:00:00Z",
+                        "place": "図書館",
+                        "memo": "スライド作成"
+                    })
+                    .to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let created: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("b").to_bytes())
+            .expect("json");
+    let sid = created["schedule_id"].as_i64().expect("sid");
+
+    // 2. 個人カレンダー取得(GET /calendar/personal)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/calendar/personal?from=2026-11-30T15:00:00Z&to=2026-12-31T15:00:00Z")
+                .header(header::AUTHORIZATION, format!("Bearer {tok_raw}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let personal: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("b").to_bytes())
+            .expect("json");
+    assert_eq!(personal["schedules"].as_array().expect("s").len(), 1);
+
+    // 3. 予定更新(PUT /calendar/schedules/{sid})
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("/calendar/schedules/{sid}"))
+                .header(header::AUTHORIZATION, format!("Bearer {tok_raw}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "英語プレゼン本番",
+                        "category": 1,
+                        "all_day": true,
+                        "starts_at": "2026-12-16T15:00:00Z",
+                        "ends_at": "2026-12-16T15:00:00Z",
+                        "place": "3号館 201",
+                        "memo": null
+                    })
+                    .to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 4. 予定削除(DELETE /calendar/schedules/{sid})
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/calendar/schedules/{sid}"))
+                .header(header::AUTHORIZATION, format!("Bearer {tok_raw}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 操作ログ 35・36・37 が DB に記録されている
+    let ops: Vec<(i32,)> = sqlx::query_as(
+        "SELECT operation FROM user_operation_logs WHERE user_id = $1 ORDER BY log_id ASC",
+    )
+    .bind(uid)
+    .fetch_all(&pool)
+    .await
+    .expect("ops");
+    assert_eq!(ops, vec![(35,), (36,), (37,)]);
 }
