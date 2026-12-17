@@ -21,6 +21,11 @@
 | 12 | 投稿の共有・取り消し | sd39 | 投稿・コメントの共有/取り消し時に記録(sd39-31、`operation_detail = "share:post_id=<ID>"` / `"unshare:post_id=<ID>"`) |
 | 13 | アンケートへの投票 | sd39 | アンケート投票の登録成功時に記録(sd39-40、`operation_detail = "post_id=<ID>,sort_order=<順>"`) |
 | 14 | 投稿の削除 | sd41 | 本人による投稿・コメントの論理削除時に記録(sd41-20、`operation_detail = "post_id=<ID>"`) |
+| 15 | 投稿の編集 | sd19 | 本人による公開済み投稿本文の編集時に記録(sd19-32、`operation_detail = "post_id=<ID>"`) |
+| 16 | プロフィールの編集 | sd20 | プロフィール更新時に記録(sd20-24) |
+| 17 | フォロー・解除 | sd21・sd22 | ユーザーのフォロー登録・解除時に記録(sd21-43・sd22-39、`operation_detail = "follow:user_id=<ID>"` / `"unfollow:user_id=<ID>"`) |
+| 18 | 相手別通知設定の切り替え | sd22 | 相手別通知(ベル)のオン・オフ切り替え時に記録(sd22-50、`operation_detail = "on:user_id=<ID>"` / `"off:user_id=<ID>"`) |
+| 19 | 通報の作成 | sd06 | 投稿・ユーザー・イベント・質問・DM の通報登録時に記録(sd06-24、`operation_detail = "report_id=<ID>,target_type=<種別>,target_id=<ID>,reason=<1..7>"`) |
 
 以降の番号(新規登録・投稿作成・コメント・通報など)は、各画面を実装するときに追記する。
 
