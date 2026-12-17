@@ -884,6 +884,8 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             clock.clone(),
         ),
         dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
+        search: common::noop_search_deps(clock.clone()),
+        dm: common::noop_dm_deps(token_gen, clock.clone()),
         calendar: common::noop_calendar_deps(clock.clone()).0,
         schedule_editor: common::noop_calendar_deps(clock.clone()).1,
         admin_reports: common::noop_admin_reports_deps(clock.clone()),

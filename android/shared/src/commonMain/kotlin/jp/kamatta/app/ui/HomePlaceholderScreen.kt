@@ -54,6 +54,8 @@ fun HomePlaceholderScreen(
     onSessionExpired: () -> Unit,
     initialTab: HomeTab = HomeTab.TIMELINE,
     mapTabContent: (@Composable () -> Unit)? = null,
+    searchTabContent: (@Composable () -> Unit)? = null,
+    dmTabContent: (@Composable (onUnreadDmChanged: (Boolean) -> Unit) -> Unit)? = null,
     calendarTabContent: (@Composable () -> Unit)? = null,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -122,6 +124,10 @@ fun HomePlaceholderScreen(
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             if (selectedTab == HomeTab.MAP && mapTabContent != null) {
                 mapTabContent()
+            } else if (selectedTab == HomeTab.SEARCH && searchTabContent != null) {
+                searchTabContent()
+            } else if (selectedTab == HomeTab.DM && dmTabContent != null) {
+                dmTabContent { hasUnreadDm = it }
             } else if (selectedTab == HomeTab.CALENDAR && calendarTabContent != null) {
                 calendarTabContent()
             } else if (selectedTab == HomeTab.TIMELINE) {
