@@ -11,6 +11,12 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
+use crate::app::admin_accounts::AdminAccountsDeps;
+use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_logs::AdminLogsDeps;
+use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
+use crate::app::admin_profile::AdminProfileDeps;
+use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::domain::auth::IdTokenVerifier;
 use crate::domain::clock::Clock;
@@ -82,6 +88,7 @@ pub fn build_auth_deps(
             pool.clone(),
         )),
         users: Arc::new(infra::pg_users::PgUserRepo::new(pool.clone())),
+        admins: Arc::new(infra::pg_admins::PgAdminRepo::new(pool.clone())),
         auto_login_tokens: Arc::new(infra::pg_auto_login_tokens::PgAutoLoginTokenRepo::new(
             pool.clone(),
         )),
@@ -92,6 +99,81 @@ pub fn build_auth_deps(
         token_generator: Arc::new(infra::crypto::CsprngTokenGenerator),
         token_hasher: Arc::new(infra::crypto::Sha256TokenHasher),
         allowed_hd: allowed_hd.to_string(),
+    }
+}
+
+/// DB 接続プールと本番用の暗号・時刻実装から `AppState` 全体を組み立てる。
+pub fn build_app_state(
+    pool: PgPool,
+    verifier: Arc<dyn IdTokenVerifier>,
+    clock: Arc<dyn Clock>,
+    allowed_hd: &str,
+) -> AppState {
+    let google_accounts =
+        Arc::new(infra::pg_google_accounts::PgGoogleAccountRepo::new(pool.clone()));
+    let users = Arc::new(infra::pg_users::PgUserRepo::new(pool.clone()));
+    let admins = Arc::new(infra::pg_admins::PgAdminRepo::new(pool.clone()));
+    let auto_login_tokens =
+        Arc::new(infra::pg_auto_login_tokens::PgAutoLoginTokenRepo::new(pool.clone()));
+    let user_operation_logs =
+        Arc::new(infra::pg_user_operation_logs::PgUserOperationLogRepo::new(pool.clone()));
+    let admin_operation_logs =
+        Arc::new(infra::pg_admin_operation_logs::PgAdminOperationLogRepo::new(pool.clone()));
+    let permission_requests =
+        Arc::new(infra::pg_permission_requests::PgPermissionRequestRepo::new(pool));
+    let token_generator = Arc::new(infra::crypto::CsprngTokenGenerator);
+    let token_hasher = Arc::new(infra::crypto::Sha256TokenHasher);
+
+    let auth = AuthDeps {
+        verifier: verifier.clone(),
+        google_accounts: google_accounts.clone(),
+        users: users.clone(),
+        admins: admins.clone(),
+        auto_login_tokens: auto_login_tokens.clone(),
+        user_operation_logs: user_operation_logs.clone(),
+        clock: clock.clone(),
+        token_generator: token_generator.clone(),
+        token_hasher: token_hasher.clone(),
+        allowed_hd: allowed_hd.to_string(),
+    };
+    let admin_auth = AdminAuthDeps {
+        verifier,
+        google_accounts,
+        admins: admins.clone(),
+        auto_login_tokens: auto_login_tokens.clone(),
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+        token_generator,
+        token_hasher: token_hasher.clone(),
+        allowed_hd: allowed_hd.to_string(),
+    };
+    let admin_logs =
+        AdminLogsDeps { user_operation_logs, admin_operation_logs: admin_operation_logs.clone() };
+    let admin_accounts = AdminAccountsDeps {
+        admins: admins.clone(),
+        permission_requests: permission_requests.clone(),
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+        allowed_hd: allowed_hd.to_string(),
+    };
+    let admin_suspended_users = AdminSuspendedUsersDeps {
+        users,
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+    };
+    let admin_permission_requests =
+        AdminPermissionRequestsDeps { permission_requests, clock: clock.clone() };
+    let admin_profile =
+        AdminProfileDeps { admins, auto_login_tokens, admin_operation_logs, token_hasher, clock };
+
+    AppState {
+        auth,
+        admin_auth,
+        admin_logs,
+        admin_accounts,
+        admin_suspended_users,
+        admin_permission_requests,
+        admin_profile,
     }
 }
 
@@ -117,15 +199,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             clock.clone(),
         )?)
     };
-    let deps = build_auth_deps(pool, verifier, clock, &config.allowed_hd);
+    let state = build_app_state(pool, verifier, clock, &config.allowed_hd);
     // 開発用のログインが有効なら、同じネットワークの他人がなりすませないよう自分の機械からだけ受ける
     // (エミュレータからは 10.0.2.2 で届く。ADR-0060)
     let host = if config.dev_auth { "127.0.0.1" } else { "0.0.0.0" };
     let listener = tokio::net::TcpListener::bind((host, config.port)).await?;
     tracing::info!(port = config.port, allowed_hd = %config.allowed_hd, "kamatta-backend を起動");
-    axum::serve(listener, app_router(AppState { auth: deps }))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(listener, app_router(state)).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
 }
 

@@ -379,3 +379,341 @@ async fn 本物のdbを通してloginからsessionと停止による失効まで
             .expect("ops");
     assert_eq!(ops, vec![(1,), (2,)]);
 }
+
+async fn reset_admin_tables(pool: &PgPool) {
+    sqlx::query(
+        "TRUNCATE TABLE request_approvals, admin_operation_permission_requests,
+                        admin_operation_logs, user_operation_logs, auto_login_tokens,
+                        profiles, admins, users, google_accounts
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(pool)
+    .await
+    .expect("truncate");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し過去世代idでも停止解除できる() {
+    let pool = connect_test_db().await;
+    reset_admin_tables(&pool).await;
+    let now = fixed_time();
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email, user_status, suspend_reason, suspended_at)
+         VALUES ('sub-s1', 's1@g.neec.ac.jp', 2, '規約違反', $1),
+                ('sub-ok', 'ok@g.neec.ac.jp', 1, NULL, NULL)",
+    )
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("google");
+
+    // sub-s1 に 2 世代(世代 1 は削除済み、世代 2 が最新)
+    let (u1,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
+         VALUES ('sub-s1', 1, 1, 'a024c0010', true, $1, true, $1) RETURNING user_id",
+    )
+    .bind(now - TimeDelta::days(5))
+    .fetch_one(&pool)
+    .await
+    .expect("u1");
+    let (u2,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('sub-s1', 2, 1, 'a024c0010', true, $1) RETURNING user_id",
+    )
+    .bind(now - TimeDelta::days(1))
+    .fetch_one(&pool)
+    .await
+    .expect("u2");
+    sqlx::query(
+        "INSERT INTO profiles (user_id, display_name) VALUES ($1, '旧世代'), ($2, '最新世代')",
+    )
+    .bind(u1)
+    .bind(u2)
+    .execute(&pool)
+    .await
+    .expect("profiles");
+
+    let repo = PgUserRepo::new(pool.clone());
+    let list = repo.list_suspended().await.expect("list");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].user_id, UserId(u2));
+    assert_eq!(list[0].display_name.as_deref(), Some("最新世代"));
+    assert_eq!(list[0].generation, 2);
+    assert_eq!(list[0].suspend_reason, "規約違反");
+
+    // 過去世代(u1)の ID を渡しても、その人(Googleアカウント)の停止が解除され理由・日時が NULL になる
+    let out = repo.unsuspend_by_user_id(UserId(u1)).await.expect("unsuspend");
+    assert!(out, "停止中の行を 1 件書き換える");
+    assert!(repo.list_suspended().await.expect("list").is_empty());
+
+    let (st, reason, at): (i32, Option<String>, Option<DateTime<Utc>>) = sqlx::query_as(
+        "SELECT user_status, suspend_reason, suspended_at FROM google_accounts WHERE google_account_id = 'sub-s1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("check");
+    assert_eq!(st, 1);
+    assert_eq!(reason, None);
+    assert_eq!(at, None);
+
+    // すでに利用中なら書き換えない(停止中かどうかの判断は app: find_state は Active を返す)
+    let out2 = repo.unsuspend_by_user_id(UserId(u2)).await.expect("again");
+    assert!(!out2, "利用中の行は書き換えない");
+    assert_eq!(
+        repo.find_state(UserId(u2)).await.expect("state"),
+        Some(kamatta_backend::domain::user::UserAccountState::Active)
+    );
+    // 無い ID でも何も書き換えない(見つからないの判断は app: find_state は None を返す)
+    assert!(!repo.unsuspend_by_user_id(UserId(u2 + 1000)).await.expect("missing"));
+    assert_eq!(repo.find_state(UserId(u2 + 1000)).await.expect("state"), None);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_permission_requests_は行ロックとトランザクションで二重承認と同時承認を防ぐ() {
+    use kamatta_backend::app::admin_permission_requests::{
+        AdminPermissionRequestsDeps, approve_request,
+    };
+    use kamatta_backend::domain::permission_request::{
+        AddAdminTarget, NewPermissionRequest, PermissionRequestRepo, PermissionRequestTarget,
+    };
+    use kamatta_backend::infra::pg_permission_requests::PgPermissionRequestRepo;
+
+    let pool = connect_test_db().await;
+    reset_admin_tables(&pool).await;
+    let now = fixed_time();
+
+    // 管理者 4 名(申請者 1 + 承認者 2・3・4)
+    for (email, name) in [
+        ("dev-admin@g.neec.ac.jp", "管理者1"),
+        ("dev-admin2@g.neec.ac.jp", "管理者2"),
+        ("dev-admin3@g.neec.ac.jp", "管理者3"),
+        ("dev-admin4@g.neec.ac.jp", "管理者4"),
+    ] {
+        sqlx::query(
+            "INSERT INTO admins (admin_email, admin_name, admin_status, created_at)
+             VALUES ($1, $2, 1, $3)",
+        )
+        .bind(email)
+        .bind(name)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("admin");
+    }
+
+    let repo = Arc::new(PgPermissionRequestRepo::new(pool.clone()));
+    let req_id = repo
+        .create(&NewPermissionRequest {
+            requester_id: AdminId(1),
+            target: PermissionRequestTarget::AddAdmin(AddAdminTarget {
+                admin_name: "新任管理者".into(),
+                admin_email: "new-admin@g.neec.ac.jp".into(),
+            }),
+            request_reason: "増員".into(),
+            requested_at: now,
+        })
+        .await
+        .expect("create");
+
+    let deps = AdminPermissionRequestsDeps {
+        permission_requests: repo.clone(),
+        clock: Arc::new(FixedClock(now)),
+    };
+
+    // 同一管理者(AdminId(2))による同時二重承認 → 片方だけ成功、片方は Conflict
+    let d1 = deps.clone();
+    let d2 = deps.clone();
+    let (r1, r2) = tokio::join!(
+        approve_request(&d1, AdminId(2), req_id),
+        approve_request(&d2, AdminId(2), req_id),
+    );
+    let ok_count = usize::from(r1.is_ok()) + usize::from(r2.is_ok());
+    let conflict_count =
+        usize::from(matches!(r1, Err(kamatta_backend::domain::error::DomainError::Conflict(_))))
+            + usize::from(matches!(
+                r2,
+                Err(kamatta_backend::domain::error::DomainError::Conflict(_))
+            ));
+    assert_eq!(ok_count, 1);
+    assert_eq!(conflict_count, 1);
+
+    // 承認者 3 と 4 が同時に 2 人目・3 人目の承認を叩く → 行ロックで直列化され 1 人だけ実行、もう 1 人は Conflict
+    let d3 = deps.clone();
+    let d4 = deps.clone();
+    let (r3, r4) = tokio::join!(
+        approve_request(&d3, AdminId(3), req_id),
+        approve_request(&d4, AdminId(4), req_id),
+    );
+    let exec_ok = [r3, r4];
+    let succeeded: Vec<_> = exec_ok.iter().filter_map(|r| r.as_ref().ok()).collect();
+    let conflicted = exec_ok
+        .iter()
+        .filter(|r| matches!(r, Err(kamatta_backend::domain::error::DomainError::Conflict(_))))
+        .count();
+    assert_eq!(succeeded.len(), 1);
+    assert_eq!(conflicted, 1);
+    assert!(succeeded[0].executed);
+    assert_eq!(succeeded[0].approval_count, 2);
+
+    // 新任管理者がちょうど 1 行だけ登録されている
+    let (added,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM admins WHERE admin_email = 'new-admin@g.neec.ac.jp'")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+    assert_eq!(added, 1);
+
+    // 停止申請の 2 人目承認で対象管理者が停止され、トークンも失効する
+    let susp_req_id = repo
+        .create(&NewPermissionRequest {
+            requester_id: AdminId(1),
+            target: PermissionRequestTarget::SuspendAdmin {
+                target_admin_id: AdminId(4),
+                target_summary: "管理者4 (dev-admin4@g.neec.ac.jp)".into(),
+            },
+            request_reason: "異動".into(),
+            requested_at: now,
+        })
+        .await
+        .expect("create suspend");
+    approve_request(&deps, AdminId(2), susp_req_id).await.expect("1st");
+    let out = approve_request(&deps, AdminId(3), susp_req_id).await.expect("2nd");
+    assert!(out.executed);
+
+    let (st,): (i32,) = sqlx::query_as("SELECT admin_status FROM admins WHERE admin_id = 4")
+        .fetch_one(&pool)
+        .await
+        .expect("status");
+    assert_eq!(st, 2);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 本物のdbでユーザー側停止中の管理者がログインからプロフィール編集とログ閲覧とログアウトまで動く()
+ {
+    use kamatta_backend::entry::{app_router, build_app_state};
+    use kamatta_backend::infra::dev_auth::DevIdTokenVerifier;
+
+    let pool = connect_test_db().await;
+    reset_admin_tables(&pool).await;
+    let now = fixed_time();
+
+    // ユーザー側が利用停止中(user_status = 2)の Googleアカウント と、未紐づけの利用中管理者
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email, user_status, suspend_reason, suspended_at)
+         VALUES ('sub-dual', 'dev-admin@g.neec.ac.jp', 2, 'SNS側で停止', $1)",
+    )
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("google");
+    sqlx::query(
+        "INSERT INTO admins (admin_email, admin_name, admin_status, created_at)
+         VALUES ('dev-admin@g.neec.ac.jp', '管理者太郎', 1, $1)",
+    )
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("admin");
+
+    let state = build_app_state(
+        pool.clone(),
+        Arc::new(DevIdTokenVerifier),
+        Arc::new(FixedClock(now)),
+        "g.neec.ac.jp",
+    );
+    let app = app_router(state);
+
+    // 1. ユーザー側が停止中でも管理者ログインが成功し、google_account_id と last_login_at が更新される(ADR-0050)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "id_token": "dev:sub-dual:dev-admin@g.neec.ac.jp" }).to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
+            .expect("json");
+    assert_eq!(body["status"], "success");
+    let token = body["token"].as_str().expect("token").to_string();
+
+    // 2. プロフィール更新
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/admin/profile")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "image_url": "https://example.com/a.png" }).to_string()))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let prof: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
+            .expect("json");
+    assert_eq!(prof["image_url"], "https://example.com/a.png");
+    assert!(prof["last_login_at"].is_string());
+
+    // 3. 管理者ログ取得(種別 1 ログイン・種別 3 プロフィール編集)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin/logs/admins")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let logs: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
+            .expect("json");
+    assert_eq!(logs["logs"].as_array().expect("arr").len(), 2);
+
+    // 4. ログアウト → トークン削除とログ種別 2 記録
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/auth/logout")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin/profile")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}

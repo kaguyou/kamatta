@@ -1,0 +1,108 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { AdminAddPage } from "./AdminAddPage";
+import { AdminListPage } from "./AdminListPage";
+
+describe("AdminListPage (sd30) & AdminAddPage (sd31)", () => {
+  it("sd30: 自分と停止申請中を表示し、申請理由の検証後に停止申請を送る", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/admin/admins") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            admins: [
+              {
+                admin_id: 1,
+                admin_name: "管理者太郎",
+                admin_email: "dev-admin@g.neec.ac.jp",
+                image_url: null,
+                admin_status: "active",
+                created_at: "2026-12-16T00:00:00Z",
+                last_login_at: "2026-12-17T10:00:00Z",
+                is_self: true,
+                has_pending_suspend_request: false,
+              },
+              {
+                admin_id: 2,
+                admin_name: "管理者花子",
+                admin_email: "dev-admin2@g.neec.ac.jp",
+                image_url: null,
+                admin_status: "active",
+                created_at: "2026-12-16T00:00:00Z",
+                last_login_at: null,
+                is_self: false,
+                has_pending_suspend_request: false,
+              },
+            ],
+          }),
+        );
+      }
+      return new Response(JSON.stringify({ request_id: 10, request_status: "pending" }), {
+        status: 201,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<AdminListPage onNavigateAdd={vi.fn()} />);
+
+    expect(await screen.findByText("自分")).toBeInTheDocument();
+    // 自分には停止申請ボタンを出さず、他の利用中管理者には出す
+    const suspendButtons = screen.getAllByRole("button", { name: "停止申請" });
+    expect(suspendButtons).toHaveLength(1);
+
+    fireEvent.click(suspendButtons[0]);
+    fireEvent.click(screen.getByRole("button", { name: "申請する" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("申請理由を入力");
+
+    fireEvent.change(screen.getByLabelText("申請理由"), { target: { value: "異動のため" } });
+    fireEvent.click(screen.getByRole("button", { name: "申請する" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("2 名の承認後にすぐ停止されます");
+    expect(screen.getByText("停止申請中")).toBeInTheDocument();
+  });
+
+  it("sd31: 学外ドメインを弾き、登録済み 409 と成功を処理する", async () => {
+    const onSuccess = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: "衝突: すでに管理者として登録されている" }), {
+            status: 409,
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ request_id: 11, request_status: "pending" }), {
+            status: 201,
+          }),
+        ),
+    );
+
+    render(<AdminAddPage onSuccess={onSuccess} onCancel={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("名前"), { target: { value: "新人管理者" } });
+    fireEvent.change(screen.getByLabelText(/メールアドレス/), {
+      target: { value: "new@gmail.com" },
+    });
+    fireEvent.change(screen.getByLabelText("申請理由"), { target: { value: "増員" } });
+    fireEvent.click(screen.getByRole("button", { name: "追加を申請する" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("@g.neec.ac.jp");
+
+    // 409 登録済み
+    fireEvent.change(screen.getByLabelText(/メールアドレス/), {
+      target: { value: "dev-admin@g.neec.ac.jp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "追加を申請する" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "すでに管理者として登録されています",
+    );
+
+    // 正常申請
+    fireEvent.change(screen.getByLabelText(/メールアドレス/), {
+      target: { value: "new-admin@g.neec.ac.jp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "追加を申請する" }));
+    await screen.findByRole("button", { name: "追加を申請する" });
+    expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("2 名の承認後にすぐ追加"));
+  });
+});

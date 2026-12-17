@@ -2,16 +2,70 @@
 //! `FromRef` でハンドラ・extractor が必要な分だけ取り出す。機能を足すときは、ここに 1 フィールドと 1 つの `FromRef` を足す。
 use axum::extract::FromRef;
 
+use crate::app::admin_accounts::AdminAccountsDeps;
+use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_logs::AdminLogsDeps;
+use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
+use crate::app::admin_profile::AdminProfileDeps;
+use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 
 #[derive(Clone)]
 pub struct AppState {
-    /// 認証(sd01。`Authenticated` もこれを使う)
+    /// 認証(sd01。`Authenticated`・`AuthenticatedAdmin` もこれを使う)
     pub auth: AuthDeps,
+    /// 管理者ログイン(sd24)
+    pub admin_auth: AdminAuthDeps,
+    /// ログ閲覧(sd29)
+    pub admin_logs: AdminLogsDeps,
+    /// 管理者一覧・追加申請・停止申請(sd30・sd31)
+    pub admin_accounts: AdminAccountsDeps,
+    /// 停止済みアカウント(sd32)
+    pub admin_suspended_users: AdminSuspendedUsersDeps,
+    /// 権限申請閲覧・承認(sd33)
+    pub admin_permission_requests: AdminPermissionRequestsDeps,
+    /// 管理者プロフィール・編集・ログアウト(sd34・sd35)
+    pub admin_profile: AdminProfileDeps,
 }
 
 impl FromRef<AppState> for AuthDeps {
     fn from_ref(state: &AppState) -> Self {
         state.auth.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminAuthDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_auth.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminLogsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_logs.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminAccountsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_accounts.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminSuspendedUsersDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_suspended_users.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminPermissionRequestsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_permission_requests.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminProfileDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_profile.clone()
     }
 }

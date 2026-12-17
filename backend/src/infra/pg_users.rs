@@ -1,11 +1,12 @@
 //! ユーザーDM の PostgreSQL 実装(`users` 表と `google_accounts` 表)。
 //! 利用停止は `google_accounts.user_status`、削除は `users.is_deleted` から読む(ADR-0050)。
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 use crate::domain::error::DomainResult;
 use crate::domain::google_account::UserStatus;
-use crate::domain::user::{UserAccount, UserAccountState, UserId, UserRepo};
+use crate::domain::user::{SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRepo};
 use crate::infra::db_err;
 
 pub struct PgUserRepo {
@@ -30,6 +31,18 @@ struct LatestUserRow {
     generation: i32,
     user_status: i32,
     is_deleted: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct SuspendedUserRow {
+    user_id: i64,
+    display_name: Option<String>,
+    google_email: String,
+    user_type: i32,
+    student_number: Option<String>,
+    generation: i32,
+    suspend_reason: String,
+    suspended_at: DateTime<Utc>,
 }
 
 #[async_trait]
@@ -79,5 +92,67 @@ impl UserRepo for PgUserRepo {
             })
         })
         .transpose()
+    }
+
+    async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
+        // Googleアカウントごとに 1 行、表示には最新世代(created_at DESC, generation DESC)を使う(product-specs/通報.md)
+        let rows = sqlx::query_as::<_, SuspendedUserRow>(
+            "SELECT user_id, display_name, google_email, user_type, student_number,
+                    generation, suspend_reason, suspended_at
+               FROM (
+                   SELECT DISTINCT ON (g.google_account_id)
+                          u.user_id,
+                          p.display_name,
+                          g.google_email,
+                          u.user_type,
+                          u.student_number,
+                          u.generation,
+                          g.suspend_reason,
+                          g.suspended_at
+                     FROM google_accounts g
+                     JOIN users u ON u.google_account_id = g.google_account_id
+                     LEFT JOIN profiles p ON p.user_id = u.user_id
+                    WHERE g.user_status = 2
+                    ORDER BY g.google_account_id, u.created_at DESC, u.generation DESC, u.user_id DESC
+               ) latest
+              ORDER BY suspended_at DESC, user_id DESC",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| SuspendedUserAccount {
+                user_id: UserId(r.user_id),
+                display_name: r.display_name,
+                email: r.google_email,
+                user_type: r.user_type,
+                student_number: r.student_number,
+                generation: r.generation,
+                suspend_reason: r.suspend_reason,
+                suspended_at: r.suspended_at,
+            })
+            .collect())
+    }
+
+    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<bool> {
+        // 停止中(user_status = 2)の行だけを書き換える。停止中かどうかの判断は app(admin_suspended_users)
+        let res = sqlx::query(
+            "UPDATE google_accounts g
+                SET user_status = 1,
+                    suspend_reason = NULL,
+                    suspended_at = NULL
+               FROM users u
+              WHERE u.user_id = $1
+                AND g.google_account_id = u.google_account_id
+                AND g.user_status = 2",
+        )
+        .bind(user_id.0)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+
+        Ok(res.rows_affected() > 0)
     }
 }

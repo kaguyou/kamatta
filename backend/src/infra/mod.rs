@@ -4,8 +4,11 @@ pub mod crypto;
 pub mod db;
 pub mod dev_auth;
 pub mod google;
+pub mod pg_admin_operation_logs;
+pub mod pg_admins;
 pub mod pg_auto_login_tokens;
 pub mod pg_google_accounts;
+pub mod pg_permission_requests;
 pub mod pg_user_operation_logs;
 pub mod pg_users;
 
