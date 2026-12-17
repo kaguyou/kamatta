@@ -7,6 +7,7 @@ import { AdminListPage } from "./pages/AdminListPage";
 import { AdminLoginPage } from "./pages/AdminLoginPage";
 import { AdminProfileEditPage } from "./pages/AdminProfileEditPage";
 import { AdminProfilePage } from "./pages/AdminProfilePage";
+import { FacilitiesPage } from "./pages/FacilitiesPage";
 import { LogsPage } from "./pages/LogsPage";
 import { PermissionRequestsPage } from "./pages/PermissionRequestsPage";
 import { SuspendedUsersPage } from "./pages/SuspendedUsersPage";
@@ -103,6 +104,7 @@ export function App() {
       {route === "permission-requests" && (
         <PermissionRequestsPage onUnauthorized={handleUnauthorized} />
       )}
+      {route === "facilities" && <FacilitiesPage onUnauthorized={handleUnauthorized} />}
       {route === "profile" && (
         <AdminProfilePage
           onNavigateEdit={() => navigate("profile-edit")}

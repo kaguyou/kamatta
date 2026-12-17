@@ -17,6 +17,10 @@ use kamatta_backend::domain::auto_login_token::{
 };
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::DomainResult;
+use kamatta_backend::domain::facility::{
+    BuildingId, CongestionLevel, CongestionStatusRepo, FacilityEventRepo, FacilityId, FacilityRepo,
+    FacilityUsePlanId, FacilityUsePlanRepo, NewFacilityUsePlan,
+};
 use kamatta_backend::domain::google_account::{GoogleAccountRepo, UserStatus};
 use kamatta_backend::domain::user::{UserAccountState, UserId, UserRepo};
 use kamatta_backend::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
@@ -24,6 +28,9 @@ use kamatta_backend::entry::{app_router, build_app_state, build_auth_deps, route
 use kamatta_backend::infra::crypto::Sha256TokenHasher;
 use kamatta_backend::infra::db;
 use kamatta_backend::infra::pg_auto_login_tokens::PgAutoLoginTokenRepo;
+use kamatta_backend::infra::pg_facilities::{
+    PgCongestionStatusRepo, PgFacilityEventRepo, PgFacilityRepo, PgFacilityUsePlanRepo,
+};
 use kamatta_backend::infra::pg_google_accounts::PgGoogleAccountRepo;
 use kamatta_backend::infra::pg_user_operation_logs::PgUserOperationLogRepo;
 use kamatta_backend::infra::pg_users::PgUserRepo;
@@ -1416,4 +1423,517 @@ async fn 本物のdbでユーザー側停止中の管理者がログインから
         .await
         .expect("res");
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+async fn reset_facility_tables(pool: &PgPool) {
+    sqlx::query(
+        "TRUNCATE TABLE congestion_statuses, facility_use_plans, event_visibility_targets, events,
+                        facilities, floors, buildings, profiles, departments,
+                        admin_operation_logs, user_operation_logs, auto_login_tokens,
+                        admins, users, google_accounts
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(pool)
+    .await
+    .expect("truncate facilities");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_facilities_系リポジトリが混雑度15分集計と選び直しとイベント公開範囲を正しく扱う() {
+    let pool = connect_test_db().await;
+    reset_facility_tables(&pool).await;
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 3, 0, 0).single().expect("valid"); // JST 12:00
+
+    // 所属学科とユーザー 2 名
+    let (dept_it,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('ITカレッジ', 'ITスペシャリスト科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept_it");
+    let (dept_design,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('デザインカレッジ', 'デザイン科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept_design");
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+         VALUES ('sub-f1', 'a024c0001@g.neec.ac.jp', 1),
+                ('sub-f2', 'a024c0002@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("gacc");
+    let (u1,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('sub-f1', 1, 1, 'a024c0001', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u1");
+    let (u2,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('sub-f2', 1, 1, 'a024c0002', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u2");
+    sqlx::query(
+        "INSERT INTO profiles (user_id, department_id, display_name)
+         VALUES ($1, $2, 'IT学生'), ($3, $4, 'デザイン学生')",
+    )
+    .bind(u1)
+    .bind(dept_it)
+    .bind(u2)
+    .bind(dept_design)
+    .execute(&pool)
+    .await
+    .expect("profiles");
+
+    // 建物・階・施設(共有施設・部屋・屋外)
+    let (b1,): (i64,) = sqlx::query_as(
+        "INSERT INTO buildings (building_name, map_position) VALUES ('3号館', 'x:65,y:55') RETURNING building_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("b1");
+    sqlx::query("INSERT INTO floors (building_id, floor_number) VALUES ($1, 3), ($1, 4)")
+        .bind(b1)
+        .execute(&pool)
+        .await
+        .expect("floors");
+    let (f_shared,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 4, '図書館', 2) RETURNING facility_id",
+    )
+    .bind(b1)
+    .fetch_one(&pool)
+    .await
+    .expect("f_shared");
+    let (f_room,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 3, '305', 1) RETURNING facility_id",
+    )
+    .bind(b1)
+    .fetch_one(&pool)
+    .await
+    .expect("f_room");
+    let (f_outdoor,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES (NULL, NULL, '中央広場', 1) RETURNING facility_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("f_outdoor");
+
+    let fac_repo = PgFacilityRepo::new(pool.clone());
+    assert_eq!(fac_repo.list_buildings().await.expect("b").len(), 1);
+    assert_eq!(fac_repo.list_floors(BuildingId(b1)).await.expect("fl"), vec![3, 4]);
+    assert_eq!(fac_repo.list_shared_facilities(BuildingId(b1)).await.expect("sh").len(), 1);
+    assert_eq!(
+        fac_repo.list_floor_use_plan_facilities(BuildingId(b1), 3).await.expect("rm").len(),
+        1
+    );
+    assert_eq!(fac_repo.list_outdoor_facilities().await.expect("out").len(), 1);
+
+    // 混雑度: upsert → 15分集計 → soft_delete → ADR-0043 選び直しで削除フラグ解除
+    let cong_repo = PgCongestionStatusRepo::new(pool.clone());
+    cong_repo
+        .upsert(
+            FacilityId(f_shared),
+            UserId(u1),
+            CongestionLevel::Crowded,
+            now - TimeDelta::minutes(5),
+        )
+        .await
+        .expect("upsert u1");
+    cong_repo
+        .upsert(
+            FacilityId(f_shared),
+            UserId(u2),
+            CongestionLevel::Empty,
+            now - TimeDelta::minutes(20),
+        )
+        .await
+        .expect("upsert u2 old");
+
+    let agg = cong_repo
+        .aggregate_recent(&[FacilityId(f_shared)], Some(UserId(u1)), now - TimeDelta::minutes(15))
+        .await
+        .expect("agg");
+    assert_eq!(agg[0].current_level, Some(3));
+    assert_eq!(agg[0].total_votes, 1);
+    assert_eq!(agg[0].my_level, Some(3));
+
+    assert!(
+        cong_repo.soft_delete(FacilityId(f_shared), UserId(u1), now).await.expect("soft_delete")
+    );
+    let agg_after_del = cong_repo
+        .aggregate_recent(&[FacilityId(f_shared)], Some(UserId(u1)), now - TimeDelta::minutes(15))
+        .await
+        .expect("agg after del");
+    assert_eq!(agg_after_del[0].current_level, None);
+    assert_eq!(agg_after_del[0].my_level, None);
+
+    // 本人が選び直すと削除フラグが外れて復活(ADR-0043)
+    cong_repo
+        .upsert(FacilityId(f_shared), UserId(u1), CongestionLevel::Empty, now)
+        .await
+        .expect("re-select");
+    let agg_reselected = cong_repo
+        .aggregate_recent(&[FacilityId(f_shared)], Some(UserId(u1)), now - TimeDelta::minutes(15))
+        .await
+        .expect("agg reselected");
+    assert_eq!(agg_reselected[0].current_level, Some(1));
+    assert_eq!(agg_reselected[0].my_level, Some(1));
+    assert_eq!(
+        cong_repo
+            .list_recent_by_building(BuildingId(b1), now - TimeDelta::minutes(15))
+            .await
+            .expect("list")
+            .len(),
+        1
+    );
+
+    // 施設利用予定: 屋内(直近1h内・2h前)・屋外
+    let plan_repo = PgFacilityUsePlanRepo::new(pool.clone());
+    let p_new = NewFacilityUsePlan::new(
+        UserId(u1),
+        FacilityId(f_room),
+        now + TimeDelta::hours(1),
+        now + TimeDelta::hours(2),
+        "勉強会",
+    )
+    .expect("plan");
+    let created = plan_repo.create(&p_new, now - TimeDelta::minutes(10)).await.expect("create");
+    let p_old = NewFacilityUsePlan::new(
+        UserId(u2),
+        FacilityId(f_room),
+        now + TimeDelta::hours(3),
+        now + TimeDelta::hours(4),
+        "2時間前の投稿",
+    )
+    .expect("plan old");
+    let _ = plan_repo.create(&p_old, now - TimeDelta::hours(2)).await.expect("create old");
+    let p_out = NewFacilityUsePlan::new(
+        UserId(u1),
+        FacilityId(f_outdoor),
+        now + TimeDelta::hours(1),
+        now + TimeDelta::hours(2),
+        "広場ミーティング",
+    )
+    .expect("plan out");
+    let _ = plan_repo.create(&p_out, now).await.expect("create out");
+
+    assert_eq!(
+        plan_repo.list_by_floor(BuildingId(b1), 3, UserId(u1)).await.expect("floor").len(),
+        2
+    );
+    assert_eq!(plan_repo.list_outdoor(UserId(u1)).await.expect("outdoor").len(), 1);
+    assert_eq!(
+        plan_repo
+            .count_recent_by_building(BuildingId(b1), now - TimeDelta::hours(1))
+            .await
+            .expect("count"),
+        1
+    );
+    assert!(plan_repo.soft_delete(created.use_plan_id, now).await.expect("soft_delete plan"));
+    assert_eq!(
+        plan_repo
+            .count_recent_by_building(BuildingId(b1), now - TimeDelta::hours(1))
+            .await
+            .expect("count after del"),
+        0
+    );
+    assert!(
+        plan_repo
+            .find_active(FacilityUsePlanId(created.use_plan_id.0))
+            .await
+            .expect("find")
+            .is_none()
+    );
+
+    // イベント読み取り: 公開範囲・学外除外・中止イベントの当日/翌日境界
+    // 1. 学内・全体公開・開催予定(見える)
+    sqlx::query(
+        "INSERT INTO events (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at, venue_type, visibility, has_capacity, event_status, posted_at)
+         VALUES ($1, $2, '全体イベント', 'IT学生', $3, $4, 1, 1, false, 1, $5)",
+    )
+    .bind(u1)
+    .bind(f_room)
+    .bind(now + TimeDelta::hours(1))
+    .bind(now + TimeDelta::hours(2))
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ev public");
+
+    // 2. 学内・IT学科限定・開催予定(u1 には見える、u2 には見えない)
+    let (ev_dept,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at, venue_type, visibility, has_capacity, event_status, posted_at)
+         VALUES ($1, $2, 'IT科限定イベント', 'IT学生', $3, $4, 1, 2, false, 1, $5) RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(f_room)
+    .bind(now + TimeDelta::hours(2))
+    .bind(now + TimeDelta::hours(3))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev dept");
+    sqlx::query("INSERT INTO event_visibility_targets (event_id, department_id) VALUES ($1, $2)")
+        .bind(ev_dept)
+        .bind(dept_it)
+        .execute(&pool)
+        .await
+        .expect("evt target");
+
+    // 3. 中止・当日開催(見える) と 中止・昨日開催(見えない)
+    sqlx::query(
+        "INSERT INTO events (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at, venue_type, visibility, has_capacity, event_status, cancel_reason, canceled_at, posted_at)
+         VALUES ($1, $2, '当日中止イベント', 'IT学生', $3, $4, 1, 1, false, 2, '雨天', $5, $5),
+                ($1, $2, '昨日中止イベント', 'IT学生', $6, $7, 1, 1, false, 2, '雨天', $5, $5)",
+    )
+    .bind(u1)
+    .bind(f_room)
+    .bind(now + TimeDelta::hours(4))
+    .bind(now + TimeDelta::hours(5))
+    .bind(now)
+    .bind(now - TimeDelta::days(1))
+    .bind(now - TimeDelta::days(1) + TimeDelta::hours(1))
+    .execute(&pool)
+    .await
+    .expect("ev canceled");
+
+    // 4. 屋外イベント(屋外一覧に見える)
+    sqlx::query(
+        "INSERT INTO events (organizer_id, facility_id, event_title, organizer_display_name, starts_at, ends_at, venue_type, visibility, has_capacity, event_status, posted_at)
+         VALUES ($1, $2, '屋外イベント', 'IT学生', $3, $4, 1, 1, false, 1, $5)",
+    )
+    .bind(u1)
+    .bind(f_outdoor)
+    .bind(now + TimeDelta::hours(1))
+    .bind(now + TimeDelta::hours(2))
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ev outdoor");
+
+    let ev_repo = PgFacilityEventRepo::new(pool.clone());
+    let u1_events =
+        ev_repo.list_visible_by_floor(BuildingId(b1), 3, UserId(u1), now).await.expect("u1 events");
+    assert_eq!(u1_events.len(), 3); // 全体 + IT科限定 + 当日中止 (昨日中止は除外)
+    assert!(u1_events.iter().all(|e| e.is_mine));
+
+    let u2_events =
+        ev_repo.list_visible_by_floor(BuildingId(b1), 3, UserId(u2), now).await.expect("u2 events");
+    assert_eq!(u2_events.len(), 2); // 全体 + 当日中止 (IT科限定と昨日中止は除外)
+    assert!(u2_events.iter().all(|e| !e.is_mine));
+
+    let outdoor_events = ev_repo.list_visible_outdoor(UserId(u2), now).await.expect("outdoor ev");
+    assert_eq!(outdoor_events.len(), 1);
+    assert_eq!(outdoor_events[0].event_title, "屋外イベント");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 実db経由でsd13_sd14_sd37のルータが一貫して動く() {
+    let pool = connect_test_db().await;
+    reset_facility_tables(&pool).await;
+    let now = fixed_time();
+
+    // ユーザー・管理者・トークンと建物/施設を投入
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+         VALUES ('sub-e2e-u', 'a024c0100@g.neec.ac.jp', 1),
+                ('sub-e2e-a', 'dev-admin@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("gacc");
+    let (uid,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('sub-e2e-u', 1, 1, 'a024c0100', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("uid");
+    sqlx::query("INSERT INTO profiles (user_id, display_name) VALUES ($1, '学生E2E')")
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .expect("profile");
+    let (aid,): (i64,) = sqlx::query_as(
+        "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
+         VALUES ('sub-e2e-a', 'dev-admin@g.neec.ac.jp', '管理者E2E', 1, $1) RETURNING admin_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("aid");
+
+    let hasher = Sha256TokenHasher;
+    let token_repo = PgAutoLoginTokenRepo::new(pool.clone());
+    let u_tok = "1".repeat(64);
+    let a_tok = "2".repeat(64);
+    token_repo
+        .insert(&AutoLoginToken::issue(hasher.hash(&u_tok), Principal::User(UserId(uid)), now))
+        .await
+        .expect("u_tok");
+    token_repo
+        .insert(&AutoLoginToken::issue(hasher.hash(&a_tok), Principal::Admin(AdminId(aid)), now))
+        .await
+        .expect("a_tok");
+
+    let (bid,): (i64,) = sqlx::query_as(
+        "INSERT INTO buildings (building_name, map_position) VALUES ('3号館', 'x:65,y:55') RETURNING building_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("bid");
+    sqlx::query("INSERT INTO floors (building_id, floor_number) VALUES ($1, 3), ($1, 4)")
+        .bind(bid)
+        .execute(&pool)
+        .await
+        .expect("floors");
+    let (shared_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 4, '図書館', 2) RETURNING facility_id",
+    )
+    .bind(bid)
+    .fetch_one(&pool)
+    .await
+    .expect("shared");
+    let (room_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 3, '305', 1) RETURNING facility_id",
+    )
+    .bind(bid)
+    .fetch_one(&pool)
+    .await
+    .expect("room");
+
+    let verifier = Arc::new(StubVerifier(IdentityClaims {
+        sub: "unused".into(),
+        email: "unused@g.neec.ac.jp".into(),
+        email_verified: true,
+        hd: Some("g.neec.ac.jp".into()),
+        name: None,
+    }));
+    let state = build_app_state(pool.clone(), verifier, Arc::new(FixedClock(now)), "g.neec.ac.jp");
+    let app = app_router(state);
+
+    // 1. 学生: 混雑度選択 → 200
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("/facilities/{shared_id}/congestion"))
+                .header(header::AUTHORIZATION, format!("Bearer {u_tok}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "level": 3 }).to_string()))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 2. 学生: 施設利用予定投稿 → 201
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/facilities/use-plans")
+                .header(header::AUTHORIZATION, format!("Bearer {u_tok}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "facility_id": room_id,
+                        "starts_at": "2026-12-17T11:00:00Z",
+                        "ends_at": "2026-12-17T13:00:00Z",
+                        "comment": "実DB勉強会"
+                    })
+                    .to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let created: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
+            .expect("json");
+    let plan_id = created["use_plan_id"].as_i64().expect("plan_id");
+
+    // 3. 管理者: 建物状況取得 → 混雑投稿1件・利用予定1件
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/admin/facilities/buildings/{bid}/status"))
+                .header(header::AUTHORIZATION, format!("Bearer {a_tok}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let status: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
+            .expect("json");
+    assert_eq!(status["congestion_posts"].as_array().expect("arr").len(), 1);
+    assert_eq!(status["use_plans"].as_array().expect("arr").len(), 1);
+    assert_eq!(status["recent_use_plan_count_1h"], 1);
+
+    // 4. 管理者: 混雑度削除 & 施設利用予定削除 → 操作ログ(13・12)確認
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/admin/facilities/{shared_id}/congestion/{uid}"))
+                .header(header::AUTHORIZATION, format!("Bearer {a_tok}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/admin/facilities/use-plans/{plan_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {a_tok}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let (admin_log_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM admin_operation_logs WHERE operation IN (12, 13)")
+            .fetch_one(&pool)
+            .await
+            .expect("admin logs");
+    assert_eq!(admin_log_count, 2);
+
+    let (user_log_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM user_operation_logs WHERE operation IN (7, 8)")
+            .fetch_one(&pool)
+            .await
+            .expect("user logs");
+    assert_eq!(user_log_count, 2);
 }

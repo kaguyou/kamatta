@@ -3,6 +3,7 @@ package jp.kamatta.app.ui
 // ログイン後の仮ホーム画面(sd03・sd07・sd13・sd15・sd17 は後続スライスで埋める)。設定(sd23)への入口を持つ。
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,8 +40,10 @@ enum class HomeTab(val label: String, val shortMark: String) {
 @Composable
 fun HomePlaceholderScreen(
     onOpenSettings: () -> Unit,
+    initialTab: HomeTab = HomeTab.TIMELINE,
+    mapTabContent: (@Composable () -> Unit)? = null,
 ) {
-    var selectedTab by remember { mutableStateOf(HomeTab.TIMELINE) }
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
 
     Scaffold(
         containerColor = KamattaColors.Background,
@@ -90,26 +93,32 @@ fun HomePlaceholderScreen(
             }
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = "${selectedTab.label}（準備中）",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = KamattaColors.TextPrimary,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "右上の「設定」から通知設定・ログアウト・アカウント削除を開けます。",
-                fontSize = 13.sp,
-                color = KamattaColors.TextSecondary,
-            )
+        if (selectedTab == HomeTab.MAP && mapTabContent != null) {
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                mapTabContent()
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "${selectedTab.label}（準備中）",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = KamattaColors.TextPrimary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "右上の「設定」から通知設定・ログアウト・アカウント削除を開けます。",
+                    fontSize = 13.sp,
+                    color = KamattaColors.TextSecondary,
+                )
+            }
         }
     }
 }

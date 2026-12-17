@@ -10,9 +10,9 @@
 ## 中身
 | ファイル/フォルダ | 役割 |
 |---|---|
-| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / 仮ホーム / sd23 設定) |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd23 `Settings*`) |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`HttpClientFactory.kt` |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / ホーム(マップタブ sd13) / sd14 施設の投稿 / sd23 設定) |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd13 `CampusMap*`・sd14 `FacilityPost*`・sd23 `Settings*`) |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`FacilityApi.kt`・`FacilityModels.kt`、`HttpClientFactory.kt` |
 | `shared/src/commonMain/kotlin/jp/kamatta/app/platform/` | OS 固有機能の `expect` 宣言(`TokenStorage`・`GoogleSignInProvider`・`PlatformContext`、ADR-0061) |
 | `shared/src/androidMain/kotlin/jp/kamatta/app/` | Android 固有の `actual` 実装(OkHttp エンジン、Keystore AES-GCM トークン保存、Credential Manager による Google ログイン) |
 | `shared/src/iosMain/kotlin/jp/kamatta/app/` | iOS 固有の `actual` 実装(Darwin エンジン、Keychain トークン保存、Google ログイン未対応フック、`MainViewController.kt` で Info.plist の `KamattaApiUrl` を読む) |
@@ -31,3 +31,7 @@
 - 1 画面 = 1 ファイル、`sdNN` をコメントに書く(今後 `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` に置く)
 - 検査: Linux では `make lint-android test-android`(Android SDK が必要。`kotlin.native.ignoreDisabledTargets=true` により iOS ターゲットは無視する)。iOS ビルドは GitHub Actions の macOS ランナー(`.github/workflows/ios.yml`)で検査する(ADR-0057)
 - 平文 HTTP(Android の `usesCleartextTraffic`、iOS の `NSAllowsLocalNetworking`)は開発用。公開前に外す(#152「実装のときにやること」。Android と iOS の両方)
+
+## 過去の失敗(android だけのもの。書き方は AGENTS.md §9)
+- API が UTC(Z)で返す日時を、画面で文字列を切り出して表示し、テストの値は +09:00 で書いていた(2026-12-17 #147)→ 日時は JST に直す共通の関数(`util/JstDate.kt`)を通して表示する。テストの JSON は backend が実際に返す形で作る
+- ログイン中だけ使う Presenter を App 直下で remember し、401・ログアウトの後も状態が残った(2026-12-17 #147)→ 画面をまたいで持つ Presenter は、ログイン時・ログアウト時に reset する

@@ -15,6 +15,7 @@ const NAV_ITEMS: { route: AdminRoute; label: string }[] = [
   { route: "admins-new", label: "管理者追加" },
   { route: "suspended-users", label: "停止済みアカウント" },
   { route: "permission-requests", label: "権限申請閲覧" },
+  { route: "facilities", label: "学内マップ（施設状況）" },
   { route: "profile", label: "プロフィール" },
 ];
 

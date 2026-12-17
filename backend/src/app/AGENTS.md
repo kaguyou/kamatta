@@ -9,6 +9,7 @@ DM への呼び出し順(図の ctl → DM)をそのまま書く。
 ## 依存
 - 依存してよい: `domain`
 - 依存してはいけない: `infra` `entry`。外部は `domain` の trait を引数(ジェネリクス or `Arc<dyn Trait>`)で受け取る
+- 別のユースケース(`crate::app::…`)も import しない(「依存してよい: `domain`」のとおり)。2 画面以上で使う業務ルール(集計の窓などの定数)は `domain` に置く。`scripts/check-deps.sh` が落とす
 
 ## ルール
 - SQL・HTTP・ファイルパスを書かない
