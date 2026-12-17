@@ -12,9 +12,9 @@
 | `src/main.tsx` | 起点(`index.css` と `App` を読み込む) |
 | `src/App.tsx` | `sessionStorage` のトークンによる認証状態管理とハッシュルーティング |
 | `src/routes.ts` | 画面ルート定義と日時整形ヘルパー |
-| `src/api/` | API クライアント(`client.ts`・`health.ts`・`auth.ts`・`logs.ts`・`admins.ts`・`suspendedUsers.ts`・`permissionRequests.ts`・`profile.ts`・`facilities.ts`)と vitest テスト |
+| `src/api/` | API クライアント(`client.ts`・`health.ts`・`auth.ts`・`logs.ts`・`admins.ts`・`suspendedUsers.ts`・`permissionRequests.ts`・`profile.ts`・`facilities.ts`・`reports.ts`・`adminBrowsing.ts`・`adminEvents.ts`)と vitest テスト |
 | `src/components/` | 認証後の共通レイアウト(`Layout.tsx`、サイドナビゲーション) |
-| `src/pages/` | 画面(1 画面 = 1 ファイル、`sdNN` コメント付き: sd24 `AdminLoginPage`・sd29 `LogsPage`・sd30 `AdminListPage`・sd31 `AdminAddPage`・sd32 `SuspendedUsersPage`・sd33 `PermissionRequestsPage`・sd34 `AdminProfilePage`・sd35 `AdminProfileEditPage`・sd37 `FacilitiesPage`)と Testing Library テスト |
+| `src/pages/` | 画面(1 画面 = 1 ファイル、`sdNN` コメント付き: sd24 `AdminLoginPage`・sd25 `ReportsPage`・sd26 `ReportDetailPage`・sd27 `AdminSearchPage`・sd28 `AdminTimelinePage`・sd29 `LogsPage`・sd30 `AdminListPage`・sd31 `AdminAddPage`・sd32 `SuspendedUsersPage`・sd33 `PermissionRequestsPage`・sd34 `AdminProfilePage`・sd35 `AdminProfileEditPage`・sd36 `AdminEventsPage`・sd37 `FacilitiesPage`・sd38 `AdminEventCalendarPage`)と Testing Library テスト |
 | `src/vite-env.d.ts` | Vite の型定義(`VITE_GOOGLE_CLIENT_ID` 等) |
 | `vite.config.ts` | `/api` を backend(`KAMATTA_API_URL`、既定 `http://localhost:8080`)へ中継。vitest の設定もここ |
 | `eslint.config.js` `.prettierrc` `tsconfig*.json` | lint・整形・型検査の設定 |

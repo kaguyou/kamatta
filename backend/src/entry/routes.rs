@@ -11,12 +11,15 @@ use serde::{Deserialize, Serialize};
 use crate::app;
 use crate::app::admin_accounts::AdminAccountsDeps;
 use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_browsing::AdminBrowsingDeps;
+use crate::app::admin_events::AdminEventsDeps;
 use crate::app::admin_facilities::AdminFacilitiesDeps;
 use crate::app::admin_logs::AdminLogsDeps;
 use crate::app::admin_permission_requests::{
     AdminPermissionRequestsDeps, RequestScope, RequestStatusFilter,
 };
 use crate::app::admin_profile::AdminProfileDeps;
+use crate::app::admin_reports::AdminReportsDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::calendar::CalendarDeps;
@@ -27,6 +30,13 @@ use crate::app::register::RegisterDeps;
 use crate::app::schedule_editor::{ScheduleEditorDeps, UpsertScheduleCommand};
 use crate::app::settings::SettingsDeps;
 use crate::domain::admin::{AdminListItem, AdminLoginOutcome, AdminProfile};
+use crate::domain::admin_browsing::{
+    AdminPostDetailOutcome, AdminPostItem, AdminSearchUserItem, AdminTimelineOutcome,
+};
+use crate::domain::admin_event::{
+    AdminEventCalendarOutcome, AdminEventDetail, AdminEventId, AdminEventListItem,
+    AdminEventStatusFilter,
+};
 use crate::domain::admin_operation_log::AdminOperationLogEntry;
 use crate::domain::auth::{
     LoginOutcome, RegisterCheckOutcome, RegisterChoice, RegisterOutcome, SessionCheckOutcome,
@@ -52,6 +62,10 @@ use crate::domain::post::{
     DeletePostOutcome, DraftItem, FollowingTimelineOutcome, LikeToggleOutcome, NewPostMedia,
     PollVoteOutcome, PostCountOutcome, PostDetailOutcome, PostFilter, PostId, PostItem,
     PostVisibility, ShareToggleOutcome, TimelineOutcome, TimelineTab,
+};
+use crate::domain::report::{
+    ReportActionOutcome, ReportDetail, ReportId, ReportListOutcome, ReportStatusFilter,
+    ResolveReportAction, SuspendUserFromReportOutcome,
 };
 use crate::domain::settings::{
     DeleteAccountOutcome, LogoutOutcome, NotificationKindUpdated, NotifyOnUpdated, UserSettings,
@@ -144,6 +158,19 @@ pub fn app_router(state: AppState) -> Router {
             delete(admin_delete_congestion_status),
         )
         .route("/admin/facilities/use-plans/{use_plan_id}", delete(admin_delete_facility_use_plan))
+        // --- 管理の通報と閲覧(sd25〜28・sd36・sd38) ---
+        .route("/admin/reports", get(admin_list_reports))
+        .route("/admin/reports/{report_id}", get(admin_get_report_detail))
+        .route("/admin/reports/{report_id}/close", post(admin_close_report))
+        .route("/admin/reports/{report_id}/resolve", post(admin_resolve_report))
+        .route("/admin/reports/{report_id}/suspend-user", post(admin_suspend_user_from_report))
+        .route("/admin/search/users", get(admin_search_users))
+        .route("/admin/search/posts", get(admin_search_posts))
+        .route("/admin/posts", get(admin_list_timeline))
+        .route("/admin/posts/{post_id}", get(admin_get_post_detail))
+        .route("/admin/events", get(admin_list_events))
+        .route("/admin/events/calendar", get(admin_list_event_calendar))
+        .route("/admin/events/{event_id}", get(admin_get_event_detail))
         // --- カレンダー・予定関連(sd11・sd12) ---
         .route("/calendar/personal", get(get_personal_calendar))
         .route("/calendar/all", get(get_all_calendar))
@@ -209,6 +236,70 @@ pub fn router_with_deps(deps: AuthDeps) -> Router {
         .route("/auth/login", post(login))
         .route("/auth/session", get(session))
         .with_state(deps)
+}
+
+/// 管理の通報と閲覧(sd25〜28・sd36・sd38)と sd41 投稿削除をまとめて検証する統合テスト用ルータ。
+pub fn admin_reports_router(
+    auth: AuthDeps,
+    posts: PostsDeps,
+    admin_reports: AdminReportsDeps,
+    admin_browsing: AdminBrowsingDeps,
+    admin_events: AdminEventsDeps,
+) -> Router {
+    #[derive(Clone)]
+    struct AdminReportsTestState {
+        auth: AuthDeps,
+        posts: PostsDeps,
+        admin_reports: AdminReportsDeps,
+        admin_browsing: AdminBrowsingDeps,
+        admin_events: AdminEventsDeps,
+    }
+    impl axum::extract::FromRef<AdminReportsTestState> for AuthDeps {
+        fn from_ref(s: &AdminReportsTestState) -> Self {
+            s.auth.clone()
+        }
+    }
+    impl axum::extract::FromRef<AdminReportsTestState> for PostsDeps {
+        fn from_ref(s: &AdminReportsTestState) -> Self {
+            s.posts.clone()
+        }
+    }
+    impl axum::extract::FromRef<AdminReportsTestState> for AdminReportsDeps {
+        fn from_ref(s: &AdminReportsTestState) -> Self {
+            s.admin_reports.clone()
+        }
+    }
+    impl axum::extract::FromRef<AdminReportsTestState> for AdminBrowsingDeps {
+        fn from_ref(s: &AdminReportsTestState) -> Self {
+            s.admin_browsing.clone()
+        }
+    }
+    impl axum::extract::FromRef<AdminReportsTestState> for AdminEventsDeps {
+        fn from_ref(s: &AdminReportsTestState) -> Self {
+            s.admin_events.clone()
+        }
+    }
+    Router::new()
+        .route("/posts/{post_id}", delete(delete_post))
+        .route("/admin/reports", get(admin_list_reports))
+        .route("/admin/reports/{report_id}", get(admin_get_report_detail))
+        .route("/admin/reports/{report_id}/close", post(admin_close_report))
+        .route("/admin/reports/{report_id}/resolve", post(admin_resolve_report))
+        .route("/admin/reports/{report_id}/suspend-user", post(admin_suspend_user_from_report))
+        .route("/admin/search/users", get(admin_search_users))
+        .route("/admin/search/posts", get(admin_search_posts))
+        .route("/admin/posts", get(admin_list_timeline))
+        .route("/admin/posts/{post_id}", get(admin_get_post_detail))
+        .route("/admin/events", get(admin_list_events))
+        .route("/admin/events/calendar", get(admin_list_event_calendar))
+        .route("/admin/events/{event_id}", get(admin_get_event_detail))
+        .with_state(AdminReportsTestState {
+            auth,
+            posts,
+            admin_reports,
+            admin_browsing,
+            admin_events,
+        })
 }
 
 /// カレンダー・予定機能と認証だけで組み立てるルータ(sd11・sd12 の統合テスト用)。
@@ -1112,6 +1203,209 @@ async fn admin_delete_facility_use_plan(
     )
     .await?;
     Ok(Json(outcome))
+}
+
+// === 管理の通報と閲覧(sd25〜28・sd36・sd38) ========================================
+
+#[derive(Deserialize)]
+struct AdminReportsQuery {
+    status: Option<String>,
+}
+
+/// sd25-2〜12: 通報一覧とダッシュボード件数。既定は図(sd25-3・12)どおり未対応の通報だけ。
+async fn admin_list_reports(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminReportsDeps>,
+    Query(query): Query<AdminReportsQuery>,
+) -> ApiResult<Json<ReportListOutcome>> {
+    let status = match query.status.as_deref().unwrap_or("pending") {
+        "all" => ReportStatusFilter::All,
+        "pending" => ReportStatusFilter::Pending,
+        "resolved" => ReportStatusFilter::Resolved,
+        other => return Err(DomainError::Invalid(format!("status が不正: {other}")).into()),
+    };
+    let outcome = app::admin_reports::list_reports(&deps, status).await?;
+    Ok(Json(outcome))
+}
+
+/// sd26-2〜15: 通報詳細。
+async fn admin_get_report_detail(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminReportsDeps>,
+    Path(report_id): Path<i64>,
+) -> ApiResult<Json<ReportDetail>> {
+    let detail = app::admin_reports::get_report_detail(&deps, ReportId(report_id)).await?;
+    Ok(Json(detail))
+}
+
+/// sd26-39〜46: 問題なしとして通報を閉じる(管理者操作ログ種別 9 を同一 Tx で記録)。
+async fn admin_close_report(
+    auth: AuthenticatedAdmin,
+    State(deps): State<AdminReportsDeps>,
+    Path(report_id): Path<i64>,
+) -> ApiResult<Json<ReportActionOutcome>> {
+    let outcome =
+        app::admin_reports::close_report(&deps, auth.admin_id(), ReportId(report_id)).await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize)]
+struct ResolveReportRequest {
+    action: ResolveReportAction,
+}
+
+/// sd26-16〜25: sd41(投稿削除)または sd40(イベント削除)の後、通報を対応済みにする。
+async fn admin_resolve_report(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminReportsDeps>,
+    Path(report_id): Path<i64>,
+    Json(body): Json<ResolveReportRequest>,
+) -> ApiResult<Json<ReportActionOutcome>> {
+    let outcome =
+        app::admin_reports::resolve_report(&deps, ReportId(report_id), body.action).await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize)]
+struct SuspendUserFromReportRequest {
+    reason: String,
+}
+
+/// sd26-27〜37: 通報対象のアカウントを利用停止にする(トークン失効・通報更新・ログ種別 7 を同一 Tx)。
+async fn admin_suspend_user_from_report(
+    auth: AuthenticatedAdmin,
+    State(deps): State<AdminReportsDeps>,
+    Path(report_id): Path<i64>,
+    Json(body): Json<SuspendUserFromReportRequest>,
+) -> ApiResult<Json<SuspendUserFromReportOutcome>> {
+    let outcome = app::admin_reports::suspend_user_from_report(
+        &deps,
+        auth.admin_id(),
+        ReportId(report_id),
+        &body.reason,
+    )
+    .await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize)]
+struct AdminSearchQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct AdminSearchUsersResponse {
+    users: Vec<AdminSearchUserItem>,
+}
+
+/// sd27-4〜7: ユーザー検索(管理者)。
+async fn admin_search_users(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminBrowsingDeps>,
+    Query(query): Query<AdminSearchQuery>,
+) -> ApiResult<Json<AdminSearchUsersResponse>> {
+    let raw = query.q.as_deref().unwrap_or("");
+    let users = app::admin_browsing::search_users(&deps, raw, query.limit, query.offset).await?;
+    Ok(Json(AdminSearchUsersResponse { users }))
+}
+
+#[derive(Serialize)]
+struct AdminSearchPostsResponse {
+    posts: Vec<AdminPostItem>,
+}
+
+/// sd27-4・8〜10: 投稿検索(管理者)。
+async fn admin_search_posts(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminBrowsingDeps>,
+    Query(query): Query<AdminSearchQuery>,
+) -> ApiResult<Json<AdminSearchPostsResponse>> {
+    let raw = query.q.as_deref().unwrap_or("");
+    let posts = app::admin_browsing::search_posts(&deps, raw, query.limit, query.offset).await?;
+    Ok(Json(AdminSearchPostsResponse { posts }))
+}
+
+#[derive(Deserialize)]
+struct AdminTimelineQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd28-2〜5: タイムライン(管理者・全投稿を新しい順・ページング)。
+async fn admin_list_timeline(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminBrowsingDeps>,
+    Query(query): Query<AdminTimelineQuery>,
+) -> ApiResult<Json<AdminTimelineOutcome>> {
+    let outcome = app::admin_browsing::list_timeline(&deps, query.limit, query.offset).await?;
+    Ok(Json(outcome))
+}
+
+/// sd27-13〜14・sd28: 投稿詳細(管理者)。
+async fn admin_get_post_detail(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminBrowsingDeps>,
+    Path(post_id): Path<i64>,
+) -> ApiResult<Json<AdminPostDetailOutcome>> {
+    let outcome = app::admin_browsing::get_post_detail(&deps, PostId(post_id)).await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize)]
+struct AdminEventsQuery {
+    q: Option<String>,
+    status: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AdminEventsResponse {
+    events: Vec<AdminEventListItem>,
+}
+
+/// sd36-2〜24: イベント一覧(管理者・読み取り専用)。
+async fn admin_list_events(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminEventsDeps>,
+    Query(query): Query<AdminEventsQuery>,
+) -> ApiResult<Json<AdminEventsResponse>> {
+    let status = match query.status.as_deref().unwrap_or("all") {
+        "all" => AdminEventStatusFilter::All,
+        "upcoming" => AdminEventStatusFilter::Upcoming,
+        "canceled" => AdminEventStatusFilter::Canceled,
+        "ended" => AdminEventStatusFilter::Ended,
+        "reported" => AdminEventStatusFilter::Reported,
+        other => return Err(DomainError::Invalid(format!("status が不正: {other}")).into()),
+    };
+    let events = app::admin_events::list_events(&deps, query.q.as_deref(), status).await?;
+    Ok(Json(AdminEventsResponse { events }))
+}
+
+#[derive(Deserialize)]
+struct AdminEventCalendarQuery {
+    year: Option<i32>,
+    month: Option<u32>,
+}
+
+/// sd38-2〜18: イベントカレンダー(管理者・読み取り専用)。
+async fn admin_list_event_calendar(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminEventsDeps>,
+    Query(query): Query<AdminEventCalendarQuery>,
+) -> ApiResult<Json<AdminEventCalendarOutcome>> {
+    let outcome = app::admin_events::list_calendar_events(&deps, query.year, query.month).await?;
+    Ok(Json(outcome))
+}
+
+/// sd36-25〜26・sd38-21〜22: イベント詳細(管理者・読み取り専用)。
+async fn admin_get_event_detail(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminEventsDeps>,
+    Path(event_id): Path<i64>,
+) -> ApiResult<Json<AdminEventDetail>> {
+    let detail = app::admin_events::get_event_detail(&deps, AdminEventId(event_id)).await?;
+    Ok(Json(detail))
 }
 
 // === カレンダー・予定関連(sd11・sd12) ================================================
