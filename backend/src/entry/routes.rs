@@ -1,5 +1,6 @@
 //! ルータ一覧。入力 JSON → domain の型、app の結果 → JSON だけを書く(業務ルールは置かない)。
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -8,7 +9,7 @@ use crate::app;
 use crate::app::auth::AuthDeps;
 use crate::domain::auth::{LoginOutcome, SessionCheckOutcome};
 use crate::domain::health::Health;
-use crate::entry::auth::Authenticated;
+use crate::entry::auth::extract_bearer;
 use crate::entry::error::ApiResult;
 
 /// 依存を持たない最小ルータ(`/health` のみ)。
@@ -45,8 +46,7 @@ async fn login(
 /// sd01-2〜13: 自動ログイントークンからログイン状態を確認する。
 async fn session(
     State(deps): State<AuthDeps>,
-    auth: Option<Authenticated>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<SessionCheckOutcome>> {
-    let resolved = auth.map(Authenticated::into_resolved);
-    Ok(Json(app::auth::check_session_with_resolved(&deps, resolved).await?))
+    Ok(Json(app::auth::check_session(&deps, extract_bearer(&headers)).await?))
 }

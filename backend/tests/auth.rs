@@ -306,10 +306,12 @@ async fn get_auth_session_はログイン中と停止中とトークン無しを
 }
 
 #[tokio::test]
-async fn authenticated_extractor_はユーザーと管理者を区別し未認証と期限切れを401にする() {
+async fn authenticated_extractor_は利用中のユーザーだけを通し未認証_期限切れ_停止中_管理者は401にする()
+ {
     use kamatta_backend::domain::auto_login_token::TokenHasher;
 
     let env = TestEnv::new();
+    env.users.states.lock().expect("lock").insert(UserId(11), UserAccountState::Active);
     let hasher = Sha256TokenHasher;
     let now = env.clock.now();
 
@@ -343,11 +345,21 @@ async fn authenticated_extractor_はユーザーと管理者を区別し未認�
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({ "kind": "user", "id": 11 }));
 
-    // 管理者 → kind=admin, id=99
-    let (status, body) =
-        send_json(protected(), Method::GET, "/whoami", Some(&admin_raw), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({ "kind": "admin", "id": 99 }));
+    // 管理者 → 管理者の状態を見る仕組み(sd24)ができるまでは 401。トークンは消さない
+    let (status, _) = send_json(protected(), Method::GET, "/whoami", Some(&admin_raw), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(env.tokens.0.lock().expect("tokens").contains_key(&hasher.hash(&admin_raw)));
+
+    // 利用停止にすると 401 になり、トークンは消える(/auth/session を叩かなくても)
+    env.users.states.lock().expect("lock").insert(UserId(11), UserAccountState::Suspended);
+    let (status, _) = send_json(protected(), Method::GET, "/whoami", Some(&user_raw), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(!env.tokens.0.lock().expect("tokens").contains_key(&hasher.hash(&user_raw)));
+    env.users.states.lock().expect("lock").insert(UserId(11), UserAccountState::Active);
+    env.tokens
+        .insert(&AutoLoginToken::issue(hasher.hash(&user_raw), Principal::User(UserId(11)), now))
+        .await
+        .expect("insert user token again");
 
     // 30 日経過で期限切れ → 401
     env.clock.advance(TimeDelta::days(30));

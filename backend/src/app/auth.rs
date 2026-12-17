@@ -53,6 +53,27 @@ pub async fn resolve_token(
     Ok(Some(ResolvedToken { principal: record.owner, token_hash }))
 }
 
+/// 認証が要る API の本人確認(ADR-0010)。トークンの期限に加えて、持ち主が今も使えるかを見る。
+/// - ユーザー: 利用中なら通す。利用停止中・削除済みならトークンを消して通さない
+///   (停止・削除のあと、`/auth/session` を叩くまで他の API を使えてしまわないように)
+/// - 管理者: 管理者の状態(`admins.admin_status`)を見る仕組みは管理者ログイン(sd24)で足す。それまでは通さない
+pub async fn authenticate(deps: &AuthDeps, raw_token: &str) -> DomainResult<Option<Principal>> {
+    let Some(ResolvedToken { principal, token_hash }) = resolve_token(deps, raw_token).await?
+    else {
+        return Ok(None);
+    };
+    match principal {
+        Principal::User(user_id) => match deps.users.find_state(user_id).await? {
+            Some(UserAccountState::Active) => Ok(Some(principal)),
+            Some(UserAccountState::Suspended | UserAccountState::Deleted) | None => {
+                deps.auto_login_tokens.delete_by_hash(&token_hash).await?;
+                Ok(None)
+            }
+        },
+        Principal::Admin(_) => Ok(None),
+    }
+}
+
 /// sd01-6〜13: 解決済みのトークンからユーザーの利用状態を確かめる(`entry` の extractor と共有する)。
 pub async fn check_session_with_resolved(
     deps: &AuthDeps,
@@ -574,6 +595,44 @@ mod tests {
         assert_eq!(out, SessionCheckOutcome::NoToken);
         assert_eq!(h.tokens.len(), 0);
         assert_eq!(h.logs.entries().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn authenticate_利用中のユーザーだけを通し停止中と削除済みはトークンを消す() {
+        for (state, expected) in [
+            (UserAccountState::Active, true),
+            (UserAccountState::Suspended, false),
+            (UserAccountState::Deleted, false),
+        ] {
+            let h = Harness::new();
+            h.seed_active_user("sub-1", 7);
+            let deps = h.deps();
+            let LoginOutcome::Success { token, .. } = login(&deps, "jwt").await.expect("login")
+            else {
+                panic!("ログインできるはず");
+            };
+            h.users.set_state(UserId(7), state);
+
+            let got = authenticate(&deps, &token).await.expect("authenticate");
+            assert_eq!(got, expected.then_some(Principal::User(UserId(7))), "{state:?}");
+            assert_eq!(h.tokens.len(), usize::from(expected), "{state:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn authenticate_管理者のトークンは_sd24_までは通さず消さない() {
+        let h = Harness::new();
+        let deps = h.deps();
+        let raw = "e".repeat(64);
+        let record = AutoLoginToken::issue(
+            deps.token_hasher.hash(&raw),
+            Principal::Admin(AdminId(9)),
+            deps.clock.now(),
+        );
+        deps.auto_login_tokens.insert(&record).await.expect("insert");
+
+        assert_eq!(authenticate(&deps, &raw).await.expect("authenticate"), None);
+        assert_eq!(h.tokens.len(), 1);
     }
 
     #[tokio::test]
