@@ -415,7 +415,7 @@ fun PostComposerScreen(
                             ) {
                                 if (!media.isVideo) {
                                     KamattaAsyncImage(
-                                        model = media.bytes,
+                                        localBytes = media.bytes,
                                         contentDescription = "選択した写真 ${idx + 1}",
                                         modifier = Modifier
                                             .size(44.dp)

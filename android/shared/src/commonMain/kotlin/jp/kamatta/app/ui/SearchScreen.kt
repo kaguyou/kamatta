@@ -656,10 +656,9 @@ private fun SearchEventCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val coverUrl = resolveMediaUrl(LocalApiBaseUrl.current, event.coverImageUrl)
-            if (coverUrl != null) {
+            if (resolveMediaUrl(LocalApiBaseUrl.current, event.coverImageUrl) != null) {
                 KamattaAsyncImage(
-                    model = coverUrl,
+                    rawUrl = event.coverImageUrl,
                     contentDescription = "${event.eventTitle}のカバー画像",
                     modifier = Modifier
                         .fillMaxWidth()

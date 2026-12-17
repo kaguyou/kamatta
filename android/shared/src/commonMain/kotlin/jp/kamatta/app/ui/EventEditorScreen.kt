@@ -36,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.EventVenueTypeOption
-import jp.kamatta.app.util.resolveMediaUrl
 import kotlinx.coroutines.launch
 
 @Composable
@@ -99,10 +98,9 @@ fun EventEditorScreen(
             // sd09-20〜23: カバー画像(任意。選んだ画像または登録済み画像を枠いっぱいに表示する)
             Label("カバー画像", required = false)
             if (ui.showsCover) {
-                val previewModel: Any? = ui.newCover?.bytes
-                    ?: resolveMediaUrl(LocalApiBaseUrl.current, ui.existingCoverUrl)
                 KamattaAsyncImage(
-                    model = previewModel,
+                    rawUrl = ui.existingCoverUrl,
+                    localBytes = ui.newCover?.bytes,
                     contentDescription = "カバー画像のプレビュー",
                     modifier = Modifier
                         .fillMaxWidth()

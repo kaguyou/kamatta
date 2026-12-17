@@ -8,8 +8,7 @@ package jp.kamatta.app.util
  */
 fun resolveMediaUrl(apiBaseUrl: String, rawUrl: String?): String? {
     val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val lower = trimmed.lowercase()
-    if (lower.startsWith("http://") || lower.startsWith("https://")) {
+    if (isHttpUrl(trimmed)) {
         return trimmed
     }
     if (trimmed.startsWith("//") || hasUriScheme(trimmed)) {
@@ -24,6 +23,28 @@ fun resolveMediaUrl(apiBaseUrl: String, rawUrl: String?): String? {
     } else {
         "$base/$trimmed"
     }
+}
+
+/**
+ * Coil 3 の `memoryCacheKey` に渡すキャッシュキーを返す(ADR-0095)。
+ * - 本番 Supabase Storage などの絶対 URL(`http://`・`https://`)は署名トークンのクエリ(`?token=...`)が応答ごとに変わるため、
+ *   クエリ(`?` 以降)とフラグメント(`#` 以降)を外した URL をキーにして、画面更新後も同一画像のメモリキャッシュを再利用する。
+ * - 開発用ローカルストレージが返す相対 URL(`/dev/media/files/{token}` など)は解決後の URL をそのままキーにする。
+ * - 無効な URL や空文字は `null` を返す。
+ */
+fun mediaMemoryCacheKey(apiBaseUrl: String, rawUrl: String?): String? {
+    val resolved = resolveMediaUrl(apiBaseUrl, rawUrl) ?: return null
+    val trimmed = rawUrl?.trim() ?: return null
+    return if (isHttpUrl(trimmed)) {
+        resolved.substringBefore('?').substringBefore('#')
+    } else {
+        resolved
+    }
+}
+
+private fun isHttpUrl(value: String): Boolean {
+    val lower = value.lowercase()
+    return lower.startsWith("http://") || lower.startsWith("https://")
 }
 
 private fun hasUriScheme(value: String): Boolean {

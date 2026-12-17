@@ -185,6 +185,7 @@ fun ProfileScreen(
                                             displayName = profile.displayName,
                                             size = 68.dp,
                                             fontSize = 24.sp,
+                                            contentDescription = "${profile.displayName.ifEmpty { "ユーザー" }}のアイコン",
                                         )
                                         Spacer(modifier = Modifier.width(14.dp))
                                         Column(modifier = Modifier.weight(1f)) {

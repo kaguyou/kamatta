@@ -162,7 +162,7 @@ fun DmChatScreen(
                                     ) {
                                         if (!item.isVideo) {
                                             KamattaAsyncImage(
-                                                model = item.bytes,
+                                                localBytes = item.bytes,
                                                 contentDescription = "選択した写真 ${idx + 1}",
                                                 modifier = Modifier
                                                     .size(32.dp)

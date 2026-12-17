@@ -44,7 +44,6 @@ import jp.kamatta.app.data.EventDetailDto
 import jp.kamatta.app.data.EventQuestionDto
 import jp.kamatta.app.util.formatJstMonthDayTime
 import jp.kamatta.app.util.formatJstTime
-import jp.kamatta.app.util.resolveMediaUrl
 import kotlinx.coroutines.launch
 
 @Composable
@@ -272,9 +271,8 @@ private fun EventDetailBody(
             }
         }
         if (ev.hasCoverImage) {
-            val coverUrl = resolveMediaUrl(LocalApiBaseUrl.current, ev.coverImageUrl)
             KamattaAsyncImage(
-                model = coverUrl,
+                rawUrl = ev.coverImageUrl,
                 contentDescription = "${ev.title}のカバー画像",
                 modifier = Modifier
                     .fillMaxWidth()

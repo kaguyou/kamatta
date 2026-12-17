@@ -219,6 +219,7 @@ fun ProfileEditScreen(
                         size = 64.dp,
                         fontSize = 22.sp,
                         localBytes = ui.uploadedIcon?.bytes,
+                        contentDescription = "${ui.displayName.ifEmpty { "ユーザー" }}のアイコン",
                     )
                     if (ui.iconStoragePath.isEmpty()) {
                         Text(

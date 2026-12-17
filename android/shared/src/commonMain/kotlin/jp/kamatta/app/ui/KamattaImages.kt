@@ -18,30 +18,64 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
-import coil3.compose.SubcomposeAsyncImage
-import coil3.compose.SubcomposeAsyncImageContent
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import jp.kamatta.app.util.mediaMemoryCacheKey
 import jp.kamatta.app.util.resolveMediaUrl
 
 /** 相対メディア URL(`/dev/media/files/...`)を解決するための API ベース URL。App.kt で提供する。 */
 val LocalApiBaseUrl = compositionLocalOf { "" }
 
 /**
+ * URL またはローカルバイト列から Coil 3 の `ImageRequest` を組み立てる(ADR-0095)。
+ * 本番 Supabase の署名付き絶対 URL はクエリ文字列を外した値を `memoryCacheKey` にして再取得を抑える。
+ */
+@Composable
+private fun rememberMediaImageRequest(
+    rawUrl: String?,
+    localBytes: ByteArray? = null,
+): ImageRequest? {
+    val apiBaseUrl = LocalApiBaseUrl.current
+    val context = LocalPlatformContext.current
+    if (localBytes != null) {
+        return remember(context, localBytes) {
+            ImageRequest.Builder(context)
+                .data(localBytes)
+                .build()
+        }
+    }
+    val resolvedUrl = resolveMediaUrl(apiBaseUrl, rawUrl) ?: return null
+    val cacheKey = mediaMemoryCacheKey(apiBaseUrl, rawUrl)
+    return remember(context, resolvedUrl, cacheKey) {
+        ImageRequest.Builder(context)
+            .data(resolvedUrl)
+            .memoryCacheKey(cacheKey)
+            .build()
+    }
+}
+
+/**
  * ユーザーの丸アイコン。
  * `localBytes` または `iconUrl` があれば実画像を表示し、未設定・読み込み中・取得失敗時は既存の頭文字丸表示を維持する。
+ * 一覧の行では名前の隣と読み上げが重複するため `contentDescription` は既定 `null` とし、プロフィール画面の大きいアイコンのみ指定する。
  */
 @Composable
 fun UserAvatar(
@@ -52,9 +86,10 @@ fun UserAvatar(
     fallbackInitial: String = displayName.take(1).ifEmpty { "?" },
     fontSize: TextUnit = (size.value * 0.38f).sp,
     localBytes: ByteArray? = null,
+    contentDescription: String? = null,
 ) {
-    val apiBaseUrl = LocalApiBaseUrl.current
-    val model: Any? = localBytes ?: resolveMediaUrl(apiBaseUrl, iconUrl)
+    val request = rememberMediaImageRequest(rawUrl = iconUrl, localBytes = localBytes)
+    var loaded by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -63,96 +98,68 @@ fun UserAvatar(
             .background(KamattaColors.Avatar),
         contentAlignment = Alignment.Center,
     ) {
-        if (model == null) {
+        if (request == null || !loaded) {
             Text(
                 text = fallbackInitial,
                 fontSize = fontSize,
                 fontWeight = FontWeight.Bold,
                 color = KamattaColors.OnPrimaryContainer,
             )
-        } else {
-            SubcomposeAsyncImage(
-                model = model,
-                contentDescription = "${displayName.ifEmpty { "ユーザー" }}のアイコン",
+        }
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
+                onState = { state -> loaded = state is AsyncImagePainter.State.Success },
                 modifier = Modifier.fillMaxSize(),
-            ) {
-                val state by painter.state.collectAsState()
-                if (state is AsyncImagePainter.State.Success) {
-                    SubcomposeAsyncImageContent()
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = fallbackInitial,
-                            fontSize = fontSize,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.OnPrimaryContainer,
-                        )
-                    }
-                }
-            }
+            )
         }
     }
 }
 
 /**
  * 読み込み中・失敗時のフォールバックを備えた共通画像表示。
- * `model` には解決済み URL 文字列またはローカル `ByteArray` を渡す。
+ * `rawUrl`(未解決の署名 URL / 相対パス)または `localBytes`(端末から選択直後のバイト列)を渡す。
  */
 @Composable
 fun KamattaAsyncImage(
-    model: Any?,
+    rawUrl: String? = null,
+    localBytes: ByteArray? = null,
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     fallbackText: String? = "画像を読み込めませんでした",
 ) {
-    if (model == null) {
-        Box(
-            modifier = modifier.background(KamattaColors.SurfaceVariant),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (fallbackText != null) {
-                Text(
-                    text = fallbackText,
-                    fontSize = 12.sp,
-                    color = KamattaColors.TextSecondary,
-                    modifier = Modifier.padding(8.dp),
-                )
-            }
-        }
-        return
-    }
-    SubcomposeAsyncImage(
-        model = model,
-        contentDescription = contentDescription,
-        contentScale = contentScale,
+    val request = rememberMediaImageRequest(rawUrl = rawUrl, localBytes = localBytes)
+    val placeholderPainter = remember { ColorPainter(KamattaColors.SurfaceVariant) }
+    var isError by remember { mutableStateOf(false) }
+
+    Box(
         modifier = modifier.background(KamattaColors.SurfaceVariant),
+        contentAlignment = Alignment.Center,
     ) {
-        val state by painter.state.collectAsState()
-        when (state) {
-            is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
-            is AsyncImagePainter.State.Loading -> {
-                Box(modifier = Modifier.fillMaxSize().background(KamattaColors.SurfaceVariant))
-            }
-            else -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().background(KamattaColors.SurfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (fallbackText != null) {
-                        Text(
-                            text = fallbackText,
-                            fontSize = 12.sp,
-                            color = KamattaColors.TextSecondary,
-                            modifier = Modifier.padding(8.dp),
-                        )
-                    }
-                }
-            }
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                placeholder = placeholderPainter,
+                error = placeholderPainter,
+                fallback = placeholderPainter,
+                onLoading = { isError = false },
+                onSuccess = { isError = false },
+                onError = { isError = true },
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if ((request == null || isError) && fallbackText != null) {
+            Text(
+                text = fallbackText,
+                fontSize = 12.sp,
+                color = KamattaColors.TextSecondary,
+                modifier = Modifier.padding(8.dp),
+            )
         }
     }
 }
@@ -168,8 +175,8 @@ fun ProfileHeaderBanner(
     height: Dp = 112.dp,
     localBytes: ByteArray? = null,
 ) {
-    val apiBaseUrl = LocalApiBaseUrl.current
-    val model: Any? = localBytes ?: resolveMediaUrl(apiBaseUrl, headerUrl)
+    val request = rememberMediaImageRequest(rawUrl = headerUrl, localBytes = localBytes)
+    val containerPainter = remember { ColorPainter(KamattaColors.PrimaryContainer) }
 
     Box(
         modifier = modifier
@@ -177,18 +184,16 @@ fun ProfileHeaderBanner(
             .height(height)
             .background(KamattaColors.PrimaryContainer),
     ) {
-        if (model != null) {
-            SubcomposeAsyncImage(
-                model = model,
+        if (request != null) {
+            AsyncImage(
+                model = request,
                 contentDescription = "ヘッダー画像",
+                placeholder = containerPainter,
+                error = containerPainter,
+                fallback = containerPainter,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-            ) {
-                val state by painter.state.collectAsState()
-                if (state is AsyncImagePainter.State.Success) {
-                    SubcomposeAsyncImageContent()
-                }
-            }
+            )
         }
     }
 }
@@ -207,14 +212,14 @@ fun PhotoGrid(
     cornerRadius: Dp = 10.dp,
 ) {
     val apiBaseUrl = LocalApiBaseUrl.current
-    val resolved = photoUrls.mapNotNull { resolveMediaUrl(apiBaseUrl, it) }
-    if (resolved.isEmpty()) return
+    val validUrls = photoUrls.filter { resolveMediaUrl(apiBaseUrl, it) != null }
+    if (validUrls.isEmpty()) return
 
     val shape = RoundedCornerShape(cornerRadius)
-    when (resolved.size) {
+    when (validUrls.size) {
         1 -> {
             KamattaAsyncImage(
-                model = resolved[0],
+                rawUrl = validUrls[0],
                 contentDescription = "添付写真",
                 modifier = modifier
                     .fillMaxWidth()
@@ -227,9 +232,9 @@ fun PhotoGrid(
                 modifier = modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                resolved.forEachIndexed { idx, url ->
+                validUrls.forEachIndexed { idx, url ->
                     KamattaAsyncImage(
-                        model = url,
+                        rawUrl = url,
                         contentDescription = "添付写真 ${idx + 1}",
                         modifier = Modifier
                             .weight(1f)
@@ -244,7 +249,7 @@ fun PhotoGrid(
                 modifier = modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                resolved.chunked(2).forEachIndexed { rowIdx, rowUrls ->
+                validUrls.chunked(2).forEachIndexed { rowIdx, rowUrls ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -252,7 +257,7 @@ fun PhotoGrid(
                         rowUrls.forEachIndexed { colIdx, url ->
                             val index = rowIdx * 2 + colIdx + 1
                             KamattaAsyncImage(
-                                model = url,
+                                rawUrl = url,
                                 contentDescription = "添付写真 $index",
                                 modifier = Modifier
                                     .weight(1f)

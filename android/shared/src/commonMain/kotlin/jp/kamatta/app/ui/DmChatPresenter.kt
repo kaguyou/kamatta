@@ -75,6 +75,21 @@ class DmChatPresenter(
         return (current + incoming.filterNot { it.messageId in existingIds }).sortedBy { it.messageId }
     }
 
+    /**
+     * ポーリング応答の相手情報を反映する。
+     * - 相手が退会済み・送信不可になった場合はアイコンを消す(product-specs/投稿とDM.md)。
+     * - 同じ有効な相手なら前の `iconUrl` を保ち、5 秒ごとのポーリングでアイコンが再取得・ちらつきしないようにする。
+     */
+    private fun mergePolledPartner(current: DmPartner?, incoming: DmPartner): DmPartner {
+        if (incoming.isDeleted || !incoming.canSend) {
+            return incoming.copy(iconUrl = null)
+        }
+        if (current != null && current.userId == incoming.userId && current.iconUrl != null) {
+            return incoming.copy(iconUrl = current.iconUrl)
+        }
+        return incoming
+    }
+
     /** sd18-1〜12: ルームを開き(未作成なら作成し)、メッセージ一覧を取得して既読にする。 */
     suspend fun loadInitial() {
         val token = tokenStorage.load()
@@ -129,7 +144,10 @@ class DmChatPresenter(
                 advanceCursor(res.messages)
                 _state.update { s ->
                     // 自分の送信の応答で表示済みのものは重ねず、メッセージ ID の昇順にそろえる
-                    s.copy(partner = res.partner, messages = mergeById(s.messages, res.messages))
+                    s.copy(
+                        partner = mergePolledPartner(s.partner, res.partner),
+                        messages = mergeById(s.messages, res.messages),
+                    )
                 }
             },
             onFailure = { err ->
