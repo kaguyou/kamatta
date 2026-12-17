@@ -159,6 +159,7 @@ mod tests {
     use super::*;
     use crate::domain::admin::Admin;
     use crate::domain::admin_operation_log::AdminOperationLogEntry;
+    use crate::domain::google_account::GoogleAccountId;
     use crate::domain::permission_request::{ApprovalTx, PermissionRequestItem};
 
     struct FixedClock(DateTime<Utc>);
@@ -178,7 +179,10 @@ mod tests {
         async fn find_status(&self, id: AdminId) -> DomainResult<Option<AdminStatus>> {
             Ok(self.0.lock().expect("lock").get(&id).map(|a| a.admin_status))
         }
-        async fn find_by_google_account(&self, _sub: &str) -> DomainResult<Option<Admin>> {
+        async fn find_by_google_account(
+            &self,
+            _sub: GoogleAccountId,
+        ) -> DomainResult<Option<Admin>> {
             Ok(None)
         }
         async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
@@ -192,7 +196,11 @@ mod tests {
             list.sort_by_key(|a| a.admin_id.0);
             Ok(list)
         }
-        async fn link_google_account(&self, _id: AdminId, _sub: &str) -> DomainResult<()> {
+        async fn link_google_account(
+            &self,
+            _id: AdminId,
+            _sub: GoogleAccountId,
+        ) -> DomainResult<()> {
             Ok(())
         }
         async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
@@ -275,7 +283,7 @@ mod tests {
             AdminId(1),
             Admin {
                 admin_id: AdminId(1),
-                google_account_id: Some("sub-1".into()),
+                google_account_id: Some(GoogleAccountId(101)),
                 admin_email: "dev-admin@g.neec.ac.jp".into(),
                 admin_name: "管理者1".into(),
                 image_url: None,
@@ -288,7 +296,7 @@ mod tests {
             AdminId(2),
             Admin {
                 admin_id: AdminId(2),
-                google_account_id: Some("sub-2".into()),
+                google_account_id: Some(GoogleAccountId(102)),
                 admin_email: "dev-admin2@g.neec.ac.jp".into(),
                 admin_name: "管理者2".into(),
                 image_url: None,

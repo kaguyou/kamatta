@@ -21,7 +21,7 @@ use kamatta_backend::domain::facility::{
     BuildingId, CongestionLevel, CongestionStatusRepo, FacilityEventRepo, FacilityId, FacilityRepo,
     FacilityUsePlanId, FacilityUsePlanRepo, NewFacilityUsePlan,
 };
-use kamatta_backend::domain::google_account::{GoogleAccountRepo, UserStatus};
+use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
 use kamatta_backend::domain::user::{UserAccountState, UserId, UserRepo};
 use kamatta_backend::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
 use kamatta_backend::entry::{app_router, build_app_state, build_auth_deps, router_with_deps};
@@ -91,7 +91,7 @@ async fn pg_google_accounts_と_pg_users_は最新世代と停止と削除を正
     let now = fixed_time();
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
          VALUES ('sub-multi', 'multi@g.neec.ac.jp', 1),
                 ('sub-susp', 'susp@g.neec.ac.jp', 1)",
     )
@@ -101,7 +101,7 @@ async fn pg_google_accounts_と_pg_users_は最新世代と停止と削除を正
     sqlx::query(
         "UPDATE google_accounts
             SET user_status = 2, suspend_reason = '規約違反', suspended_at = $1
-          WHERE google_account_id = 'sub-susp'",
+          WHERE google_sub = 'sub-susp'",
     )
     .bind(now)
     .execute(&pool)
@@ -111,7 +111,7 @@ async fn pg_google_accounts_と_pg_users_は最新世代と停止と削除を正
     // sub-multi: 世代 1(削除済み) と 世代 2(利用中)
     let (u1_id,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
-         VALUES ('sub-multi', 1, 1, 'a024c0001', true, $1, true, $1)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-multi'), 1, 1, 'a024c0001', true, $1, true, $1)
          RETURNING user_id",
     )
     .bind(now)
@@ -120,7 +120,7 @@ async fn pg_google_accounts_と_pg_users_は最新世代と停止と削除を正
     .expect("insert gen 1");
     let (u2_id,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-multi', 2, 1, 'a024c0001', true, $1)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-multi'), 2, 1, 'a024c0001', true, $1)
          RETURNING user_id",
     )
     .bind(now)
@@ -131,7 +131,7 @@ async fn pg_google_accounts_と_pg_users_は最新世代と停止と削除を正
     // sub-susp: 世代 1(論理削除済みだが Googleアカウント が停止中 → Suspended が優先: ADR-0050)
     let (u_susp_id,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
-         VALUES ('sub-susp', 1, 1, 'a024c0002', true, $1, true, $1)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-susp'), 1, 1, 'a024c0002', true, $1, true, $1)
          RETURNING user_id",
     )
     .bind(now)
@@ -140,12 +140,24 @@ async fn pg_google_accounts_と_pg_users_は最新世代と停止と削除を正
     .expect("insert susp user");
 
     let g_repo = PgGoogleAccountRepo::new(pool.clone());
-    assert!(g_repo.find_by_id("missing").await.expect("find").is_none());
-    let g_multi = g_repo.find_by_id("sub-multi").await.expect("find").expect("exists");
+    assert!(g_repo.find_by_sub("missing").await.expect("find").is_none());
+    let g_multi = g_repo.find_by_sub("sub-multi").await.expect("find").expect("exists");
     assert_eq!(g_multi.google_email, "multi@g.neec.ac.jp");
     assert_eq!(g_multi.user_status, UserStatus::Active);
-    let g_susp = g_repo.find_by_id("sub-susp").await.expect("find").expect("exists");
+    let g_susp = g_repo.find_by_sub("sub-susp").await.expect("find").expect("exists");
     assert_eq!(g_susp.user_status, UserStatus::Suspended);
+    // GoogleアカウントID(自前の番号)でも同じ行が取れる(ADR-0087)
+    let by_id = g_repo.find_by_id(g_multi.google_account_id).await.expect("find").expect("exists");
+    assert_eq!(by_id, g_multi);
+    // 登録は付いた番号を返し、同じ Google識別子 なら行を増やさずに同じ番号を返す
+    let new_id = g_repo.insert("sub-new", "new@g.neec.ac.jp").await.expect("insert");
+    let again = g_repo.insert_if_absent("sub-new", "other@g.neec.ac.jp").await.expect("again");
+    assert_eq!(again, new_id);
+    let g_new = g_repo.find_by_id(new_id).await.expect("find").expect("exists");
+    assert_eq!(
+        (g_new.google_sub.as_str(), g_new.google_email.as_str()),
+        ("sub-new", "new@g.neec.ac.jp")
+    );
 
     let u_repo = PgUserRepo::new(pool);
     assert_eq!(
@@ -162,14 +174,20 @@ async fn pg_google_accounts_と_pg_users_は最新世代と停止と削除を正
     );
     assert_eq!(u_repo.find_state(UserId(999_999)).await.expect("state"), None);
 
-    let latest =
-        u_repo.find_latest_by_google_account("sub-multi").await.expect("latest").expect("exists");
+    let latest = u_repo
+        .find_latest_by_google_account(g_multi.google_account_id)
+        .await
+        .expect("latest")
+        .expect("exists");
     assert_eq!(latest.user_id, UserId(u2_id));
     assert_eq!(latest.generation, 2);
     assert_eq!(latest.state, UserAccountState::Active);
 
-    let latest_susp =
-        u_repo.find_latest_by_google_account("sub-susp").await.expect("latest").expect("exists");
+    let latest_susp = u_repo
+        .find_latest_by_google_account(g_susp.google_account_id)
+        .await
+        .expect("latest")
+        .expect("exists");
     assert_eq!(latest_susp.state, UserAccountState::Suspended);
 }
 
@@ -181,7 +199,7 @@ async fn pg_auto_login_tokens_はユーザーと管理者のハッシュ登録�
     let now = fixed_time();
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email)
+        "INSERT INTO google_accounts (google_sub, google_email)
          VALUES ('sub-t', 't@g.neec.ac.jp')",
     )
     .execute(&pool)
@@ -189,7 +207,7 @@ async fn pg_auto_login_tokens_はユーザーと管理者のハッシュ登録�
     .expect("google");
     let (user_id,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at)
-         VALUES ('sub-t', 1, 1, true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-t'), 1, 1, true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -197,7 +215,7 @@ async fn pg_auto_login_tokens_はユーザーと管理者のハッシュ登録�
     .expect("user");
     let (admin_id,): (i64,) = sqlx::query_as(
         "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
-         VALUES ('sub-t', 'admin@g.neec.ac.jp', '管理者', 1, $1) RETURNING admin_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-t'), 'admin@g.neec.ac.jp', '管理者', 1, $1) RETURNING admin_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -237,7 +255,7 @@ async fn pg_user_operation_logs_はログインと自動ログインを記録で
     let now = fixed_time();
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email)
+        "INSERT INTO google_accounts (google_sub, google_email)
          VALUES ('sub-log', 'log@g.neec.ac.jp')",
     )
     .execute(&pool)
@@ -245,7 +263,7 @@ async fn pg_user_operation_logs_はログインと自動ログインを記録で
     .expect("google");
     let (user_id,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at)
-         VALUES ('sub-log', 1, 2, true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-log'), 1, 2, true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -282,7 +300,7 @@ async fn 本物のdbを通してloginからsessionと停止による失効まで
     let now = fixed_time();
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email)
+        "INSERT INTO google_accounts (google_sub, google_email)
          VALUES ('sub-e2e', 'a024c0099@g.neec.ac.jp')",
     )
     .execute(&pool)
@@ -290,7 +308,7 @@ async fn 本物のdbを通してloginからsessionと停止による失効まで
     .expect("google");
     let (user_id,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-e2e', 1, 1, 'a024c0099', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-e2e'), 1, 1, 'a024c0099', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -350,7 +368,7 @@ async fn 本物のdbを通してloginからsessionと停止による失効まで
     sqlx::query(
         "UPDATE google_accounts
             SET user_status = 2, suspend_reason = '停止テスト', suspended_at = $1
-          WHERE google_account_id = 'sub-e2e'",
+          WHERE google_sub = 'sub-e2e'",
     )
     .bind(now)
     .execute(&pool)
@@ -548,7 +566,7 @@ async fn アカウント削除の論理削除と中止通知と件数減算お�
 
     // ユーザー 3 人: 対象(u1)、相手(u2: 利用中)、削除済み相手(u3: 削除中なので中止通知を受けない)
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email)
+        "INSERT INTO google_accounts (google_sub, google_email)
          VALUES ('g1', 'a024c0001@g.neec.ac.jp'),
                 ('g2', 'a024c0002@g.neec.ac.jp'),
                 ('g3', 'a024c0003@g.neec.ac.jp')",
@@ -558,7 +576,7 @@ async fn アカウント削除の論理削除と中止通知と件数減算お�
     .expect("ga");
     let (u1,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('g1', 1, 1, 'a024c0001', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'g1'), 1, 1, 'a024c0001', true, $1) RETURNING user_id",
     )
     .bind(base - TimeDelta::days(10))
     .fetch_one(&pool)
@@ -566,7 +584,7 @@ async fn アカウント削除の論理削除と中止通知と件数減算お�
     .expect("u1");
     let (u2,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('g2', 1, 1, 'a024c0002', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'g2'), 1, 1, 'a024c0002', true, $1) RETURNING user_id",
     )
     .bind(base - TimeDelta::days(10))
     .fetch_one(&pool)
@@ -574,7 +592,7 @@ async fn アカウント削除の論理削除と中止通知と件数減算お�
     .expect("u2");
     let (u3,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
-         VALUES ('g3', 1, 1, 'a024c0003', true, $1, true, $2) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'g3'), 1, 1, 'a024c0003', true, $1, true, $2) RETURNING user_id",
     )
     .bind(base - TimeDelta::days(10))
     .bind(earlier_deleted)
@@ -826,7 +844,7 @@ async fn アカウント削除の論理削除と中止通知と件数減算お�
 
 /// 削除・復活のテスト用に、Googleアカウント・世代 1 のユーザー・プロフィールを作る。
 async fn insert_user_with_profile(pool: &PgPool, ga: &str, created_at: DateTime<Utc>) -> i64 {
-    sqlx::query("INSERT INTO google_accounts (google_account_id, google_email) VALUES ($1, $2)")
+    sqlx::query("INSERT INTO google_accounts (google_sub, google_email) VALUES ($1, $2)")
         .bind(ga)
         .bind(format!("{ga}@g.neec.ac.jp"))
         .execute(pool)
@@ -834,7 +852,7 @@ async fn insert_user_with_profile(pool: &PgPool, ga: &str, created_at: DateTime<
         .expect("ga");
     let (uid,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at)
-         VALUES ($1, 1, 2, true, $2) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 2, true, $2) RETURNING user_id",
     )
     .bind(ga)
     .bind(created_at)
@@ -865,14 +883,17 @@ async fn 登録はユーザーとプロフィールを1つのトランザクシ�
     let now = fixed_time();
     let repo = PgAccountLifecycleRepo::new(pool.clone());
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email)
+        "INSERT INTO google_accounts (google_sub, google_email)
          VALUES ('g-ok', 'a024c0001@g.neec.ac.jp'), ('g-ng', 'a024c0002@g.neec.ac.jp')",
     )
     .execute(&pool)
     .await
     .expect("ga");
-    let new_user = |ga: &str, num: &str| NewUser {
-        google_account_id: ga.into(),
+    let google_accounts = PgGoogleAccountRepo::new(pool.clone());
+    let ga_ok = google_accounts.find_by_sub("g-ok").await.expect("ga").expect("exists");
+    let ga_ng = google_accounts.find_by_sub("g-ng").await.expect("ga").expect("exists");
+    let new_user = |ga: &GoogleAccount, num: &str| NewUser {
+        google_account_id: ga.google_account_id,
         generation: 1,
         user_type: UserType::Student,
         student_number: Some(num.into()),
@@ -883,14 +904,15 @@ async fn 登録はユーザーとプロフィールを1つのトランザクシ�
     // 1. 失敗: 存在しない学科 ID でプロフィールの INSERT が外部キー違反になる → ユーザーの行も残らない
     let res = repo
         .create_user_with_profile(
-            &new_user("g-ng", "a024c0002"),
+            &new_user(&ga_ng, "a024c0002"),
             "失敗する人",
             Some(DepartmentId(999_999)),
         )
         .await;
     assert!(matches!(res, Err(DomainError::Internal(_))), "外部キー違反はエラー: {res:?}");
     let (users_ng,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM users WHERE google_account_id = 'g-ng'")
+        sqlx::query_as("SELECT count(*) FROM users WHERE google_account_id = $1")
+            .bind(ga_ng.google_account_id.0)
             .fetch_one(&pool)
             .await
             .expect("count");
@@ -900,7 +922,7 @@ async fn 登録はユーザーとプロフィールを1つのトランザクシ�
 
     // 2. 成功: ユーザーとプロフィールが両方できる
     let uid = repo
-        .create_user_with_profile(&new_user("g-ok", "a024c0001"), "山田 花子", None)
+        .create_user_with_profile(&new_user(&ga_ok, "a024c0001"), "山田 花子", None)
         .await
         .expect("create");
     let (name,): (String,) = sqlx::query_as("SELECT display_name FROM profiles WHERE user_id = $1")
@@ -911,7 +933,7 @@ async fn 登録はユーザーとプロフィールを1つのトランザクシ�
     assert_eq!(name, "山田 花子");
 
     // 3. 同じ Googleアカウント・世代の 2 回目は Conflict(409)で、プロフィールも増えない
-    let dup = repo.create_user_with_profile(&new_user("g-ok", "a024c0001"), "二重", None).await;
+    let dup = repo.create_user_with_profile(&new_user(&ga_ok, "a024c0001"), "二重", None).await;
     assert!(matches!(dup, Err(DomainError::Conflict(_))), "重複は Conflict: {dup:?}");
     let (profiles_all,): (i64,) =
         sqlx::query_as("SELECT count(*) FROM profiles").fetch_one(&pool).await.expect("count");
@@ -1108,7 +1130,7 @@ async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し�
     let now = fixed_time();
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status, suspend_reason, suspended_at)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
          VALUES ('sub-s1', 's1@g.neec.ac.jp', 2, '規約違反', $1),
                 ('sub-ok', 'ok@g.neec.ac.jp', 1, NULL, NULL)",
     )
@@ -1120,7 +1142,7 @@ async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し�
     // sub-s1 に 2 世代(世代 1 は削除済み、世代 2 が最新)
     let (u1,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
-         VALUES ('sub-s1', 1, 1, 'a024c0010', true, $1, true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-s1'), 1, 1, 'a024c0010', true, $1, true, $1) RETURNING user_id",
     )
     .bind(now - TimeDelta::days(5))
     .fetch_one(&pool)
@@ -1128,7 +1150,7 @@ async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し�
     .expect("u1");
     let (u2,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-s1', 2, 1, 'a024c0010', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-s1'), 2, 1, 'a024c0010', true, $1) RETURNING user_id",
     )
     .bind(now - TimeDelta::days(1))
     .fetch_one(&pool)
@@ -1157,7 +1179,7 @@ async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し�
     assert!(repo.list_suspended().await.expect("list").is_empty());
 
     let (st, reason, at): (i32, Option<String>, Option<DateTime<Utc>>) = sqlx::query_as(
-        "SELECT user_status, suspend_reason, suspended_at FROM google_accounts WHERE google_account_id = 'sub-s1'",
+        "SELECT user_status, suspend_reason, suspended_at FROM google_accounts WHERE google_sub = 'sub-s1'",
     )
     .fetch_one(&pool)
     .await
@@ -1310,7 +1332,7 @@ async fn 本物のdbでユーザー側停止中の管理者がログインから
 
     // ユーザー側が利用停止中(user_status = 2)の Googleアカウント と、未紐づけの利用中管理者
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status, suspend_reason, suspended_at)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
          VALUES ('sub-dual', 'dev-admin@g.neec.ac.jp', 2, 'SNS側で停止', $1)",
     )
     .bind(now)
@@ -1453,7 +1475,7 @@ async fn 本物のdbで公開範囲の強制とコメント引き継ぎと共有
     //  d: 教職員(すべて見られる、bell ON だが種別 5 をオフにしているので通知は来ない)
     //  e: 学科 Design の学生だが削除済み(bell ON でも通知は来ない)
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email)
+        "INSERT INTO google_accounts (google_sub, google_email)
          VALUES ('ga-a', 'a024c0001@g.neec.ac.jp'),
                 ('ga-b', 'a024c0002@g.neec.ac.jp'),
                 ('ga-c', 'a024c0003@g.neec.ac.jp'),
@@ -1470,7 +1492,7 @@ async fn 本物のdbで公開範囲の強制とコメント引き継ぎと共有
             let deleted_at = deleted.then_some(now);
             let (uid,): (i64,) = sqlx::query_as(
                 "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
-                 VALUES ($1, 1, $2, $3, true, $4, $5, $6) RETURNING user_id",
+                 VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, $2, $3, true, $4, $5, $6) RETURNING user_id",
             )
             .bind(ga)
             .bind(utype)
@@ -1692,7 +1714,7 @@ async fn 本物のdbで下書き公開と編集済み表示とリアクション
     .expect("dept1");
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email)
+        "INSERT INTO google_accounts (google_sub, google_email)
          VALUES ('ga-p1', 'a024c0010@g.neec.ac.jp'), ('ga-p2', 'a024c0011@g.neec.ac.jp')",
     )
     .execute(&pool)
@@ -1700,7 +1722,7 @@ async fn 本物のdbで下書き公開と編集済み表示とリアクション
     .expect("ga");
     let (u1,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ga-p1', 1, 1, 'a024c0010', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ga-p1'), 1, 1, 'a024c0010', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -1708,7 +1730,7 @@ async fn 本物のdbで下書き公開と編集済み表示とリアクション
     .expect("u1");
     let (u2,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ga-p2', 1, 1, 'a024c0011', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ga-p2'), 1, 1, 'a024c0011', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -1995,7 +2017,7 @@ async fn pg_posts_同じ人のいいねと共有が同時に2回来ても件数�
     let now = fixed_time();
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email)
+        "INSERT INTO google_accounts (google_sub, google_email)
          VALUES ('ga-r1', 'a024c0020@g.neec.ac.jp'), ('ga-r2', 'a024c0021@g.neec.ac.jp')",
     )
     .execute(&pool)
@@ -2003,7 +2025,7 @@ async fn pg_posts_同じ人のいいねと共有が同時に2回来ても件数�
     .expect("ga");
     let (author,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ga-r1', 1, 1, 'a024c0020', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ga-r1'), 1, 1, 'a024c0020', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2011,7 +2033,7 @@ async fn pg_posts_同じ人のいいねと共有が同時に2回来ても件数�
     .expect("author");
     let (reactor,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ga-r2', 1, 1, 'a024c0021', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ga-r2'), 1, 1, 'a024c0021', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2120,7 +2142,7 @@ async fn pg_facilities_系リポジトリが混雑度15分集計と選び直し�
     .expect("dept_design");
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
          VALUES ('sub-f1', 'a024c0001@g.neec.ac.jp', 1),
                 ('sub-f2', 'a024c0002@g.neec.ac.jp', 1)",
     )
@@ -2129,7 +2151,7 @@ async fn pg_facilities_系リポジトリが混雑度15分集計と選び直し�
     .expect("gacc");
     let (u1,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-f1', 1, 1, 'a024c0001', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-f1'), 1, 1, 'a024c0001', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2137,7 +2159,7 @@ async fn pg_facilities_系リポジトリが混雑度15分集計と選び直し�
     .expect("u1");
     let (u2,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-f2', 1, 1, 'a024c0002', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-f2'), 1, 1, 'a024c0002', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2409,7 +2431,7 @@ async fn 実db経由でsd13_sd14_sd37のルータが一貫して動く() {
 
     // ユーザー・管理者・トークンと建物/施設を投入
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
          VALUES ('sub-e2e-u', 'a024c0100@g.neec.ac.jp', 1),
                 ('sub-e2e-a', 'dev-admin@g.neec.ac.jp', 1)",
     )
@@ -2418,7 +2440,7 @@ async fn 実db経由でsd13_sd14_sd37のルータが一貫して動く() {
     .expect("gacc");
     let (uid,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-e2e-u', 1, 1, 'a024c0100', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-e2e-u'), 1, 1, 'a024c0100', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2431,7 +2453,7 @@ async fn 実db経由でsd13_sd14_sd37のルータが一貫して動く() {
         .expect("profile");
     let (aid,): (i64,) = sqlx::query_as(
         "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
-         VALUES ('sub-e2e-a', 'dev-admin@g.neec.ac.jp', '管理者E2E', 1, $1) RETURNING admin_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-e2e-a'), 'dev-admin@g.neec.ac.jp', '管理者E2E', 1, $1) RETURNING admin_id",
     )
     .bind(now)
     .fetch_one(&pool)

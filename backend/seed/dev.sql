@@ -16,18 +16,21 @@ VALUES
 ON CONFLICT (admin_email) DO NOTHING;
 
 -- 停止済みアカウント画面(sd32)の動作確認用サンプルユーザー 1 名
-INSERT INTO google_accounts (google_account_id, google_email, user_status, suspend_reason, suspended_at)
+INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
 VALUES ('dev-suspended-user-1', 'a024c9999@g.neec.ac.jp', 2, '開発用テスト: 規約違反', NOW())
-ON CONFLICT (google_account_id) DO NOTHING;
+ON CONFLICT (google_sub) DO NOTHING;
 
 INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-VALUES ('dev-suspended-user-1', 1, 1, 'a024c9999', true, NOW())
+SELECT google_account_id, 1, 1, 'a024c9999', true, NOW()
+  FROM google_accounts
+ WHERE google_sub = 'dev-suspended-user-1'
 ON CONFLICT (google_account_id, generation) DO NOTHING;
 
 INSERT INTO profiles (user_id, display_name)
 SELECT u.user_id, '停止テスト学生'
   FROM users u
- WHERE u.google_account_id = 'dev-suspended-user-1'
+  JOIN google_accounts g ON g.google_account_id = u.google_account_id
+ WHERE g.google_sub = 'dev-suspended-user-1'
    AND u.generation = 1
 ON CONFLICT (user_id) DO NOTHING;
 

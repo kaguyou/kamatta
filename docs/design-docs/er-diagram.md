@@ -21,6 +21,7 @@
 2026-12-17 に、ほかから分かる列・使い道の無い列(サークル・部活・プロフィールの削除フラグと削除日時・通知種別設定のオン・承認数)を消し、公開フラグを下書きフラグに変え、アンケート投票の主キーを ユーザーID + 投稿ID にした(ADR-0052)。
 同じ日に、通報理由の番号(1〜7)を決め、「その他」なら詳細を必須にした(product-specs/通報.md。列は変えない)。
 同じ日に、再参加のときの扱い(参加申請日時を新しくし、削除フラグを外す)を決め、イベント参加にも削除フラグと削除日時の CHECK を付けた(列は変えない)。
+同じ日に、`Googleアカウント` の主キーを Google の sub から自前の番号に変え、sub は Google識別子 として別の列にした(ADR-0087。`ユーザー`・`管理者` の外部キーも番号になる)。
 実装のテーブル定義(`backend/migrations/`、#28)はこの図から作る。表を変えるときは、先にこの文書と詳細クラス図(`classdiag/entities.puml`)を直す。
 
 ## この版で入れた決定
@@ -54,6 +55,7 @@
 | ADR-0048 物理名を論理名に合わせる | `name` → `building_name`・`facility_name` など、`status` → `user_status`・`participation_status` など、32 列の物理名に表の名前を付けた。一覧は ADR-0048 |
 | ADR-0047 どちらか片方を指す表を分ける | `いいね` → `投稿いいね`・`イベントいいね`、`共有` → `投稿共有`・`イベント共有`、`公開先` → `投稿公開先`・`イベント公開先`、`写真・動画` → `投稿の写真・動画`・`ダイレクトメッセージの写真・動画`。いいねID・共有ID・公開先ID・ファイルID をなくし、親のキーを使った複合キーにした。「どちらか片方」の CHECK はなくなった |
 | 施設の意味(product-specs/施設.md、#113、先生のレビュー) | 名前は変えず、`施設` の表に「部屋・屋外の場所・共有施設を入れる、建物 → 階 → 施設 の順」という説明を足した。列は変えない |
+| ADR-0087 Googleアカウントの主キー | `Googleアカウント` の GoogleアカウントID を自前の番号(自動採番)にし、Google の sub は Google識別子(重複禁止)を足して入れる。`ユーザー`・`管理者` の GoogleアカウントID も番号になる |
 | ADR-0053 通報は 6 表のまま | 表・列は変えない。共通の `通報` と対象ごとの 5 表に分ける理由を ADR に書いた(#115) |
 | ADR-0052 使わない列をなくす | `プロフィール` の サークル・部活・削除フラグ・削除日時、`通知種別設定` の オン、`管理操作権限申請` の 承認数 を削除。`投稿` の 公開フラグ を 下書きフラグ に変えた(真偽は逆)。`アンケート投票` の主キーから 選択肢表示順 を外した(1 人 1 票) |
 | ADR-0050 利用停止を人に持たせる | `ユーザー` の ユーザー状態・停止理由・停止日時 を `Googleアカウント` に移した。停止は人(Googleアカウント)への処分で、アカウントを削除して作り直しても(次の世代でも)続く。削除フラグ・削除日時 は世代ごとのことなので `ユーザー` に残す |
@@ -71,7 +73,8 @@
 ```mermaid
 erDiagram
     google_accounts["Googleアカウント"] {
-        VARCHAR(255) google_account_id PK "GoogleアカウントID"
+        INT google_account_id PK "GoogleアカウントID"
+        VARCHAR(255) google_sub "Google識別子"
         VARCHAR(255) google_email "Googleメールアドレス"
         INT user_status "ユーザー状態"
         VARCHAR(500) suspend_reason "停止理由"
@@ -79,7 +82,7 @@ erDiagram
     }
     users["ユーザー"] {
         INT user_id PK "ユーザーID"
-        VARCHAR(255) google_account_id FK "GoogleアカウントID"
+        INT google_account_id FK "GoogleアカウントID"
         INT generation "世代番号"
         INT user_type "区分"
         VARCHAR(20) student_number "学籍番号"
@@ -90,7 +93,7 @@ erDiagram
     }
     admins["管理者"] {
         INT admin_id PK "管理者ID"
-        VARCHAR(255) google_account_id FK "GoogleアカウントID"
+        INT google_account_id FK "GoogleアカウントID"
         VARCHAR(255) admin_email "管理者メールアドレス"
         VARCHAR(100) admin_name "名前"
         VARCHAR(500) image_url "画像アドレス"
@@ -534,9 +537,11 @@ erDiagram
 ### Googleアカウント(`google_accounts`)
 人(学校の Google アカウント)1 人に 1 行。ユーザーの利用停止はここに持つ(ADR-0050)。停止は人への処分なので、アカウントを削除して作り直しても(ユーザーが次の世代になっても)続く。
 ユーザー状態は **ユーザーとしての** 状態で、管理者としての状態は `管理者.管理者状態` に別に持つ(SNS で停止された先生も、管理画面には入れる)。
+GoogleアカウントID は自前の番号。Google が人ごとに付ける変わらない値(ID トークンの sub)は Google識別子 に入れ、ログインのときはこれで探す(ADR-0087)。
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
-| GoogleアカウントID | `google_account_id` | VARCHAR(255) | 不可 | PK |
+| GoogleアカウントID | `google_account_id` | INT | 不可 | PK |
+| Google識別子 | `google_sub` | VARCHAR(255) | 不可 |  |
 | Googleメールアドレス | `google_email` | VARCHAR(255) | 不可 |  |
 | ユーザー状態 | `user_status` | INT | 不可 |  |
 | 停止理由 | `suspend_reason` | VARCHAR(500) | 可 |  |
@@ -546,7 +551,7 @@ erDiagram
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | ユーザーID | `user_id` | INT | 不可 | PK |
-| GoogleアカウントID | `google_account_id` | VARCHAR(255) | 不可 | FK→Googleアカウント |
+| GoogleアカウントID | `google_account_id` | INT | 不可 | FK→Googleアカウント |
 | 世代番号 | `generation` | INT | 不可 |  |
 | 区分 | `user_type` | INT | 不可 |  |
 | 学籍番号 | `student_number` | VARCHAR(20) | 可 |  |
@@ -560,7 +565,7 @@ erDiagram
 | 論理名 | 物理名 | 型 | NULL | キー |
 |---|---|---|---|---|
 | 管理者ID | `admin_id` | INT | 不可 | PK |
-| GoogleアカウントID | `google_account_id` | VARCHAR(255) | 可 | FK→Googleアカウント |
+| GoogleアカウントID | `google_account_id` | INT | 可 | FK→Googleアカウント |
 | 管理者メールアドレス | `admin_email` | VARCHAR(255) | 不可 |  |
 | 名前 | `admin_name` | VARCHAR(100) | 不可 |  |
 | 画像アドレス | `image_url` | VARCHAR(500) | 可 |  |
@@ -985,6 +990,7 @@ erDiagram
 ## 重複禁止(代替キー)
 | 表 | 制約名 | 列 |
 |---|---|---|
+| Googleアカウント | `ak_google_accounts_sub` | Google識別子 |
 | ユーザー | `ak_users_google_account_generation` | GoogleアカウントID・世代番号 |
 | アンケート投票 | (主キー) | ユーザーID・投稿ID |
 | 通知種別設定 | (主キー) | ユーザーID・通知種別 |

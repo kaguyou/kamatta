@@ -26,10 +26,16 @@ impl TryFrom<i32> for UserStatus {
     }
 }
 
+/// GoogleアカウントID(`google_accounts` の主キー。自前の番号で、Google の sub ではない: ADR-0087)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GoogleAccountId(pub i64);
+
 /// Googleアカウント(`google_accounts` 表)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoogleAccount {
-    pub google_account_id: String,
+    pub google_account_id: GoogleAccountId,
+    /// Google識別子(ID トークンの sub)
+    pub google_sub: String,
     pub google_email: String,
     pub user_status: UserStatus,
 }
@@ -37,19 +43,26 @@ pub struct GoogleAccount {
 /// GoogleアカウントDM。
 #[async_trait]
 pub trait GoogleAccountRepo: Send + Sync {
-    /// sd01-22・sd02-8・sd23-9・sd24-13: Googleアカウントを取得する(GoogleアカウントID)。
-    async fn find_by_id(&self, google_account_id: &str) -> DomainResult<Option<GoogleAccount>>;
+    /// sd23-9: Googleアカウントを取得する(GoogleアカウントID)。
+    async fn find_by_id(
+        &self,
+        google_account_id: GoogleAccountId,
+    ) -> DomainResult<Option<GoogleAccount>>;
 
-    /// sd02-15: Googleアカウントを登録する(GoogleアカウントID・メールアドレス)。
+    /// sd01-22・sd02-8・sd24-13: Googleアカウントを取得する(Google識別子)。
+    /// 図の引数は「GoogleアカウントID」だが、ログインの時点で分かるのは ID トークンの sub なので、それで探す(ADR-0087)。
+    async fn find_by_sub(&self, google_sub: &str) -> DomainResult<Option<GoogleAccount>>;
+
+    /// sd02-15: Googleアカウントを登録する(Google識別子・メールアドレス)。付いた GoogleアカウントID を返す。
     /// 既定の利用状態は 1(利用中)。
-    async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()>;
+    async fn insert(&self, google_sub: &str, google_email: &str) -> DomainResult<GoogleAccountId>;
 
-    /// sd24-16: Googleアカウントを登録する(すでにあれば何もしない)。
+    /// sd24-16: Googleアカウントを登録する(すでにあれば何もせず、その GoogleアカウントID を返す)。
     async fn insert_if_absent(
         &self,
-        google_account_id: &str,
+        google_sub: &str,
         google_email: &str,
-    ) -> DomainResult<()>;
+    ) -> DomainResult<GoogleAccountId>;
 }
 
 #[cfg(test)]

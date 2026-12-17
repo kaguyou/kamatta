@@ -17,11 +17,16 @@
 
 | No. | 列名 | 物理名 | データ型 | 必須 | キー | 初期値 | 参照先 | 備考 |
 |---:|---|---|---|:-:|:-:|---|---|---|
-| 1 | GoogleアカウントID | `google_account_id` | VARCHAR(255) | ○ | PK |  |  |  |
-| 2 | Googleメールアドレス | `google_email` | VARCHAR(255) | ○ |  |  |  |  |
-| 3 | ユーザー状態 | `user_status` | INTEGER | ○ |  | 1 |  | 1=利用中、2=利用停止中(削除は ユーザー の削除フラグで持つ) |
-| 4 | 停止理由 | `suspend_reason` | VARCHAR(500) |  |  |  |  |  |
-| 5 | 停止日時 | `suspended_at` | TIMESTAMPTZ |  |  |  |  |  |
+| 1 | GoogleアカウントID | `google_account_id` | BIGINT | ○ | PK | 自動採番 |  |  |
+| 2 | Google識別子 | `google_sub` | VARCHAR(255) | ○ |  |  |  |  |
+| 3 | Googleメールアドレス | `google_email` | VARCHAR(255) | ○ |  |  |  |  |
+| 4 | ユーザー状態 | `user_status` | INTEGER | ○ |  | 1 |  | 1=利用中、2=利用停止中(削除は ユーザー の削除フラグで持つ) |
+| 5 | 停止理由 | `suspend_reason` | VARCHAR(500) |  |  |  |  |  |
+| 6 | 停止日時 | `suspended_at` | TIMESTAMPTZ |  |  |  |  |  |
+
+**重複禁止(主キーのほか)**
+
+- Google識別子(`ak_google_accounts_sub`)
 
 **列どうしの決まり**
 
@@ -40,7 +45,7 @@
 | No. | 列名 | 物理名 | データ型 | 必須 | キー | 初期値 | 参照先 | 備考 |
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | ユーザーID | `user_id` | BIGINT | ○ | PK | 自動採番 |  |  |
-| 2 | GoogleアカウントID | `google_account_id` | VARCHAR(255) | ○ | FK |  | [Googleアカウント](#google_accounts).GoogleアカウントID |  |
+| 2 | GoogleアカウントID | `google_account_id` | BIGINT | ○ | FK |  | [Googleアカウント](#google_accounts).GoogleアカウントID |  |
 | 3 | 世代番号 | `generation` | INTEGER | ○ |  |  |  |  |
 | 4 | 区分 | `user_type` | INTEGER | ○ |  |  |  | 1=学生、2=教職員 |
 | 5 | 学籍番号 | `student_number` | VARCHAR(20) |  |  |  |  |  |
@@ -148,7 +153,7 @@
 | No. | 列名 | 物理名 | データ型 | 必須 | キー | 初期値 | 参照先 | 備考 |
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | 管理者ID | `admin_id` | BIGINT | ○ | PK | 自動採番 |  |  |
-| 2 | GoogleアカウントID | `google_account_id` | VARCHAR(255) |  | FK |  | [Googleアカウント](#google_accounts).GoogleアカウントID |  |
+| 2 | GoogleアカウントID | `google_account_id` | BIGINT |  | FK |  | [Googleアカウント](#google_accounts).GoogleアカウントID |  |
 | 3 | 管理者メールアドレス | `admin_email` | VARCHAR(255) | ○ |  |  |  |  |
 | 4 | 名前 | `admin_name` | VARCHAR(100) | ○ |  |  |  |  |
 | 5 | 画像アドレス | `image_url` | VARCHAR(500) |  |  |  |  |  |

@@ -13,7 +13,7 @@ use crate::domain::auto_login_token::{
 use crate::domain::clock::Clock;
 use crate::domain::department::DepartmentRepo;
 use crate::domain::error::{DomainError, DomainResult};
-use crate::domain::google_account::{GoogleAccountRepo, UserStatus};
+use crate::domain::google_account::{GoogleAccountId, GoogleAccountRepo, UserStatus};
 use crate::domain::user::{
     NewUser, UserAccount, UserAccountState, UserId, UserRepo, classify_email,
 };
@@ -51,8 +51,8 @@ pub async fn check_registration(
     // sd02-7: メールアドレスの@より前が学籍番号の形なら学生、それ以外は教職員とする
     let (user_type, student_number) = classify_email(&claims.email);
 
-    // sd02-8〜10: Googleアカウントを取得する(GoogleアカウントID)
-    let Some(google_account) = deps.google_accounts.find_by_id(&claims.sub).await? else {
+    // sd02-8〜10: Googleアカウントを取得する(Google識別子: ADR-0087)
+    let Some(google_account) = deps.google_accounts.find_by_sub(&claims.sub).await? else {
         return Ok(RegisterCheckOutcome::Unregistered { user_type, student_number });
     };
 
@@ -62,7 +62,9 @@ pub async fn check_registration(
     }
 
     // sd02-11〜13: 最新の世代のアカウントを取得する(GoogleアカウントID)
-    let Some(latest) = deps.users.find_latest_by_google_account(&claims.sub).await? else {
+    let Some(latest) =
+        deps.users.find_latest_by_google_account(google_account.google_account_id).await?
+    else {
         return Ok(RegisterCheckOutcome::Unregistered { user_type, student_number });
     };
 
@@ -95,17 +97,16 @@ pub async fn register(deps: &RegisterDeps, id_token: &str) -> DomainResult<Regis
     }
 
     let now = deps.clock.now();
-    let existing_google = deps.google_accounts.find_by_id(&claims.sub).await?;
+    let existing_google = deps.google_accounts.find_by_sub(&claims.sub).await?;
     if let Some(ref ga) = existing_google
         && ga.user_status == UserStatus::Suspended
     {
         return Ok(RegisterOutcome::Suspended);
     }
 
-    let latest_user = if existing_google.is_some() {
-        deps.users.find_latest_by_google_account(&claims.sub).await?
-    } else {
-        None
+    let latest_user = match existing_google {
+        Some(ref ga) => deps.users.find_latest_by_google_account(ga.google_account_id).await?,
+        None => None,
     };
 
     let next_generation = match latest_user {
@@ -131,11 +132,12 @@ pub async fn register(deps: &RegisterDeps, id_token: &str) -> DomainResult<Regis
     };
 
     // sd02-15〜17: 未登録の場合のみ Googleアカウント を登録する
-    if existing_google.is_none() {
-        deps.google_accounts.insert(&claims.sub, &claims.email).await?;
-    }
+    let google_account_id = match existing_google {
+        Some(ga) => ga.google_account_id,
+        None => deps.google_accounts.insert(&claims.sub, &claims.email).await?,
+    };
 
-    create_user_and_session(deps, &claims, next_generation, now, None).await
+    create_user_and_session(deps, &claims, google_account_id, next_generation, now, None).await
 }
 
 /// sd02-33〜94: 選んだ方法で登録する(削除後 30 日以内の「復活」または「新しく登録」)。
@@ -149,14 +151,16 @@ pub async fn register_with_choice(
         return Ok(RegisterOutcome::NotSchoolAccount);
     }
 
-    let Some(google_account) = deps.google_accounts.find_by_id(&claims.sub).await? else {
+    let Some(google_account) = deps.google_accounts.find_by_sub(&claims.sub).await? else {
         return Err(DomainError::Conflict("復元・再登録の対象アカウントが見つからない".into()));
     };
     if google_account.user_status == UserStatus::Suspended {
         return Ok(RegisterOutcome::Suspended);
     }
 
-    let Some(latest) = deps.users.find_latest_by_google_account(&claims.sub).await? else {
+    let Some(latest) =
+        deps.users.find_latest_by_google_account(google_account.google_account_id).await?
+    else {
         return Err(DomainError::Conflict("復元・再登録の対象アカウントが見つからない".into()));
     };
 
@@ -188,6 +192,7 @@ pub async fn register_with_choice(
             create_user_and_session(
                 deps,
                 &claims,
+                google_account.google_account_id,
                 latest.generation + 1,
                 now,
                 Some("new_generation"),
@@ -200,6 +205,7 @@ pub async fn register_with_choice(
 async fn create_user_and_session(
     deps: &RegisterDeps,
     claims: &IdentityClaims,
+    google_account_id: GoogleAccountId,
     generation: i32,
     now: DateTime<Utc>,
     log_detail: Option<&str>,
@@ -221,7 +227,7 @@ async fn create_user_and_session(
         .account_lifecycle
         .create_user_with_profile(
             &NewUser {
-                google_account_id: claims.sub.clone(),
+                google_account_id,
                 generation,
                 user_type,
                 student_number: student_number.clone(),
@@ -327,33 +333,35 @@ mod tests {
     struct FakeGoogleAccountRepo(Mutex<HashMap<String, GoogleAccount>>);
     #[async_trait]
     impl GoogleAccountRepo for FakeGoogleAccountRepo {
-        async fn find_by_id(&self, google_account_id: &str) -> DomainResult<Option<GoogleAccount>> {
-            Ok(self.0.lock().expect("ga").get(google_account_id).cloned())
+        async fn find_by_id(&self, id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
+            Ok(self.0.lock().expect("ga").values().find(|g| g.google_account_id == id).cloned())
         }
-        async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()> {
-            self.0.lock().expect("ga").insert(
-                google_account_id.to_string(),
-                GoogleAccount {
-                    google_account_id: google_account_id.to_string(),
-                    google_email: google_email.to_string(),
-                    user_status: UserStatus::Active,
-                },
-            );
-            Ok(())
+        async fn find_by_sub(&self, google_sub: &str) -> DomainResult<Option<GoogleAccount>> {
+            Ok(self.0.lock().expect("ga").get(google_sub).cloned())
+        }
+        async fn insert(
+            &self,
+            google_sub: &str,
+            google_email: &str,
+        ) -> DomainResult<GoogleAccountId> {
+            self.insert_if_absent(google_sub, google_email).await
         }
         async fn insert_if_absent(
             &self,
-            google_account_id: &str,
+            google_sub: &str,
             google_email: &str,
-        ) -> DomainResult<()> {
-            self.0.lock().expect("ga").entry(google_account_id.to_string()).or_insert(
-                GoogleAccount {
-                    google_account_id: google_account_id.to_string(),
-                    google_email: google_email.to_string(),
-                    user_status: UserStatus::Active,
-                },
-            );
-            Ok(())
+        ) -> DomainResult<GoogleAccountId> {
+            let mut guard = self.0.lock().expect("ga");
+            let accounts = &mut guard;
+            // ユーザーID・管理者ID と取り違えたらテストが落ちるように、101 から付ける
+            let next = GoogleAccountId(101 + accounts.len() as i64);
+            let account = accounts.entry(google_sub.to_string()).or_insert_with(|| GoogleAccount {
+                google_account_id: next,
+                google_sub: google_sub.to_string(),
+                google_email: google_email.to_string(),
+                user_status: UserStatus::Active,
+            });
+            Ok(account.google_account_id)
         }
     }
 
@@ -361,7 +369,7 @@ mod tests {
     struct FakeUserRepo {
         next_id: Mutex<i64>,
         inserted: Mutex<Vec<(UserId, NewUser)>>,
-        latest_by_google: Mutex<HashMap<String, UserAccount>>,
+        latest_by_google: Mutex<HashMap<GoogleAccountId, UserAccount>>,
     }
     impl FakeUserRepo {
         fn new() -> Self {
@@ -375,9 +383,9 @@ mod tests {
         }
         async fn find_latest_by_google_account(
             &self,
-            google_account_id: &str,
+            google_account_id: GoogleAccountId,
         ) -> DomainResult<Option<UserAccount>> {
-            Ok(self.latest_by_google.lock().expect("latest").get(google_account_id).cloned())
+            Ok(self.latest_by_google.lock().expect("latest").get(&google_account_id).cloned())
         }
         async fn find_by_id(&self, _user_id: UserId) -> DomainResult<Option<UserRecord>> {
             Ok(None)
@@ -388,7 +396,7 @@ mod tests {
             *next += 1;
             self.inserted.lock().expect("inserted").push((id, new_user.clone()));
             self.latest_by_google.lock().expect("latest").insert(
-                new_user.google_account_id.clone(),
+                new_user.google_account_id,
                 UserAccount {
                     user_id: id,
                     generation: new_user.generation,
@@ -646,7 +654,7 @@ mod tests {
         // 利用中
         h.google_accounts.insert("sub-1", "a024c0001@g.neec.ac.jp").await.expect("ga");
         h.users.latest_by_google.lock().expect("u").insert(
-            "sub-1".into(),
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(1),
                 generation: 1,
@@ -662,7 +670,7 @@ mod tests {
         // 削除後 30 日以内
         let deleted_10d = now - TimeDelta::days(10);
         h.users.latest_by_google.lock().expect("u").insert(
-            "sub-1".into(),
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(1),
                 generation: 1,
@@ -681,7 +689,7 @@ mod tests {
         // 削除後 30 日超
         let deleted_31d = now - TimeDelta::days(31);
         h.users.latest_by_google.lock().expect("u").insert(
-            "sub-1".into(),
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(1),
                 generation: 1,
@@ -722,9 +730,10 @@ mod tests {
                 expires_at: now + TimeDelta::days(30),
             }
         );
-        assert!(h.google_accounts.find_by_id("sub-1").await.expect("ga").is_some());
+        assert!(h.google_accounts.find_by_sub("sub-1").await.expect("ga").is_some());
         let inserted = h.users.inserted.lock().expect("u");
         assert_eq!(inserted.len(), 1);
+        assert_eq!(inserted[0].1.google_account_id, GoogleAccountId(101));
         assert_eq!(inserted[0].1.generation, 1);
         assert_eq!(inserted[0].1.user_type, UserType::Student);
         assert_eq!(inserted[0].1.student_number.as_deref(), Some("a024c0001"));
@@ -757,7 +766,7 @@ mod tests {
         let now = h.clock.now();
         h.google_accounts.insert("sub-1", "tanakataro@g.neec.ac.jp").await.expect("ga");
         h.users.latest_by_google.lock().expect("u").insert(
-            "sub-1".into(),
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(10),
                 generation: 2,
@@ -784,7 +793,7 @@ mod tests {
         // 30 日以内
         let deleted = now - TimeDelta::days(5);
         h.users.latest_by_google.lock().expect("u").insert(
-            "sub-1".into(),
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(1),
                 generation: 1,
@@ -814,7 +823,7 @@ mod tests {
         let deleted_at = now - TimeDelta::days(3);
         h.google_accounts.insert("sub-1", "a024c0001@g.neec.ac.jp").await.expect("ga");
         h.users.latest_by_google.lock().expect("u").insert(
-            "sub-1".into(),
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(7),
                 generation: 1,
@@ -847,7 +856,7 @@ mod tests {
         let deleted_at = now - TimeDelta::days(3);
         h.google_accounts.insert("sub-1", "a024c0001@g.neec.ac.jp").await.expect("ga");
         h.users.latest_by_google.lock().expect("u").insert(
-            "sub-1".into(),
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(7),
                 generation: 1,
@@ -873,7 +882,7 @@ mod tests {
         let now = h.clock.now();
         h.google_accounts.insert("sub-1", "a024c0001@g.neec.ac.jp").await.expect("ga");
         h.users.latest_by_google.lock().expect("u").insert(
-            "sub-1".into(),
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(7),
                 generation: 1,
