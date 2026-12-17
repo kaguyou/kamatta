@@ -70,6 +70,11 @@ if [ "$have_py" -eq 1 ]; then
   "${PY[@]}" -m py_compile scripts/seqdiag/*.py scripts/*.py 2>/dev/null || fail "scripts/ の *.py: Python の構文エラー"
 fi
 
+# テーブル一覧・テーブルレイアウトが ER 図と合っているか(ER 図だけ直して、作り直しを忘れると落ちる)
+if [ "$have_py" -eq 1 ]; then
+  "${PY[@]}" scripts/gen-table-layout.py --check || status=1
+fi
+
 # 生成したクラス図の SVG で、日本語の文字がつぶれていないか(日本語フォントの無い環境で作ると幅が狭く測られる)
 if [ "$have_py" -eq 1 ]; then
   "${PY[@]}" scripts/check-svg-text.py docs/generated/classdiag/*.svg || status=1
