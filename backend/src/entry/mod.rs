@@ -332,7 +332,7 @@ pub fn build_app_state_with_storage(
     let facility_posts = FacilityPostsDeps {
         facilities: facilities.clone(),
         use_plans: facility_use_plans.clone(),
-        user_operation_logs: user_operation_logs.clone(),
+        user_operation_logs,
         clock: clock.clone(),
     };
     let admin_facilities = AdminFacilitiesDeps {
@@ -345,11 +345,9 @@ pub fn build_app_state_with_storage(
     let calendar = CalendarDeps {
         schedules: user_schedules.clone(),
         events: calendar_events,
-        user_operation_logs: user_operation_logs.clone(),
         clock: clock.clone(),
     };
-    let schedule_editor =
-        ScheduleEditorDeps { schedules: user_schedules, user_operation_logs, clock };
+    let schedule_editor = ScheduleEditorDeps { schedules: user_schedules, clock };
 
     AppState {
         auth,

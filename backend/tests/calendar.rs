@@ -18,7 +18,7 @@ use kamatta_backend::domain::auto_login_token::{
 };
 use kamatta_backend::domain::calendar::{
     CalendarEventItem, CalendarEventRepo, CalendarPeriod, ScheduleId, UserScheduleItem,
-    UserScheduleRepo, ValidatedScheduleInput,
+    UserScheduleRepo, ValidatedScheduleInput, schedule_log_detail,
 };
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::{DomainError, DomainResult};
@@ -214,6 +214,7 @@ impl UserScheduleRepo for MemRepos {
         &self,
         user_id: UserId,
         input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
     ) -> DomainResult<UserScheduleItem> {
         let mut s = self.0.lock().expect("lock");
         s.next_schedule_id += 1;
@@ -230,6 +231,12 @@ impl UserScheduleRepo for MemRepos {
             memo: input.memo.clone(),
         };
         s.schedules.push(item.clone());
+        // 本物と同じく、同じ書き込みで操作ログ 35 を残す
+        s.user_logs.push((
+            user_id,
+            UserOperation::CreateSchedule,
+            Some(schedule_log_detail(item.schedule_id)),
+        ));
         Ok(item)
     }
 
@@ -238,6 +245,7 @@ impl UserScheduleRepo for MemRepos {
         user_id: UserId,
         schedule_id: ScheduleId,
         input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
     ) -> DomainResult<Option<UserScheduleItem>> {
         let mut s = self.0.lock().expect("lock");
         let Some(item) = s
@@ -255,14 +263,35 @@ impl UserScheduleRepo for MemRepos {
         item.all_day = input.all_day;
         item.place = input.place.clone();
         item.memo = input.memo.clone();
-        Ok(Some(item.clone()))
+        let updated = item.clone();
+        // 本物と同じく、更新できたときだけ同じ書き込みで操作ログ 36 を残す
+        s.user_logs.push((
+            user_id,
+            UserOperation::UpdateSchedule,
+            Some(schedule_log_detail(schedule_id)),
+        ));
+        Ok(Some(updated))
     }
 
-    async fn delete(&self, user_id: UserId, schedule_id: ScheduleId) -> DomainResult<bool> {
+    async fn delete(
+        &self,
+        user_id: UserId,
+        schedule_id: ScheduleId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
         let mut s = self.0.lock().expect("lock");
         let before = s.schedules.len();
         s.schedules.retain(|item| !(item.user_id == user_id && item.schedule_id == schedule_id));
-        Ok(s.schedules.len() < before)
+        let deleted = s.schedules.len() < before;
+        if deleted {
+            // 本物と同じく、削除できたときだけ同じ書き込みで操作ログ 37 を残す
+            s.user_logs.push((
+                user_id,
+                UserOperation::DeleteSchedule,
+                Some(schedule_log_detail(schedule_id)),
+            ));
+        }
+        Ok(deleted)
     }
 }
 
@@ -371,14 +400,9 @@ fn setup() -> (Router, Arc<Mutex<Store>>, String, String, String) {
         token_hasher: Arc::new(Sha256TokenHasher),
         allowed_hd: "g.neec.ac.jp".into(),
     };
-    let calendar = CalendarDeps {
-        schedules: repos.clone(),
-        events: repos.clone(),
-        user_operation_logs: repos.clone(),
-        clock: clock.clone(),
-    };
-    let schedule_editor =
-        ScheduleEditorDeps { schedules: repos.clone(), user_operation_logs: repos, clock };
+    let calendar =
+        CalendarDeps { schedules: repos.clone(), events: repos.clone(), clock: clock.clone() };
+    let schedule_editor = ScheduleEditorDeps { schedules: repos, clock };
     (calendar_router(auth, calendar, schedule_editor), store, user1_tok, user2_tok, admin_tok)
 }
 

@@ -235,23 +235,41 @@ pub trait UserScheduleRepo: Send + Sync {
         schedule_id: ScheduleId,
     ) -> DomainResult<Option<UserScheduleItem>>;
 
-    /// sd12-17〜19: ユーザー予定を新規登録し、登録した 1 件を返す。
+    /// sd12-17〜19・23〜25: ユーザー予定を新規登録し、予定の追加(種別 35)のユーザー操作ログも書く。
+    /// 図では「ユーザー予定DM: ユーザー予定を登録する」と「ユーザー操作ログDM: 予定の追加・編集を記録する」に
+    /// 分かれるが、1 つのトランザクションで行う(ADR-0086 の形 1)。ログが書けなければ予定も残さない。
     async fn create(
         &self,
         user_id: UserId,
         input: &ValidatedScheduleInput,
+        now: DateTime<Utc>,
     ) -> DomainResult<UserScheduleItem>;
 
-    /// sd12-20〜22: 本人のユーザー予定(未削除)を更新する。対象が無ければ `Ok(None)`。
+    /// sd12-20〜25: 本人のユーザー予定(未削除)を更新し、予定の編集(種別 36)のユーザー操作ログも書く。
+    /// 図では「ユーザー予定DM: ユーザー予定を更新する」と「ユーザー操作ログDM: 予定の追加・編集を記録する」。
+    /// 1 つのトランザクションで行う(ADR-0086 の形 1)。対象が無ければ何も書かず `Ok(None)`。
     async fn update(
         &self,
         user_id: UserId,
         schedule_id: ScheduleId,
         input: &ValidatedScheduleInput,
+        now: DateTime<Utc>,
     ) -> DomainResult<Option<UserScheduleItem>>;
 
-    /// sd11-44〜45: 本人のユーザー予定(未削除)を削除(`DELETE`)する。削除できたら `true`。
-    async fn delete(&self, user_id: UserId, schedule_id: ScheduleId) -> DomainResult<bool>;
+    /// sd11-44〜48: 本人のユーザー予定(未削除)を削除(`DELETE`)し、予定の削除(種別 37)のユーザー操作ログも書く。
+    /// 図では「ユーザー予定DM: ユーザー予定を削除する」と「ユーザー操作ログDM: 予定の削除を記録する」。
+    /// 1 つのトランザクションで行う(ADR-0086 の形 1)。削除できたら `true`、対象が無ければ何も書かず `false`。
+    async fn delete(
+        &self,
+        user_id: UserId,
+        schedule_id: ScheduleId,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool>;
+}
+
+/// 予定のユーザー操作ログ(種別 35〜37)の `operation_detail`(`docs/design-docs/user-operation-types.md`)。
+pub fn schedule_log_detail(schedule_id: ScheduleId) -> String {
+    format!("schedule_id={}", schedule_id.0)
 }
 
 /// sd11 が参照するイベント・イベント参加の読み取り専用 DM(`events`・`event_participations`)。

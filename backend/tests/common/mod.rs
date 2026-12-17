@@ -261,6 +261,7 @@ impl UserScheduleRepo for NoopCalendar {
         &self,
         _user_id: UserId,
         _input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
     ) -> DomainResult<UserScheduleItem> {
         Err(DomainError::Internal("unused in this test".into()))
     }
@@ -269,10 +270,16 @@ impl UserScheduleRepo for NoopCalendar {
         _user_id: UserId,
         _schedule_id: ScheduleId,
         _input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
     ) -> DomainResult<Option<UserScheduleItem>> {
         Ok(None)
     }
-    async fn delete(&self, _user_id: UserId, _schedule_id: ScheduleId) -> DomainResult<bool> {
+    async fn delete(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
         Ok(false)
     }
 }
@@ -301,18 +308,10 @@ impl CalendarEventRepo for NoopCalendar {
     }
 }
 
-pub fn noop_calendar_deps(
-    user_operation_logs: Arc<dyn UserOperationLogRepo>,
-    clock: Arc<dyn Clock>,
-) -> (CalendarDeps, ScheduleEditorDeps) {
+pub fn noop_calendar_deps(clock: Arc<dyn Clock>) -> (CalendarDeps, ScheduleEditorDeps) {
     let noop = Arc::new(NoopCalendar);
     (
-        CalendarDeps {
-            schedules: noop.clone(),
-            events: noop.clone(),
-            user_operation_logs: user_operation_logs.clone(),
-            clock: clock.clone(),
-        },
-        ScheduleEditorDeps { schedules: noop, user_operation_logs, clock },
+        CalendarDeps { schedules: noop.clone(), events: noop.clone(), clock: clock.clone() },
+        ScheduleEditorDeps { schedules: noop, clock },
     )
 }

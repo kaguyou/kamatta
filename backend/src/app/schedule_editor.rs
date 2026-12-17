@@ -9,12 +9,11 @@ use crate::domain::calendar::{
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::user::UserId;
-use crate::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
 
 #[derive(Clone)]
 pub struct ScheduleEditorDeps {
+    /// ユーザー予定DM。登録・更新は操作ログの記録と 1 つのトランザクションで行う(ADR-0086 の形 1)
     pub schedules: Arc<dyn UserScheduleRepo>,
-    pub user_operation_logs: Arc<dyn UserOperationLogRepo>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -56,17 +55,10 @@ pub async fn create_schedule(
         cmd.memo.as_deref(),
     )?;
 
-    // sd12-17〜19: ユーザー予定を登録する
-    let created = deps.schedules.create(user_id, &input).await?;
-
-    // sd12-23〜25: 予定の追加をユーザー操作ログに記録する
+    // sd12-17〜19・23〜25: ユーザー予定を登録し、予定の追加を記録する。
+    // 登録と記録は 1 つのトランザクション(ADR-0086 の形 1。`UserScheduleRepo::create`)
     let now = deps.clock.now();
-    let detail = format!("schedule_id={}", created.schedule_id.0);
-    deps.user_operation_logs
-        .record(user_id, UserOperation::CreateSchedule, Some(&detail), now)
-        .await?;
-
-    Ok(created)
+    deps.schedules.create(user_id, &input, now).await
 }
 
 /// sd12-15〜16・20〜25: 既存の個人予定を更新し、ユーザー操作ログ(種別 36)に記録する。
@@ -87,18 +79,10 @@ pub async fn update_schedule(
         cmd.memo.as_deref(),
     )?;
 
-    // sd12-20〜22: 本人のユーザー予定を更新する(存在しない・他人の予定は 404)
-    let updated =
-        deps.schedules.update(user_id, schedule_id, &input).await?.ok_or(DomainError::NotFound)?;
-
-    // sd12-23〜25: 予定の編集をユーザー操作ログに記録する
+    // sd12-20〜25: 本人のユーザー予定を更新し(存在しない・他人の予定は 404)、予定の編集を記録する。
+    // 更新と記録は 1 つのトランザクション(ADR-0086 の形 1。`UserScheduleRepo::update`)
     let now = deps.clock.now();
-    let detail = format!("schedule_id={}", updated.schedule_id.0);
-    deps.user_operation_logs
-        .record(user_id, UserOperation::UpdateSchedule, Some(&detail), now)
-        .await?;
-
-    Ok(updated)
+    deps.schedules.update(user_id, schedule_id, &input, now).await?.ok_or(DomainError::NotFound)
 }
 
 #[cfg(test)]
@@ -109,8 +93,8 @@ mod tests {
     use async_trait::async_trait;
     use chrono::{TimeDelta, TimeZone};
 
-    use crate::domain::calendar::CalendarPeriod;
-    use crate::domain::user_operation_log::UserOperationLogEntry;
+    use crate::domain::calendar::{CalendarPeriod, schedule_log_detail};
+    use crate::domain::user_operation_log::UserOperation;
 
     struct FixedClock(DateTime<Utc>);
     impl Clock for FixedClock {
@@ -155,6 +139,7 @@ mod tests {
             &self,
             user_id: UserId,
             input: &ValidatedScheduleInput,
+            _now: DateTime<Utc>,
         ) -> DomainResult<UserScheduleItem> {
             let mut s = self.0.lock().expect("lock");
             s.next_id += 1;
@@ -171,6 +156,12 @@ mod tests {
                 memo: input.memo.clone(),
             };
             s.schedules.push(item.clone());
+            // 本物と同じく、同じ書き込みで操作ログ 35 を残す
+            s.logs.push((
+                user_id,
+                UserOperation::CreateSchedule,
+                Some(schedule_log_detail(item.schedule_id)),
+            ));
             Ok(item)
         }
 
@@ -179,6 +170,7 @@ mod tests {
             user_id: UserId,
             schedule_id: ScheduleId,
             input: &ValidatedScheduleInput,
+            _now: DateTime<Utc>,
         ) -> DomainResult<Option<UserScheduleItem>> {
             let mut s = self.0.lock().expect("lock");
             let Some(item) = s
@@ -196,33 +188,23 @@ mod tests {
             item.all_day = input.all_day;
             item.place = input.place.clone();
             item.memo = input.memo.clone();
-            Ok(Some(item.clone()))
+            let updated = item.clone();
+            // 本物と同じく、更新できたときだけ同じ書き込みで操作ログ 36 を残す
+            s.logs.push((
+                user_id,
+                UserOperation::UpdateSchedule,
+                Some(schedule_log_detail(schedule_id)),
+            ));
+            Ok(Some(updated))
         }
 
-        async fn delete(&self, _user_id: UserId, _schedule_id: ScheduleId) -> DomainResult<bool> {
+        async fn delete(
+            &self,
+            _user_id: UserId,
+            _schedule_id: ScheduleId,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<bool> {
             Ok(false)
-        }
-    }
-
-    #[async_trait]
-    impl UserOperationLogRepo for FakeRepos {
-        async fn record(
-            &self,
-            user_id: UserId,
-            operation: UserOperation,
-            detail: Option<&str>,
-            _logged_at: DateTime<Utc>,
-        ) -> DomainResult<()> {
-            self.0.lock().expect("lock").logs.push((user_id, operation, detail.map(String::from)));
-            Ok(())
-        }
-
-        async fn list_recent(
-            &self,
-            _limit: i64,
-            _offset: i64,
-        ) -> DomainResult<Vec<UserOperationLogEntry>> {
-            Ok(vec![])
         }
     }
 
@@ -230,11 +212,8 @@ mod tests {
         let now = Utc.with_ymd_and_hms(2026, 12, 17, 1, 0, 0).single().expect("valid");
         let store = Arc::new(Mutex::new(FakeStore::default()));
         let repos = FakeRepos(store.clone());
-        let deps = ScheduleEditorDeps {
-            schedules: Arc::new(repos.clone()),
-            user_operation_logs: Arc::new(repos),
-            clock: Arc::new(FixedClock(now)),
-        };
+        let deps =
+            ScheduleEditorDeps { schedules: Arc::new(repos), clock: Arc::new(FixedClock(now)) };
         (deps, store, now)
     }
 

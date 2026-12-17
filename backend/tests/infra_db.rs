@@ -2665,7 +2665,7 @@ async fn pg_user_schedules_の作成更新削除と期間境界と終日予定�
         Some("境界テスト"),
     )
     .expect("valid");
-    let s1 = repo.create(UserId(u1), &all_day_start).await.expect("create s1");
+    let s1 = repo.create(UserId(u1), &all_day_start, now).await.expect("create s1");
 
     // 2. 前月末 23:00 〜 月初 00:00(ends_at == dec_from の時刻付き予定 → 12 月には入らない)
     let prev_end = ValidatedScheduleInput::new(
@@ -2678,7 +2678,7 @@ async fn pg_user_schedules_の作成更新削除と期間境界と終日予定�
         None,
     )
     .expect("valid");
-    let _s_prev = repo.create(UserId(u1), &prev_end).await.expect("create prev");
+    let _s_prev = repo.create(UserId(u1), &prev_end, now).await.expect("create prev");
 
     // 3. 他人の予定(u1 の一覧には出ない)
     let other_input = ValidatedScheduleInput::new(
@@ -2691,7 +2691,7 @@ async fn pg_user_schedules_の作成更新削除と期間境界と終日予定�
         None,
     )
     .expect("valid");
-    let s_other = repo.create(UserId(u2), &other_input).await.expect("create other");
+    let s_other = repo.create(UserId(u2), &other_input, now).await.expect("create other");
 
     // 4. 論理削除済みの予定(アカウント削除由来の行は一覧・取得・更新・削除の対象外)
     let (s_soft_del_id,): (i64,) = sqlx::query_as(
@@ -2727,17 +2727,120 @@ async fn pg_user_schedules_の作成更新削除と期間境界と終日予定�
     )
     .expect("valid");
     let updated =
-        repo.update(UserId(u1), s1.schedule_id, &upd_input).await.expect("upd").expect("some");
+        repo.update(UserId(u1), s1.schedule_id, &upd_input, now).await.expect("upd").expect("some");
     assert_eq!(updated.title, "更新後タイトル");
     assert_eq!(updated.category, 2);
     assert_eq!(updated.place.as_deref(), Some("Teams"));
-    assert!(repo.update(UserId(u1), s_other.schedule_id, &upd_input).await.expect("o").is_none());
+    assert!(
+        repo.update(UserId(u1), s_other.schedule_id, &upd_input, now).await.expect("o").is_none()
+    );
 
     // delete: 他人・論理削除済みは false、本人は true(物理削除)
-    assert!(!repo.delete(UserId(u1), s_other.schedule_id).await.expect("del other"));
-    assert!(!repo.delete(UserId(u1), ScheduleId(s_soft_del_id)).await.expect("del soft"));
-    assert!(repo.delete(UserId(u1), s1.schedule_id).await.expect("del own"));
-    assert!(!repo.delete(UserId(u1), s1.schedule_id).await.expect("del again"));
+    assert!(!repo.delete(UserId(u1), s_other.schedule_id, now).await.expect("del other"));
+    assert!(!repo.delete(UserId(u1), ScheduleId(s_soft_del_id), now).await.expect("del soft"));
+    assert!(repo.delete(UserId(u1), s1.schedule_id, now).await.expect("del own"));
+    assert!(!repo.delete(UserId(u1), s1.schedule_id, now).await.expect("del again"));
+
+    // 操作ログ: 書き込めた操作だけが同じトランザクションで残る(追加 3 件・編集 1 件・削除 1 件)。
+    // 他人・削除済みへの更新と削除はログを書かない
+    let ops: Vec<(i64, i32, Option<String>)> = sqlx::query_as(
+        "SELECT user_id, operation, operation_detail FROM user_operation_logs ORDER BY log_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("logs");
+    let codes: Vec<i32> = ops.iter().map(|(_, op, _)| *op).collect();
+    assert_eq!(codes, vec![35, 35, 35, 36, 37]);
+    assert_eq!(ops[3], (u1, 36, Some(format!("schedule_id={}", s1.schedule_id.0))));
+    assert_eq!(ops[4], (u1, 37, Some(format!("schedule_id={}", s1.schedule_id.0))));
+}
+
+/// 予定の書き込みと操作ログの記録は 1 つのトランザクション(ADR-0086 の形 1)。
+/// 操作ログの INSERT を失敗させ、予定の追加・編集・削除がどれも残らない(元に戻る)ことを見る。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_user_schedules_は操作ログの記録に失敗したら予定の追加と編集と削除を残さない() {
+    let pool = connect_test_db().await;
+    reset_calendar_tables(&pool).await;
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 1, 0, 0).single().expect("valid");
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+         VALUES ('cal-tx', 'a024c1101@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("account");
+    let (uid,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('cal-tx', 1, 1, 'a024c1101', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("user");
+    let repo = PgUserScheduleRepo::new(pool.clone());
+    let input =
+        ValidatedScheduleInput::new("ゼミ", 1, now, now + TimeDelta::hours(1), false, None, None)
+            .expect("valid");
+    // 失敗させる前に 1 件作っておく(編集・削除の対象)
+    let existing = repo.create(UserId(uid), &input, now).await.expect("create existing");
+
+    // 操作ログの INSERT だけを失敗させるトリガー(このテストの中だけ。infra テストは 1 本ずつ回る)
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION kamatta_test_fail_user_log() RETURNS trigger AS $$
+         BEGIN RAISE EXCEPTION 'test: user_operation_logs insert fails'; END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_user_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old trigger");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_user_log BEFORE INSERT ON user_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_user_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let edited =
+        ValidatedScheduleInput::new("編集後", 2, now, now + TimeDelta::hours(2), false, None, None)
+            .expect("valid");
+    let create_res = repo.create(UserId(uid), &input, now).await;
+    let update_res = repo.update(UserId(uid), existing.schedule_id, &edited, now).await;
+    let delete_res = repo.delete(UserId(uid), existing.schedule_id, now).await;
+
+    // 後片付けを先にする(assert で落ちても次のテストに残さない)
+    sqlx::query("DROP TRIGGER kamatta_test_fail_user_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop trigger");
+    sqlx::query("DROP FUNCTION kamatta_test_fail_user_log()")
+        .execute(&pool)
+        .await
+        .expect("drop fn");
+
+    assert!(create_res.is_err(), "ログが書けなければ追加はエラー: {create_res:?}");
+    assert!(update_res.is_err(), "ログが書けなければ編集はエラー: {update_res:?}");
+    assert!(delete_res.is_err(), "ログが書けなければ削除はエラー: {delete_res:?}");
+
+    // 予定は失敗させる前の 1 件だけで、中身も元のまま(追加・編集・削除のどれも残っていない)
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT schedule_id, schedule_title FROM user_schedules WHERE user_id = $1 ORDER BY schedule_id",
+    )
+    .bind(uid)
+    .fetch_all(&pool)
+    .await
+    .expect("rows");
+    assert_eq!(rows, vec![(existing.schedule_id.0, "ゼミ".to_string())]);
+    let (logs,): (i64,) = sqlx::query_as("SELECT count(*) FROM user_operation_logs")
+        .fetch_one(&pool)
+        .await
+        .expect("logs");
+    assert_eq!(logs, 1, "失敗させる前の追加 1 件の記録だけが残る");
 }
 
 #[tokio::test]
@@ -2900,11 +3003,12 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .await
     .expect("ev_deleted");
 
-    // 参加登録: 学生A は ev_public・ev_dept_a に参加、ev_canceled_today は取消(status=2)
-    // 学生B は ev_dept_a(範囲外!) に参加行があっても個人カレンダーに出てはならない
+    // 参加登録: 学生A は ev_public・ev_dept_a・ev_canceled_today(後で中止になった)・ev_deleted に参加
+    // 学生B は ev_dept_a(範囲外!) に参加行があっても個人カレンダーに出てはならない。ev_public は取消(status=2)
     sqlx::query(
         "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
-         VALUES ($1, $3, 1, $7), ($1, $4, 1, $7), ($1, $5, 2, $7), ($1, $6, 1, $7), ($2, $4, 1, $7)",
+         VALUES ($1, $3, 1, $7), ($1, $4, 1, $7), ($1, $5, 1, $7), ($1, $6, 1, $7),
+                ($2, $4, 1, $7), ($2, $3, 2, $7)",
     )
     .bind(u_a)
     .bind(u_b)
@@ -2964,14 +3068,30 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
         repo.list_visible_in_period(UserId(u_org), period, jst_today_end).await.expect("org");
     assert!(all_org.iter().any(|e| e.event_id == ev_dept_a));
 
-    // 学生A の個人カレンダー参加イベント: ev_public と ev_dept_a のみ(取消の ev_canceled_today・削除済みの ev_deleted は除外)
+    // 学生A の個人カレンダー参加イベント: 開催日(JST 12/17)の終わりまでは、参加中の中止イベントも
+    // 中止の状態のまま出る(product-specs/イベント.md「参加者の個人カレンダーに…残す」)。削除済みの ev_deleted は出ない
     let a_part_ids = repo.list_participating_event_ids(UserId(u_a)).await.expect("a_part");
+    assert!(a_part_ids.contains(&ev_canceled_today));
     let a_personal = repo
         .list_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_today_end)
         .await
         .expect("a_personal");
     let a_personal_ids: Vec<i64> = a_personal.iter().map(|e| e.event_id).collect();
-    assert_eq!(a_personal_ids, vec![ev_public, ev_dept_a]);
+    assert_eq!(a_personal_ids, vec![ev_public, ev_dept_a, ev_canceled_today]);
+    assert_eq!(a_personal[2].event_status, 2);
+    assert_eq!(a_personal[2].cancel_reason.as_deref(), Some("雨天中止"));
+    assert!(a_personal[2].is_participating);
+
+    // 翌日(JST 12/18 00:00)になると、参加中でも中止イベントは個人カレンダーから消える
+    let a_personal_next = repo
+        .list_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_next_day)
+        .await
+        .expect("a_personal_next");
+    let a_personal_next_ids: Vec<i64> = a_personal_next.iter().map(|e| e.event_id).collect();
+    assert_eq!(a_personal_next_ids, vec![ev_public, ev_dept_a]);
+
+    // 取消(status=2)の参加は「参加しているイベント」に入らない(学生B の ev_public)
+    assert!(!b_part_ids.contains(&ev_public));
 }
 
 #[tokio::test]

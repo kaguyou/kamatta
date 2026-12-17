@@ -5,11 +5,12 @@ use sqlx::PgPool;
 
 use crate::domain::calendar::{
     CalendarEventItem, CalendarEventRepo, CalendarPeriod, ScheduleCategory, ScheduleId,
-    UserScheduleItem, UserScheduleRepo, ValidatedScheduleInput,
+    UserScheduleItem, UserScheduleRepo, ValidatedScheduleInput, schedule_log_detail,
 };
 use crate::domain::error::DomainResult;
 use crate::domain::facility::FacilityId;
 use crate::domain::user::UserId;
+use crate::domain::user_operation_log::UserOperation;
 use crate::infra::db_err;
 
 // === ユーザー予定DM ===================================================================
@@ -55,6 +56,28 @@ impl TryFrom<UserScheduleRow> for UserScheduleItem {
             memo: r.memo,
         })
     }
+}
+
+/// ユーザー操作ログを、予定の書き込みと同じトランザクションで 1 行書く(ADR-0086 の形 1)。
+async fn insert_schedule_log(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: UserId,
+    operation: UserOperation,
+    schedule_id: ScheduleId,
+    now: DateTime<Utc>,
+) -> DomainResult<()> {
+    sqlx::query(
+        "INSERT INTO user_operation_logs (user_id, logged_at, operation, operation_detail)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(user_id.0)
+    .bind(now)
+    .bind(operation.code())
+    .bind(schedule_log_detail(schedule_id))
+    .execute(&mut **tx)
+    .await
+    .map_err(db_err)?;
+    Ok(())
 }
 
 #[async_trait]
@@ -124,7 +147,10 @@ impl UserScheduleRepo for PgUserScheduleRepo {
         &self,
         user_id: UserId,
         input: &ValidatedScheduleInput,
+        now: DateTime<Utc>,
     ) -> DomainResult<UserScheduleItem> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        // sd12-17〜19: ユーザー予定を登録する
         let row = sqlx::query_as::<_, UserScheduleRow>(
             "INSERT INTO user_schedules (
                  user_id, schedule_title, category, starts_at, ends_at, all_day, schedule_place, memo
@@ -140,11 +166,16 @@ impl UserScheduleRepo for PgUserScheduleRepo {
         .bind(input.all_day)
         .bind(input.place.as_deref())
         .bind(input.memo.as_deref())
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(db_err)?;
+        let item = UserScheduleItem::try_from(row)?;
 
-        UserScheduleItem::try_from(row)
+        // sd12-23〜25: 予定の追加を記録する(同じトランザクション)
+        insert_schedule_log(&mut tx, user_id, UserOperation::CreateSchedule, item.schedule_id, now)
+            .await?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(item)
     }
 
     async fn update(
@@ -152,7 +183,10 @@ impl UserScheduleRepo for PgUserScheduleRepo {
         user_id: UserId,
         schedule_id: ScheduleId,
         input: &ValidatedScheduleInput,
+        now: DateTime<Utc>,
     ) -> DomainResult<Option<UserScheduleItem>> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        // sd12-20〜22: ユーザー予定を更新する
         let row = sqlx::query_as::<_, UserScheduleRow>(
             "UPDATE user_schedules
                 SET schedule_title = $3,
@@ -176,14 +210,30 @@ impl UserScheduleRepo for PgUserScheduleRepo {
         .bind(input.all_day)
         .bind(input.place.as_deref())
         .bind(input.memo.as_deref())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(db_err)?;
+        let Some(row) = row else {
+            // 対象が無い: 何も書かずに終わる(トランザクションは drop で取り消す)
+            return Ok(None);
+        };
+        let item = UserScheduleItem::try_from(row)?;
 
-        row.map(UserScheduleItem::try_from).transpose()
+        // sd12-23〜25: 予定の編集を記録する(同じトランザクション)
+        insert_schedule_log(&mut tx, user_id, UserOperation::UpdateSchedule, item.schedule_id, now)
+            .await?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(Some(item))
     }
 
-    async fn delete(&self, user_id: UserId, schedule_id: ScheduleId) -> DomainResult<bool> {
+    async fn delete(
+        &self,
+        user_id: UserId,
+        schedule_id: ScheduleId,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        // sd11-44〜45: ユーザー予定を削除する
         let res = sqlx::query(
             "DELETE FROM user_schedules
               WHERE user_id = $1
@@ -192,11 +242,18 @@ impl UserScheduleRepo for PgUserScheduleRepo {
         )
         .bind(user_id.0)
         .bind(schedule_id.0)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(db_err)?;
+        if res.rows_affected() == 0 {
+            return Ok(false);
+        }
 
-        Ok(res.rows_affected() > 0)
+        // sd11-46〜48: 予定の削除を記録する(同じトランザクション)
+        insert_schedule_log(&mut tx, user_id, UserOperation::DeleteSchedule, schedule_id, now)
+            .await?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(true)
     }
 }
 
