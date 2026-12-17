@@ -8,8 +8,8 @@ use crate::domain::clock::Clock;
 use crate::domain::department::{DepartmentId, DepartmentOptions, DepartmentRepo};
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::{
-    IssuedUploadUrl, MediaKind, MediaStorage, UploadFileSpec, validate_post_media_paths,
-    validate_stored_object, validate_upload_request,
+    IssuedUploadUrl, MediaKind, MediaStorage, UploadFileSpec, is_profile_storage_path,
+    validate_post_media_paths, validate_stored_object, validate_upload_request,
 };
 use crate::domain::post::{
     CreatePostInput, DeletePostOutcome, DirectMessageUnreadRepo, DraftItem, FollowQueryRepo,
@@ -283,9 +283,12 @@ pub async fn get_post_detail(
         deps.posts.find_visible_post(post_id, &viewer).await?.ok_or(DomainError::NotFound)?;
     // sd05-6〜8: 公開範囲内のコメント一覧を取得する
     let stored_comments = deps.posts.list_visible_comments(post_id, &viewer).await?;
-    let post = sign_post(deps, viewer_id, stored_post).await?;
-    let comments = sign_post_list(deps, viewer_id, stored_comments).await?;
-    Ok(PostDetailOutcome { post, comments })
+    let mut combined = Vec::with_capacity(1 + stored_comments.len());
+    combined.push(stored_post);
+    combined.extend(stored_comments);
+    let mut signed = sign_post_list(deps, viewer_id, combined).await?;
+    let post = signed.remove(0);
+    Ok(PostDetailOutcome { post, comments: signed })
 }
 
 /// sd05-12〜22: 投稿にコメントを登録する(親投稿の公開範囲・公開先を引き継ぐ)。
@@ -526,15 +529,25 @@ async fn sign_post(
         .ok_or_else(|| DomainError::Internal("署名した投稿が空".into()))
 }
 
-/// 投稿の一覧に添付の署名付き閲覧 URL を付ける。1 ページ分をまとめて 1 回で署名し、
-/// 発行できなかった添付(無いファイルなど)はその添付だけ外して投稿は返す(1 件の失敗で一覧全体を 500 にしない)。
+/// 投稿の一覧に添付と投稿者アイコン(`profiles/...`)の署名付き閲覧 URL を付ける。
+/// 1 ページ分をまとめて 1 回で署名し、発行できなかった添付・アイコン(無いファイルなど)はその項目だけ外して
+/// 投稿は返す(1 件の失敗で一覧全体を 500 にしない)。
 async fn sign_post_list(
     deps: &PostsDeps,
     viewer_id: UserId,
     stored_list: Vec<StoredPostItem>,
 ) -> DomainResult<Vec<PostItem>> {
-    let paths: Vec<String> =
-        stored_list.iter().flat_map(|s| s.media.iter().map(|m| m.storage_path.clone())).collect();
+    let mut paths = Vec::new();
+    for s in &stored_list {
+        for m in &s.media {
+            paths.push(m.storage_path.clone());
+        }
+        if let Some(icon) = s.author.icon_url.as_deref()
+            && is_profile_storage_path(icon)
+        {
+            paths.push(icon.to_string());
+        }
+    }
     let urls = if paths.is_empty() {
         Vec::new()
     } else {
@@ -547,7 +560,7 @@ async fn sign_post_list(
     }
     let mut urls = urls.into_iter();
     let mut out = Vec::with_capacity(stored_list.len());
-    for stored in stored_list {
+    for mut stored in stored_list {
         let mut media = Vec::with_capacity(stored.media.len());
         for item in &stored.media {
             if let Some(url) = urls.next().flatten() {
@@ -557,6 +570,9 @@ async fn sign_post_list(
                     url,
                 });
             }
+        }
+        if stored.author.icon_url.as_deref().is_some_and(is_profile_storage_path) {
+            stored.author.icon_url = urls.next().flatten();
         }
         out.push(stored.into_post_item(viewer_id, media));
     }
@@ -795,6 +811,7 @@ mod tests {
 
     struct FakePostRepo {
         viewers: HashMap<UserId, PostViewer>,
+        author_icons: Mutex<HashMap<UserId, String>>,
         posts: Mutex<Vec<MemPost>>,
         likes: Mutex<HashSet<(UserId, PostId)>>,
         shares: Mutex<HashSet<(UserId, PostId)>>,
@@ -806,6 +823,7 @@ mod tests {
         fn new(viewers: Vec<PostViewer>) -> Self {
             Self {
                 viewers: viewers.into_iter().map(|v| (v.user_id, v)).collect(),
+                author_icons: Mutex::new(HashMap::new()),
                 posts: Mutex::new(Vec::new()),
                 likes: Mutex::new(HashSet::new()),
                 shares: Mutex::new(HashSet::new()),
@@ -858,7 +876,7 @@ mod tests {
                     college: None,
                     department_name: None,
                     grade: None,
-                    icon_url: None,
+                    icon_url: self.author_icons.lock().expect("lock").get(&p.author_id).cloned(),
                 },
                 body: p.body.clone(),
                 place: p.place.clone(),
@@ -1715,5 +1733,64 @@ mod tests {
         assert_eq!(detail.comments.len(), 1);
         assert_eq!(notif.sent.lock().expect("lock").len(), notif_before);
         assert_eq!(ulogs.0.lock().expect("lock").len(), logs_before);
+    }
+
+    #[tokio::test]
+    async fn sd03_sd05_投稿者とコメント投稿者のアイコンも添付と1回の一括署名で変換する() {
+        let (mut deps, _, _, _) = setup();
+        let posts_repo = Arc::new(FakePostRepo::new(vec![
+            PostViewer {
+                user_id: UserId(1),
+                user_type: UserType::Student,
+                department_id: Some(DepartmentId(1)),
+            },
+            PostViewer {
+                user_id: UserId(2),
+                user_type: UserType::Student,
+                department_id: Some(DepartmentId(1)),
+            },
+        ]));
+        {
+            let mut icons = posts_repo.author_icons.lock().expect("lock");
+            icons.insert(UserId(1), "profiles/1/icon.png".into());
+            icons.insert(UserId(2), "profiles/2/missing.png".into());
+        }
+        let storage = Arc::new(FakeMediaStorage {
+            unsignable: HashSet::from(["profiles/2/missing.png".to_string()]),
+            ..Default::default()
+        });
+        deps.posts = posts_repo;
+        deps.media_storage = storage.clone();
+
+        let p1 = create_post(&deps, UserId(1), photo_post(&["posts/1/a.jpg"])).await.expect("p1");
+        assert_eq!(
+            p1.author.icon_url.as_deref(),
+            Some("https://storage.test/signed/profiles/1/icon.png")
+        );
+        let c1 = create_comment(&deps, UserId(2), p1.post_id, "アイコン欠損コメント")
+            .await
+            .expect("comment");
+        assert_eq!(c1.author.icon_url, None, "署名できないアイコンは None に落とす");
+
+        // タイムライン一覧で添付と投稿者アイコンを 1 回のバッチで署名
+        *storage.download_calls.lock().expect("lock") = 0;
+        let tl =
+            list_timeline(&deps, UserId(1), PostFilter::default(), None, None).await.expect("tl");
+        assert_eq!(*storage.download_calls.lock().expect("lock"), 1);
+        assert_eq!(
+            tl.posts[0].author.icon_url.as_deref(),
+            Some("https://storage.test/signed/profiles/1/icon.png")
+        );
+        assert_eq!(tl.posts[0].media[0].url, "https://storage.test/signed/posts/1/a.jpg");
+
+        // 投稿詳細でも本体とコメントをまとめて 1 回のバッチで署名
+        *storage.download_calls.lock().expect("lock") = 0;
+        let detail = get_post_detail(&deps, UserId(1), p1.post_id).await.expect("detail");
+        assert_eq!(*storage.download_calls.lock().expect("lock"), 1);
+        assert_eq!(
+            detail.post.author.icon_url.as_deref(),
+            Some("https://storage.test/signed/profiles/1/icon.png")
+        );
+        assert_eq!(detail.comments[0].author.icon_url, None);
     }
 }

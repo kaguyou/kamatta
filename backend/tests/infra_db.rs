@@ -7215,3 +7215,71 @@ async fn pg_events_sd19_sd22_プロフィールイベントは開催中と未来
     let page2_ids: Vec<_> = page2.iter().map(|e| e.event_id).collect();
     assert_eq!(page2_ids, past_newest_first[17..].to_vec());
 }
+
+#[tokio::test]
+#[ignore = "make test-db が KAMATTA_TEST_DATABASE_URL を渡して実行する"]
+async fn pg_イベント検索でカバー画像の保存先パスが取得できる() {
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+
+    let now = Utc.with_ymd_and_hms(2026, 12, 18, 3, 0, 0).single().expect("now");
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
+         VALUES ('ga-se-cov', 'a024c0901@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+    let ga_id: i64 = sqlx::query_scalar(
+        "SELECT google_account_id FROM google_accounts WHERE google_sub = 'ga-se-cov'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("ga_id");
+    let uid: i64 = sqlx::query_scalar(
+        "INSERT INTO users (google_account_id, user_type, student_number, is_deleted)
+         VALUES ($1, 1, 'a024c0901', false)
+         RETURNING user_id",
+    )
+    .bind(ga_id)
+    .fetch_one(&pool)
+    .await
+    .expect("uid");
+    sqlx::query("INSERT INTO profiles (user_id, display_name) VALUES ($1, '検索 カバー確認')")
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .expect("profile");
+    sqlx::query(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, cover_image_url,
+                             starts_at, ends_at, venue_type, event_place, visibility,
+                             has_capacity, event_status, is_deleted, posted_at)
+         VALUES ($1, 'カバー付き検索イベント', '検索 カバー確認', 'events/1/cover.png',
+                 $2, $3, 2, '渋谷', 1, false, 1, false, $4)",
+    )
+    .bind(uid)
+    .bind(now + TimeDelta::hours(2))
+    .bind(now + TimeDelta::hours(4))
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("event");
+
+    let search_repo = kamatta_backend::infra::pg_search::PgSearchRepo::new(pool.clone());
+    let viewer = kamatta_backend::domain::post::PostViewer {
+        user_id: UserId(uid),
+        user_type: kamatta_backend::domain::user::UserType::Student,
+        department_id: None,
+    };
+    let found = kamatta_backend::domain::search::SearchEventQueryRepo::search_visible_events(
+        &search_repo,
+        &viewer,
+        "カバー付き",
+        10,
+        0,
+    )
+    .await
+    .expect("search_visible_events");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].cover_image_url.as_deref(), Some("events/1/cover.png"));
+}

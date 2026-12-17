@@ -707,6 +707,7 @@ fn setup_router() -> (Router, Arc<Mutex<Store>>, String, String, String, String)
             event_title: "図書館ツアー".into(),
             organizer_id: UserId(2),
             organizer_display_name: "山田 花子".into(),
+            cover_image_url: None,
             starts_at: Utc.with_ymd_and_hms(2026, 12, 18, 3, 0, 0).single().expect("t"),
             ends_at: Utc.with_ymd_and_hms(2026, 12, 18, 4, 0, 0).single().expect("t"),
             venue_type: 1,
