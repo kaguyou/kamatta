@@ -17,6 +17,7 @@ use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
+use crate::app::social::SocialDeps;
 use crate::infra::local_storage::LocalDiskMediaStorage;
 
 /// ローカル開発時(`KAMATTA_DEV_AUTH=1` かつ Supabase 未設定)だけ有効になるメディア保存先(ADR-0069)。
@@ -53,6 +54,8 @@ pub struct AppState {
     pub facility_posts: FacilityPostsDeps,
     /// 学内マップ(施設状況)(sd37)
     pub admin_facilities: AdminFacilitiesDeps,
+    /// 交流機能(sd19・20・21・22・16・06)
+    pub social: SocialDeps,
 }
 
 impl FromRef<AppState> for AuthDeps {
@@ -136,5 +139,11 @@ impl FromRef<AppState> for FacilityPostsDeps {
 impl FromRef<AppState> for AdminFacilitiesDeps {
     fn from_ref(state: &AppState) -> Self {
         state.admin_facilities.clone()
+    }
+}
+
+impl FromRef<AppState> for SocialDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.social.clone()
     }
 }

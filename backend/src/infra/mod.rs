@@ -16,6 +16,7 @@ pub mod pg_notification_type_settings;
 pub mod pg_permission_requests;
 pub mod pg_posts;
 pub mod pg_profiles;
+pub mod pg_social;
 pub mod pg_user_operation_logs;
 pub mod pg_users;
 pub mod supabase_storage;

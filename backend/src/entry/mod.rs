@@ -4,7 +4,7 @@ mod error;
 mod routes;
 pub mod state;
 
-pub use routes::{app_router, posts_router, router, router_with_deps};
+pub use routes::{app_router, posts_router, router, router_with_deps, social_router};
 pub use state::{AppState, DevMediaStorage};
 
 use std::sync::Arc;
@@ -24,6 +24,7 @@ use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
+use crate::app::social::SocialDeps;
 use crate::domain::auth::IdTokenVerifier;
 use crate::domain::clock::Clock;
 use crate::domain::media::MediaStorage;
@@ -225,6 +226,7 @@ pub fn build_app_state_with_storage(
     let permission_requests =
         Arc::new(infra::pg_permission_requests::PgPermissionRequestRepo::new(pool.clone()));
     let pg_posts = Arc::new(infra::pg_posts::PgPostRepo::new(pool.clone()));
+    let pg_social = Arc::new(infra::pg_social::PgSocialRepo::new(pool.clone()));
     let facilities = Arc::new(infra::pg_facilities::PgFacilityRepo::new(pool.clone()));
     let congestion = Arc::new(infra::pg_facilities::PgCongestionStatusRepo::new(pool.clone()));
     let facility_use_plans =
@@ -310,11 +312,23 @@ pub fn build_app_state_with_storage(
         departments,
         follows: pg_posts.clone(),
         direct_messages: pg_posts.clone(),
-        notifications: pg_posts,
+        notifications: pg_posts.clone(),
+        media_storage: media_storage.clone(),
+        token_generator: token_generator.clone(),
+        user_operation_logs: user_operation_logs.clone(),
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+    };
+    let social = SocialDeps {
+        posts: pg_posts,
+        profiles: pg_social.clone(),
+        follows: pg_social.clone(),
+        user_notifications: pg_social.clone(),
+        notifications: pg_social.clone(),
+        reports: pg_social,
         media_storage,
         token_generator,
         user_operation_logs: user_operation_logs.clone(),
-        admin_operation_logs: admin_operation_logs.clone(),
         clock: clock.clone(),
     };
     let campus_map = CampusMapDeps {
@@ -354,6 +368,7 @@ pub fn build_app_state_with_storage(
         campus_map,
         facility_posts,
         admin_facilities,
+        social,
     }
 }
 

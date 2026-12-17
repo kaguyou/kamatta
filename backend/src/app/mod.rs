@@ -13,3 +13,4 @@ pub mod health;
 pub mod posts;
 pub mod register;
 pub mod settings;
+pub mod social;

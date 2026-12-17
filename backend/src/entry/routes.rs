@@ -24,6 +24,7 @@ use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::{CreatePostCommand, PostsDeps, SaveDraftCommand};
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
+use crate::app::social::{CreateReportCommand, SocialDeps, UpdateProfileCommand};
 use crate::domain::admin::{AdminListItem, AdminLoginOutcome, AdminProfile};
 use crate::domain::admin_operation_log::AdminOperationLogEntry;
 use crate::domain::auth::{
@@ -49,6 +50,12 @@ use crate::domain::post::{
 };
 use crate::domain::settings::{
     DeleteAccountOutcome, LogoutOutcome, NotificationKindUpdated, NotifyOnUpdated, UserSettings,
+};
+use crate::domain::social::{
+    CreateReportOutcome, EditableProfile, FollowFilter, FollowListOutcome, FollowTab,
+    FollowToggleOutcome, NotificationFilter, NotificationListOutcome, OtherUserProfileOutcome,
+    OwnProfileOutcome, PinPostOutcome, ReportTargetPreview, ReportTargetType, SharedPostsOutcome,
+    UserNotificationToggleOutcome, UserProfileDetail,
 };
 use crate::domain::user::{SuspendedUserAccount, UserId};
 use crate::domain::user_operation_log::UserOperationLogEntry;
@@ -100,7 +107,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/posts/count", get(count_posts))
         .route("/posts/drafts", get(list_drafts).post(save_draft))
         .route("/posts/media/upload-urls", post(issue_upload_urls))
-        .route("/posts/{post_id}", get(get_post_detail).delete(delete_post))
+        .route("/posts/{post_id}", get(get_post_detail).patch(edit_post).delete(delete_post))
         .route("/posts/{post_id}/comments", post(create_comment))
         .route("/posts/{post_id}/like", post(toggle_like))
         .route("/posts/{post_id}/share", post(toggle_share))
@@ -138,6 +145,19 @@ pub fn app_router(state: AppState) -> Router {
             delete(admin_delete_congestion_status),
         )
         .route("/admin/facilities/use-plans/{use_plan_id}", delete(admin_delete_facility_use_plan))
+        // --- 交流機能(sd19・20・21・22・16・06) ---
+        .route("/profile/me", get(get_own_profile).patch(update_profile))
+        .route("/profile/me/shares", get(list_own_shared_posts))
+        .route("/profile/me/edit", get(get_editable_profile))
+        .route("/profile/me/media/upload-url", post(issue_profile_image_upload_url))
+        .route("/posts/{post_id}/pin", post(toggle_pin_post))
+        .route("/users/{user_id}/follows", get(list_follows))
+        .route("/users/{user_id}/profile", get(get_user_profile))
+        .route("/users/{user_id}/follow", post(toggle_follow))
+        .route("/users/{user_id}/notification", post(toggle_user_notification))
+        .route("/notifications", get(list_notifications))
+        .route("/reports/target", get(get_report_target))
+        .route("/reports", post(create_report))
         .with_state(state)
 }
 
@@ -195,6 +215,55 @@ pub fn router_with_deps(deps: AuthDeps) -> Router {
         .route("/auth/login", post(login))
         .route("/auth/session", get(session))
         .with_state(deps)
+}
+
+/// 交流機能と認証だけで組み立てるルータ(交流の統合テスト用)。
+pub fn social_router(
+    auth: AuthDeps,
+    social: SocialDeps,
+    dev_media_storage: DevMediaStorage,
+) -> Router {
+    #[derive(Clone)]
+    struct SocialTestState {
+        auth: AuthDeps,
+        social: SocialDeps,
+        dev_media_storage: DevMediaStorage,
+    }
+    impl axum::extract::FromRef<SocialTestState> for AuthDeps {
+        fn from_ref(s: &SocialTestState) -> Self {
+            s.auth.clone()
+        }
+    }
+    impl axum::extract::FromRef<SocialTestState> for SocialDeps {
+        fn from_ref(s: &SocialTestState) -> Self {
+            s.social.clone()
+        }
+    }
+    impl axum::extract::FromRef<SocialTestState> for DevMediaStorage {
+        fn from_ref(s: &SocialTestState) -> Self {
+            s.dev_media_storage.clone()
+        }
+    }
+    Router::new()
+        .route("/profile/me", get(get_own_profile).patch(update_profile))
+        .route("/profile/me/shares", get(list_own_shared_posts))
+        .route("/profile/me/edit", get(get_editable_profile))
+        .route("/profile/me/media/upload-url", post(issue_profile_image_upload_url))
+        .route("/posts/{post_id}", patch(edit_post))
+        .route("/posts/{post_id}/pin", post(toggle_pin_post))
+        .route("/users/{user_id}/follows", get(list_follows))
+        .route("/users/{user_id}/profile", get(get_user_profile))
+        .route("/users/{user_id}/follow", post(toggle_follow))
+        .route("/users/{user_id}/notification", post(toggle_user_notification))
+        .route("/notifications", get(list_notifications))
+        .route("/reports/target", get(get_report_target))
+        .route("/reports", post(create_report))
+        .route(
+            "/dev/media/upload/{token}",
+            put(dev_media_upload).layer(DefaultBodyLimit::max(MAX_VIDEO_BYTES as usize + 1024)),
+        )
+        .route("/dev/media/files/{token}", get(dev_media_download))
+        .with_state(SocialTestState { auth, social, dev_media_storage })
 }
 
 async fn health() -> Json<Health> {
@@ -1060,4 +1129,250 @@ async fn admin_delete_facility_use_plan(
     )
     .await?;
     Ok(Json(outcome))
+}
+
+// === 交流機能(sd19・20・21・22・16・06) ===================================================
+
+#[derive(Deserialize)]
+struct PageQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd19-2〜9: 自分のプロフィールと自分の投稿一覧。
+async fn get_own_profile(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Json<OwnProfileOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::social::get_own_profile(&deps, user_id, q.limit, q.offset).await?))
+}
+
+/// sd19-19〜24: 自分が共有した投稿一覧。
+async fn list_own_shared_posts(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Json<SharedPostsOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::social::list_own_shared_posts(&deps, user_id, q.limit, q.offset).await?))
+}
+
+#[derive(Deserialize)]
+struct EditPostRequest {
+    body: String,
+}
+
+/// sd19-28〜35: 自分の公開済み投稿本文を編集する。
+async fn edit_post(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Path(post_id): Path<i64>,
+    Json(req): Json<EditPostRequest>,
+) -> ApiResult<Json<PostItem>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::social::edit_post(&deps, user_id, PostId(post_id), &req.body).await?))
+}
+
+/// sd19-37〜41: 自分のトップレベル投稿の固定状態を切り替える。
+async fn toggle_pin_post(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Path(post_id): Path<i64>,
+) -> ApiResult<Json<PinPostOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::social::toggle_pin_post(&deps, user_id, PostId(post_id)).await?))
+}
+
+/// sd20-2〜8: プロフィール編集画面の初期情報を取得する。
+async fn get_editable_profile(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+) -> ApiResult<Json<EditableProfile>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::social::get_editable_profile(&deps, user_id).await?))
+}
+
+/// sd20-16〜18: プロフィール画像の一時アップロード URL を発行する。
+async fn issue_profile_image_upload_url(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Json(req): Json<UploadFileSpec>,
+) -> ApiResult<Json<IssuedUploadUrl>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::social::issue_profile_image_upload_url(&deps, user_id, &req).await?))
+}
+
+#[derive(Deserialize)]
+struct UpdateProfileRequest {
+    display_name: String,
+    grade: Option<i32>,
+    bio: Option<String>,
+    icon_url: Option<String>,
+    header_url: Option<String>,
+}
+
+/// sd20-20〜27: プロフィールを更新する。
+async fn update_profile(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Json(req): Json<UpdateProfileRequest>,
+) -> ApiResult<Json<UserProfileDetail>> {
+    let user_id = require_user(auth)?;
+    let updated = app::social::update_profile(
+        &deps,
+        user_id,
+        UpdateProfileCommand {
+            display_name: req.display_name,
+            grade: req.grade,
+            bio: req.bio,
+            icon_url: req.icon_url,
+            header_url: req.header_url,
+        },
+    )
+    .await?;
+    Ok(Json(updated))
+}
+
+#[derive(Deserialize)]
+struct FollowListQuery {
+    tab: Option<String>,
+    q: Option<String>,
+    college: Option<String>,
+    department_id: Option<i64>,
+    grade: Option<i32>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd21-2〜27: 指定ユーザーのフォロー中・フォロワー一覧を取得する。
+async fn list_follows(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Path(user_id): Path<i64>,
+    Query(q): Query<FollowListQuery>,
+) -> ApiResult<Json<FollowListOutcome>> {
+    let viewer_id = require_user(auth)?;
+    let tab = match q.tab.as_deref().unwrap_or("following") {
+        "following" => FollowTab::Following,
+        "followers" => FollowTab::Followers,
+        other => return Err(DomainError::Invalid(format!("tab が不正: {other}")).into()),
+    };
+    let filter =
+        FollowFilter::normalized(q.q.as_deref(), q.college.as_deref(), q.department_id, q.grade)?;
+    Ok(Json(
+        app::social::list_follows(
+            &deps,
+            viewer_id,
+            UserId(user_id),
+            tab,
+            filter,
+            q.limit,
+            q.offset,
+        )
+        .await?,
+    ))
+}
+
+/// sd22-2〜19: 他ユーザーのプロフィールと公開範囲内投稿一覧を取得する。
+async fn get_user_profile(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Path(user_id): Path<i64>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Json<OtherUserProfileOutcome>> {
+    let viewer_id = require_user(auth)?;
+    Ok(Json(
+        app::social::get_user_profile(&deps, viewer_id, UserId(user_id), q.limit, q.offset).await?,
+    ))
+}
+
+/// sd21-31〜46・sd22-27〜42: フォローを切り替える。
+async fn toggle_follow(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Path(user_id): Path<i64>,
+) -> ApiResult<Json<FollowToggleOutcome>> {
+    let viewer_id = require_user(auth)?;
+    Ok(Json(app::social::toggle_follow(&deps, viewer_id, UserId(user_id)).await?))
+}
+
+/// sd22-44〜53: 相手別通知(ベル)を切り替える。
+async fn toggle_user_notification(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Path(user_id): Path<i64>,
+) -> ApiResult<Json<UserNotificationToggleOutcome>> {
+    let viewer_id = require_user(auth)?;
+    Ok(Json(app::social::toggle_user_notification(&deps, viewer_id, UserId(user_id)).await?))
+}
+
+#[derive(Deserialize)]
+struct NotificationQuery {
+    filter: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd16-2〜10: 自分宛ての通知一覧を取得し既読化する。
+async fn list_notifications(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Query(q): Query<NotificationQuery>,
+) -> ApiResult<Json<NotificationListOutcome>> {
+    let user_id = require_user(auth)?;
+    let filter = match q.filter.as_deref().unwrap_or("all") {
+        "all" => NotificationFilter::All,
+        "posts" => NotificationFilter::Posts,
+        "events" => NotificationFilter::Events,
+        other => return Err(DomainError::Invalid(format!("filter が不正: {other}")).into()),
+    };
+    Ok(Json(app::social::list_notifications(&deps, user_id, filter, q.limit, q.offset).await?))
+}
+
+#[derive(Deserialize)]
+struct ReportTargetQuery {
+    target_type: String,
+    target_id: i64,
+}
+
+/// sd06-2〜15: 通報対象の要約を取得する。
+async fn get_report_target(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Query(q): Query<ReportTargetQuery>,
+) -> ApiResult<Json<ReportTargetPreview>> {
+    let viewer_id = require_user(auth)?;
+    let target_type = ReportTargetType::parse(&q.target_type)?;
+    Ok(Json(app::social::get_report_target(&deps, viewer_id, target_type, q.target_id).await?))
+}
+
+#[derive(Deserialize)]
+struct CreateReportRequest {
+    target_type: ReportTargetType,
+    target_id: i64,
+    reason: i32,
+    detail: Option<String>,
+}
+
+/// sd06-20〜28: 通報を登録する。
+async fn create_report(
+    auth: Authenticated,
+    State(deps): State<SocialDeps>,
+    Json(req): Json<CreateReportRequest>,
+) -> ApiResult<(StatusCode, Json<CreateReportOutcome>)> {
+    let reporter_id = require_user(auth)?;
+    let outcome = app::social::create_report(
+        &deps,
+        reporter_id,
+        CreateReportCommand {
+            target_type: req.target_type,
+            target_id: req.target_id,
+            reason: req.reason,
+            detail: req.detail,
+        },
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(outcome)))
 }

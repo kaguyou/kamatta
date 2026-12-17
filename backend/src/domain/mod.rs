@@ -16,5 +16,6 @@ pub mod permission_request;
 pub mod post;
 pub mod profile;
 pub mod settings;
+pub mod social;
 pub mod user;
 pub mod user_operation_log;
