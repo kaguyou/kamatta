@@ -81,6 +81,7 @@ data class SearchEventItem(
     @SerialName("event_title") val eventTitle: String,
     @SerialName("organizer_id") val organizerId: Long,
     @SerialName("organizer_display_name") val organizerDisplayName: String,
+    @SerialName("cover_image_url") val coverImageUrl: String? = null,
     @SerialName("starts_at") val startsAt: String,
     @SerialName("ends_at") val endsAt: String,
     @SerialName("venue_type") val venueType: Int,

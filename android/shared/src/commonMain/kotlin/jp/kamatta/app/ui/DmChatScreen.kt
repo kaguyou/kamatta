@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,6 +100,15 @@ fun DmChatScreen(
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         val title = state.partner?.displayName?.ifEmpty { "DMトーク" } ?: "DMトーク"
+                        if (state.partner != null) {
+                            UserAvatar(
+                                iconUrl = state.partner?.iconUrl,
+                                displayName = title,
+                                size = 32.dp,
+                                fontSize = 13.sp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
                         Text(
                             text = title,
                             fontSize = 17.sp,
@@ -149,6 +160,17 @@ fun DmChatScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     ) {
+                                        if (!item.isVideo) {
+                                            KamattaAsyncImage(
+                                                model = item.bytes,
+                                                contentDescription = "選択した写真 ${idx + 1}",
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .clip(RoundedCornerShape(6.dp)),
+                                                fallbackText = null,
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                        }
                                         Text(
                                             text = if (item.isVideo) "動画" else "写真${idx + 1}",
                                             fontSize = 11.sp,
@@ -307,19 +329,17 @@ private fun DmMessageBubble(
                         if (!message.body.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(6.dp))
                         }
-                        // 写真・動画の実画像表示は #152(PostCard と同じ)
-                        val firstKind = message.media.first().fileKind
-                        val label = if (firstKind == "video") {
-                            "添付: 動画 1件"
+                        val sortedMedia = message.media.sortedBy { it.sortOrder }
+                        if (sortedMedia.any { it.fileKind == "video" }) {
+                            VideoPlaceholderBox(height = 120.dp)
                         } else {
-                            "添付: 写真 ${message.media.size}枚"
+                            PhotoGrid(
+                                photoUrls = sortedMedia.map { it.url },
+                                singleHeight = 180.dp,
+                                twoUpHeight = 120.dp,
+                                gridHeight = 104.dp,
+                            )
                         }
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.OnPrimaryContainer,
-                        )
                     }
                 }
             }

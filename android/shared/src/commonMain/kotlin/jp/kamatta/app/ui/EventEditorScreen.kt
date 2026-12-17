@@ -31,10 +31,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.EventVenueTypeOption
+import jp.kamatta.app.util.resolveMediaUrl
 import kotlinx.coroutines.launch
 
 @Composable
@@ -94,8 +96,21 @@ fun EventEditorScreen(
                 }
             }
 
-            // sd09-20〜23: カバー画像(任意)
+            // sd09-20〜23: カバー画像(任意。選んだ画像または登録済み画像を枠いっぱいに表示する)
             Label("カバー画像", required = false)
+            if (ui.showsCover) {
+                val previewModel: Any? = ui.newCover?.bytes
+                    ?: resolveMediaUrl(LocalApiBaseUrl.current, ui.existingCoverUrl)
+                KamattaAsyncImage(
+                    model = previewModel,
+                    contentDescription = "カバー画像のプレビュー",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                    fallbackText = "カバー画像を読み込めませんでした",
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = when {

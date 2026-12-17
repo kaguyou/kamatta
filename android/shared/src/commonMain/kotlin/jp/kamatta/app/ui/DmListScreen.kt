@@ -140,20 +140,12 @@ private fun DmRoomRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .background(KamattaColors.Avatar),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = room.partner.displayName.take(1).ifEmpty { "?" },
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = KamattaColors.OnPrimaryContainer,
-            )
-        }
+        UserAvatar(
+            iconUrl = room.partner.iconUrl,
+            displayName = room.partner.displayName,
+            size = 42.dp,
+            fontSize = 16.sp,
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(

@@ -205,19 +205,13 @@ private fun NotificationRow(item: NotificationItem, onClick: () -> Unit) {
     ) {
         Row(modifier = Modifier.padding(12.dp)) {
             val actorName = item.actor?.displayName
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(KamattaColors.Avatar),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = actorName?.take(1)?.ifEmpty { null } ?: "!",
-                    fontWeight = FontWeight.Bold,
-                    color = KamattaColors.OnPrimaryContainer,
-                )
-            }
+            UserAvatar(
+                iconUrl = item.actor?.iconUrl,
+                displayName = actorName.orEmpty(),
+                size = 36.dp,
+                fallbackInitial = actorName?.take(1)?.ifEmpty { null } ?: "!",
+                fontSize = 14.sp,
+            )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

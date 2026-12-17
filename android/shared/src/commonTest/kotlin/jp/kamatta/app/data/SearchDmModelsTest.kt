@@ -93,6 +93,29 @@ class SearchDmModelsTest {
         assertEquals("教職員", parsed.users.first().affiliationLabel())
         assertTrue(parsed.events.first().isCanceled)
         assertEquals("中央図書館", parsed.events.first().placeLabel())
+        assertEquals(null, parsed.events.first().coverImageUrl)
+    }
+
+    @Test
+    fun 検索結果のイベントカバー画像urlを読み込める() {
+        val raw = """
+            {
+              "event_id": 6,
+              "event_title": "カバーありイベント",
+              "organizer_id": 2,
+              "organizer_display_name": "学生会",
+              "cover_image_url": "/dev/media/files/cover-tok",
+              "starts_at": "2026-12-18T07:00:00Z",
+              "ends_at": "2026-12-18T09:00:00Z",
+              "venue_type": 2,
+              "event_place": "講堂",
+              "event_status": 1,
+              "visibility": "whole_campus"
+            }
+        """.trimIndent()
+        val parsed = json.decodeFromString<SearchEventItem>(raw)
+        assertEquals("/dev/media/files/cover-tok", parsed.coverImageUrl)
+        assertFalse(parsed.isCanceled)
     }
 
     @Test

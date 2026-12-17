@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,6 +44,7 @@ import jp.kamatta.app.data.EventDetailDto
 import jp.kamatta.app.data.EventQuestionDto
 import jp.kamatta.app.util.formatJstMonthDayTime
 import jp.kamatta.app.util.formatJstTime
+import jp.kamatta.app.util.resolveMediaUrl
 import kotlinx.coroutines.launch
 
 @Composable
@@ -270,12 +272,16 @@ private fun EventDetailBody(
             }
         }
         if (ev.hasCoverImage) {
-            // 画像の描画(AsyncImage など)は #152。ここでは枠だけ出す
-            Surface(shape = RoundedCornerShape(12.dp), color = KamattaColors.SurfaceVariant) {
-                Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                    Text("${ev.title}のカバー画像", fontSize = 12.sp, color = KamattaColors.TextSecondary)
-                }
-            }
+            val coverUrl = resolveMediaUrl(LocalApiBaseUrl.current, ev.coverImageUrl)
+            KamattaAsyncImage(
+                model = coverUrl,
+                contentDescription = "${ev.title}のカバー画像",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
+                    .clip(RoundedCornerShape(12.dp)),
+                fallbackText = "カバー画像を読み込めませんでした",
+            )
         }
         Text(ev.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
 

@@ -386,20 +386,12 @@ private fun FollowUserRow(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(KamattaColors.Avatar),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = user.displayName.take(1).ifEmpty { "?" },
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = KamattaColors.OnPrimaryContainer,
-                )
-            }
+            UserAvatar(
+                iconUrl = user.iconUrl,
+                displayName = user.displayName,
+                size = 42.dp,
+                fontSize = 15.sp,
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(

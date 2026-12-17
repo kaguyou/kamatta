@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.EventListItemDto
 import jp.kamatta.app.util.formatJstMonthDayTime
+import jp.kamatta.app.util.resolveMediaUrl
 
 /** 参加人数の表示(「56 / 60人が参加」「27人が参加」)。 */
 fun participantLabel(hasCapacity: Boolean, capacity: Int?, participantCount: Long): String =
@@ -69,6 +72,17 @@ fun EventCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val coverUrl = resolveMediaUrl(LocalApiBaseUrl.current, event.coverImageUrl)
+            if (coverUrl != null) {
+                KamattaAsyncImage(
+                    model = coverUrl,
+                    contentDescription = "${event.title}のカバー画像",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(156.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = event.title,

@@ -171,7 +171,8 @@ fun ProfileScreen(
                     item {
                         Surface(color = KamattaColors.Surface) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                // プロフィール上部帯(fragment_profile.xml)
+                                // プロフィール上部帯(sd19・fragment_profile.xml: ヘッダー画像 + アイコン画像)
+                                ProfileHeaderBanner(headerUrl = profile.headerUrl)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -179,20 +180,12 @@ fun ProfileScreen(
                                         .padding(16.dp),
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(68.dp)
-                                                .clip(CircleShape)
-                                                .background(KamattaColors.Avatar),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = profile.displayName.take(1).ifEmpty { "?" },
-                                                fontSize = 24.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = KamattaColors.OnPrimaryContainer,
-                                            )
-                                        }
+                                        UserAvatar(
+                                            iconUrl = profile.iconUrl,
+                                            displayName = profile.displayName,
+                                            size = 68.dp,
+                                            fontSize = 24.sp,
+                                        )
                                         Spacer(modifier = Modifier.width(14.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(

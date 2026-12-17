@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -168,11 +169,19 @@ fun ProfileEditScreen(
                         }
                     }
                 }
-                Text(
-                    text = if (ui.headerStoragePath.isNotEmpty()) "設定済み(保存すると反映されます)" else "未設定",
-                    fontSize = 12.sp,
-                    color = KamattaColors.TextSecondary,
+                ProfileHeaderBanner(
+                    headerUrl = ui.headerPreviewUrl,
+                    localBytes = ui.uploadedHeader?.bytes,
+                    height = 112.dp,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)),
                 )
+                if (ui.headerStoragePath.isEmpty()) {
+                    Text(
+                        text = "未設定",
+                        fontSize = 12.sp,
+                        color = KamattaColors.TextSecondary,
+                    )
+                }
             }
 
             // アイコン画像(写真を選んでアップロードするだけ。外の URL は入れられない: sd20・ADR-0069)
@@ -200,11 +209,25 @@ fun ProfileEditScreen(
                         }
                     }
                 }
-                Text(
-                    text = if (ui.iconStoragePath.isNotEmpty()) "設定済み(保存すると反映されます)" else "未設定",
-                    fontSize = 12.sp,
-                    color = KamattaColors.TextSecondary,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    UserAvatar(
+                        iconUrl = ui.iconPreviewUrl,
+                        displayName = ui.displayName,
+                        size = 64.dp,
+                        fontSize = 22.sp,
+                        localBytes = ui.uploadedIcon?.bytes,
+                    )
+                    if (ui.iconStoragePath.isEmpty()) {
+                        Text(
+                            text = "未設定",
+                            fontSize = 12.sp,
+                            color = KamattaColors.TextSecondary,
+                        )
+                    }
+                }
             }
 
             // 名前(必須、100 文字以内)
