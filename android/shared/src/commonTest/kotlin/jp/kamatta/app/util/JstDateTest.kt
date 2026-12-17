@@ -30,4 +30,15 @@ class JstDateTest {
         // 読めないものはそのまま
         assertEquals("not-a-time", formatJstMonthDayTime("not-a-time"))
     }
+
+    @Test
+    fun 日本時間の日付と時刻の入力をUTCのISO形式へ相互変換できる() {
+        assertEquals("2026-12-18", formatJstDate("2026-12-17T15:30:00Z"))
+        assertEquals("00:30", formatJstTime("2026-12-17T15:30:00Z"))
+        assertEquals("2026-12-18 00:30", formatJstDateTime("2026-12-17T15:30:00Z"))
+        assertEquals("2026-12-17T15:30:00Z", parseJstDateTimeToUtcIso("2026-12-18", "00:30"))
+        assertEquals("2026-12-18T08:00:00Z", parseJstDateTimeStringToUtcIso("2026-12-18 17:00"))
+        assertEquals(null, parseJstDateTimeToUtcIso("2026-02-30", "10:00"))
+        assertEquals(null, parseJstDateTimeToUtcIso("2026-12-18", "25:00"))
+    }
 }

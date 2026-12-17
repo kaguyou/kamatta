@@ -3,6 +3,7 @@ package jp.kamatta.app.ui
 // sd13 学内マップ画面
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,7 +31,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -53,9 +58,46 @@ fun CampusMapScreen(
     presenter: CampusMapPresenter,
     onOpenPostScreen: (outdoor: Boolean, buildingId: Long?, floorNumber: Int?) -> Unit,
     onSessionExpired: () -> Unit,
+    onOpenEventDetail: (Long) -> Unit = {},
+    onEditEvent: (Long) -> Unit = {},
+    onDeleteEvent: (Long) -> Unit = {},
 ) {
     val state by presenter.state.collectAsState()
     val scope = rememberCoroutineScope()
+    // sd13-40〜41: 長押しした自分のイベント(編集・削除のメニューを出す)
+    var menuEvent by remember { mutableStateOf<FloorEventItemDto?>(null) }
+    var confirmDeleteEvent by remember { mutableStateOf<FloorEventItemDto?>(null) }
+
+    menuEvent?.let { ev ->
+        AlertDialog(
+            onDismissRequest = { menuEvent = null },
+            title = { Text(ev.eventTitle) },
+            confirmButton = {
+                // sd13-42〜43: このイベントを編集を押す
+                TextButton(onClick = {
+                    menuEvent = null
+                    onEditEvent(ev.eventId)
+                }) { Text("このイベントを編集") }
+            },
+            dismissButton = {
+                // sd13 ref イベントの削除(sd40)
+                TextButton(onClick = {
+                    menuEvent = null
+                    confirmDeleteEvent = ev
+                }) { Text("このイベントを削除", color = KamattaColors.Error) }
+            },
+        )
+    }
+    confirmDeleteEvent?.let { ev ->
+        EventDeleteConfirmDialog(
+            title = ev.eventTitle,
+            onConfirm = {
+                confirmDeleteEvent = null
+                onDeleteEvent(ev.eventId)
+            },
+            onDismiss = { confirmDeleteEvent = null },
+        )
+    }
 
     LaunchedEffect(presenter) {
         if (state.buildings.isEmpty()) {
@@ -142,9 +184,9 @@ fun CampusMapScreen(
                     onSelectFloor = { floor ->
                         scope.launch { presenter.selectFloor(sel.buildingId, floor) }
                     },
-                    onEventTap = { ev ->
-                        presenter.showNotice("イベント「${ev.eventTitle}」の詳細画面は後続スライスで接続予定です")
-                    },
+                    // sd13-38〜39: イベントを押す
+                    onEventTap = { ev -> onOpenEventDetail(ev.eventId) },
+                    onEventLongPress = { ev -> menuEvent = ev },
                     onPostFloorClick = { floor ->
                         onOpenPostScreen(false, sel.buildingId, floor)
                     },
@@ -154,9 +196,8 @@ fun CampusMapScreen(
                 OutdoorSheetCard(
                     state = state,
                     onClose = { presenter.closeSheet() },
-                    onEventTap = { ev ->
-                        presenter.showNotice("イベント「${ev.eventTitle}」の詳細画面は後続スライスで接続予定です")
-                    },
+                    onEventTap = { ev -> onOpenEventDetail(ev.eventId) },
+                    onEventLongPress = { ev -> menuEvent = ev },
                     onPostOutdoorClick = { onOpenPostScreen(true, null, null) },
                 )
             }
@@ -306,6 +347,7 @@ private fun BuildingDetailSheetCard(
     onSelectCongestion: (Long, CongestionLevelOption) -> Unit,
     onSelectFloor: (Int) -> Unit,
     onEventTap: (FloorEventItemDto) -> Unit,
+    onEventLongPress: (FloorEventItemDto) -> Unit,
     onPostFloorClick: (Int) -> Unit,
 ) {
     Surface(
@@ -418,6 +460,7 @@ private fun BuildingDetailSheetCard(
                             events = state.schedules?.events.orEmpty(),
                             usePlans = state.schedules?.usePlans.orEmpty(),
                             onEventTap = onEventTap,
+                            onEventLongPress = onEventLongPress,
                         )
                         Button(
                             onClick = { onPostFloorClick(floor) },
@@ -442,6 +485,7 @@ private fun OutdoorSheetCard(
     state: CampusMapUiState,
     onClose: () -> Unit,
     onEventTap: (FloorEventItemDto) -> Unit,
+    onEventLongPress: (FloorEventItemDto) -> Unit,
     onPostOutdoorClick: () -> Unit,
 ) {
     Surface(
@@ -475,6 +519,7 @@ private fun OutdoorSheetCard(
                 events = state.schedules?.events.orEmpty(),
                 usePlans = state.schedules?.usePlans.orEmpty(),
                 onEventTap = onEventTap,
+                onEventLongPress = onEventLongPress,
             )
             Button(
                 onClick = onPostOutdoorClick,
@@ -613,6 +658,7 @@ private fun ScheduleListSection(
     events: List<FloorEventItemDto>,
     usePlans: List<FacilityUsePlanItemDto>,
     onEventTap: (FloorEventItemDto) -> Unit,
+    onEventLongPress: (FloorEventItemDto) -> Unit,
 ) {
     if (isLoading) {
         Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -632,10 +678,15 @@ private fun ScheduleListSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         events.forEach { ev ->
             Surface(
-                onClick = { onEventTap(ev) },
                 color = KamattaColors.Background,
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = { onEventTap(ev) },
+                        // sd13-40: 自分のイベントを長押しする
+                        onLongClick = if (ev.isMine) ({ onEventLongPress(ev) }) else null,
+                    ),
             ) {
                 Row(
                     modifier = Modifier.padding(10.dp),
