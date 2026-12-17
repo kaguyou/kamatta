@@ -1221,29 +1221,41 @@ impl PostRepo for PgPostRepo {
             .map_err(db_err)?;
             (false, cnt)
         } else {
-            sqlx::query(
+            // 同じ人の要求が同時に来ると、どちらの DELETE も 0 行になってここへ来る。
+            // 生きている行があれば何もしない(WHERE で更新を止める)ので、件数を足すのは 1 行入れたときだけ
+            let inserted = sqlx::query(
                 "INSERT INTO post_likes (user_id, post_id, liked_at)
                  VALUES ($1, $2, $3)
                  ON CONFLICT (user_id, post_id)
-                 DO UPDATE SET liked_at = EXCLUDED.liked_at, is_deleted = false, deleted_at = NULL",
+                 DO UPDATE SET liked_at = EXCLUDED.liked_at, is_deleted = false, deleted_at = NULL
+                 WHERE post_likes.is_deleted",
             )
             .bind(user_id.0)
             .bind(post_id.0)
             .bind(now)
             .execute(&mut *tx)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .rows_affected();
 
-            let (cnt,): (i32,) = sqlx::query_as(
-                "UPDATE posts
-                    SET like_count = like_count + 1
-                  WHERE post_id = $1
-                  RETURNING like_count",
-            )
-            .bind(post_id.0)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_err)?;
+            let (cnt,): (i32,) = if inserted == 1 {
+                sqlx::query_as(
+                    "UPDATE posts
+                        SET like_count = like_count + 1
+                      WHERE post_id = $1
+                      RETURNING like_count",
+                )
+                .bind(post_id.0)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_err)?
+            } else {
+                sqlx::query_as("SELECT like_count FROM posts WHERE post_id = $1")
+                    .bind(post_id.0)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(db_err)?
+            };
             (true, cnt)
         };
 
@@ -1284,29 +1296,41 @@ impl PostRepo for PgPostRepo {
             .map_err(db_err)?;
             (false, cnt)
         } else {
-            sqlx::query(
+            // 同じ人の要求が同時に来ると、どちらの DELETE も 0 行になってここへ来る。
+            // 生きている行があれば何もしない(WHERE で更新を止める)ので、件数を足すのは 1 行入れたときだけ
+            let inserted = sqlx::query(
                 "INSERT INTO post_shares (user_id, post_id, shared_at)
                  VALUES ($1, $2, $3)
                  ON CONFLICT (user_id, post_id)
-                 DO UPDATE SET shared_at = EXCLUDED.shared_at, is_deleted = false, deleted_at = NULL",
+                 DO UPDATE SET shared_at = EXCLUDED.shared_at, is_deleted = false, deleted_at = NULL
+                 WHERE post_shares.is_deleted",
             )
             .bind(user_id.0)
             .bind(post_id.0)
             .bind(now)
             .execute(&mut *tx)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .rows_affected();
 
-            let (cnt,): (i32,) = sqlx::query_as(
-                "UPDATE posts
-                    SET share_count = share_count + 1
-                  WHERE post_id = $1
-                  RETURNING share_count",
-            )
-            .bind(post_id.0)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_err)?;
+            let (cnt,): (i32,) = if inserted == 1 {
+                sqlx::query_as(
+                    "UPDATE posts
+                        SET share_count = share_count + 1
+                      WHERE post_id = $1
+                      RETURNING share_count",
+                )
+                .bind(post_id.0)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_err)?
+            } else {
+                sqlx::query_as("SELECT share_count FROM posts WHERE post_id = $1")
+                    .bind(post_id.0)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(db_err)?
+            };
             (true, cnt)
         };
 

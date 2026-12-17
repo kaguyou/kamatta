@@ -1683,6 +1683,125 @@ async fn 本物のdbで下書き公開と編集済み表示とリアクション
     assert_eq!(admin_log, (10, post_id));
 }
 
+/// 自分以外で行ロック待ちになっている接続が `n` 本になるまで待つ(同時実行の順番をテストで固定するため)。
+async fn wait_for_lock_waiters(pool: &PgPool, n: i64) {
+    for _ in 0..500 {
+        let (waiting,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("pg_stat_activity");
+        if waiting >= n {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("ロック待ちが {n} 本にならなかった");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_posts_同じ人のいいねと共有が同時に2回来ても件数は1だけ増える() {
+    use kamatta_backend::domain::post::{PostId, PostRepo};
+    use kamatta_backend::infra::pg_posts::PgPostRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email)
+         VALUES ('ga-r1', 'a024c0020@g.neec.ac.jp'), ('ga-r2', 'a024c0021@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+    let (author,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('ga-r1', 1, 1, 'a024c0020', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("author");
+    let (reactor,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('ga-r2', 1, 1, 'a024c0021', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("reactor");
+    let (post_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, '連打される投稿', $2, 1, false, false) RETURNING post_id",
+    )
+    .bind(author)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("post");
+
+    let repo = Arc::new(PgPostRepo::new(pool.clone()));
+    for kind in ["like", "share"] {
+        // 投稿の行をロックしておき、1 本目を「行を入れた後・件数を足す前」で止める。
+        // 2 本目はまだ見えない 1 本目の行を DELETE できず(0 行)、INSERT の衝突で 1 本目を待つ
+        let mut blocker = pool.begin().await.expect("begin");
+        sqlx::query("SELECT 1 FROM posts WHERE post_id = $1 FOR UPDATE")
+            .bind(post_id)
+            .execute(&mut *blocker)
+            .await
+            .expect("lock post");
+
+        let spawn_toggle = |repo: Arc<PgPostRepo>| {
+            tokio::spawn(async move {
+                if kind == "like" {
+                    repo.toggle_like(UserId(reactor), PostId(post_id), now)
+                        .await
+                        .map(|o| (o.liked, o.like_count))
+                } else {
+                    repo.toggle_share(UserId(reactor), PostId(post_id), now)
+                        .await
+                        .map(|o| (o.shared, o.share_count))
+                }
+            })
+        };
+        let first = spawn_toggle(repo.clone());
+        wait_for_lock_waiters(&pool, 1).await;
+        let second = spawn_toggle(repo.clone());
+        wait_for_lock_waiters(&pool, 2).await;
+        blocker.rollback().await.expect("unlock");
+
+        let r1 = first.await.expect("join 1").expect("toggle 1");
+        let r2 = second.await.expect("join 2").expect("toggle 2");
+        assert_eq!((r1, r2), ((true, 1), (true, 1)), "{kind}: 2 回目は件数を足さない");
+
+        let (like_count, share_count): (i32, i32) =
+            sqlx::query_as("SELECT like_count, share_count FROM posts WHERE post_id = $1")
+                .bind(post_id)
+                .fetch_one(&pool)
+                .await
+                .expect("counts");
+        let rows: (i64,) = sqlx::query_as(if kind == "like" {
+            "SELECT count(*) FROM post_likes WHERE post_id = $1 AND is_deleted = false"
+        } else {
+            "SELECT count(*) FROM post_shares WHERE post_id = $1 AND is_deleted = false"
+        })
+        .bind(post_id)
+        .fetch_one(&pool)
+        .await
+        .expect("rows");
+        assert_eq!(rows.0, 1);
+        if kind == "like" {
+            assert_eq!((like_count, share_count), (1, 0));
+        } else {
+            assert_eq!((like_count, share_count), (1, 1));
+        }
+    }
+}
+
 async fn reset_facility_tables(pool: &PgPool) {
     sqlx::query(
         "TRUNCATE TABLE congestion_statuses, facility_use_plans, event_visibility_targets, events,
