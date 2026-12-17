@@ -226,6 +226,27 @@ class PostPresentersTest {
     }
 
     @Test
+    fun timelineResetClearsSessionExpiredAndPreviousUsersPosts() = runTest {
+        val api = FakePostApi().apply { timelinePosts.add(samplePost(1L, "前の人に見えた投稿")) }
+        val tokens = FakePostTokenStorage()
+        val presenter = TimelinePresenter(api, tokens)
+        presenter.load()
+        presenter.applyFilter(PostFilter(grade = 2))
+        assertEquals(1, presenter.state.value.posts.size)
+
+        // トークンが消えて(401 と同じ)sessionExpired が立つ
+        tokens.value = null
+        presenter.load()
+        assertTrue(presenter.state.value.sessionExpired)
+
+        // ログインし直したときの reset() で初期状態に戻る
+        presenter.reset()
+        assertFalse(presenter.state.value.sessionExpired)
+        assertTrue(presenter.state.value.posts.isEmpty())
+        assertEquals(TimelineUiState(), presenter.state.value)
+    }
+
+    @Test
     fun sd04_composerValidatesUploadsMediaSelectsCollegeAndPublishesDraft() = runTest {
         val api = FakePostApi()
         val picker = FakeMediaPicker(

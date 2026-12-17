@@ -34,6 +34,14 @@ class TimelinePresenter(
     private val _state = MutableStateFlow(TimelineUiState())
     val state: StateFlow<TimelineUiState> = _state.asStateFlow()
 
+    /**
+     * ログイン・新規登録・ログアウトのときに初期状態へ戻す。App 直下で持つので、
+     * 401 で立てた sessionExpired や前の人の投稿・絞り込みを次の人に持ち越さない(#148 の合わせ込み、#147 と同じ型)。
+     */
+    fun reset() {
+        _state.value = TimelineUiState()
+    }
+
     /** sd03-1〜11 / sd03-12〜20: 現在のタブと絞り込み条件で投稿一覧を取得する。 */
     suspend fun load() {
         val token = tokenStorage.load()
