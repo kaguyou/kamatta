@@ -43,4 +43,4 @@
 ## 振り返り(完了時に書く)
 - 見積りとの差: 土台までで 1 日の見積りどおり(実装は agy、レビュー・検証は Claude)
 - 確かめたこと: `make check`、`./gradlew :androidApp:assembleDebug`。iOS は Linux ではビルドできないので、#143 の CI(ios.yml、macOS ランナー)で確かめた(4 分 12 秒で通過)
-- 残したこと(この計画を active/ に残す理由): Android エミュレータでの表示(手元の環境ではエミュレータが起動中に落ちた。Android Studio か実機で `make run-android` を見る)、iOS シミュレータでの表示(Mac 上で)、iOS の配布方法(【検討】の Issue に入れる)
+- 残したこと(この計画を active/ に残す理由): Android エミュレータでの表示(手元の環境ではエミュレータが起動中に落ちた。Android Studio か実機で `make run-android` を見る)、iOS シミュレータでの表示(Mac 上で)、iOS の配布方法(【検討】の Issue に入れる)、iOS から呼ぶ API の URL が `http://localhost:8080` に固定(`iosMain/MainViewController.kt`。Android の `-PkamattaApiUrl` にあたる差し替え口が要る。実機ではつながらない)

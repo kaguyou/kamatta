@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+# 同じ PR に続けて push したら、前の実行は止める(macOS は 10 倍で数えられる)
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ios-build:
     runs-on: macos-latest
