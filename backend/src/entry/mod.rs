@@ -12,6 +12,8 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use crate::app::auth::AuthDeps;
+use crate::app::register::RegisterDeps;
+use crate::app::settings::SettingsDeps;
 use crate::domain::auth::IdTokenVerifier;
 use crate::domain::clock::Clock;
 use crate::infra;
@@ -89,6 +91,48 @@ pub fn build_auth_deps(
     }
 }
 
+/// DB 接続プールと本番用の暗号・時刻実装からルータ全体の `AppState` を組み立てる。
+pub fn build_app_state(
+    pool: PgPool,
+    verifier: Arc<dyn IdTokenVerifier>,
+    clock: Arc<dyn Clock>,
+    allowed_hd: &str,
+) -> AppState {
+    let auth = build_auth_deps(pool.clone(), verifier, clock, allowed_hd);
+    let departments = Arc::new(infra::pg_departments::PgDepartmentRepo::new());
+    let profiles = Arc::new(infra::pg_profiles::PgProfileRepo::new(pool.clone()));
+    let account_lifecycle =
+        Arc::new(infra::pg_account_lifecycle::PgAccountLifecycleRepo::new(pool.clone()));
+    let notification_type_settings =
+        Arc::new(infra::pg_notification_type_settings::PgNotificationTypeSettingRepo::new(pool));
+    let register = RegisterDeps {
+        verifier: auth.verifier.clone(),
+        google_accounts: auth.google_accounts.clone(),
+        users: auth.users.clone(),
+        departments,
+        profiles: profiles.clone(),
+        account_lifecycle: account_lifecycle.clone(),
+        auto_login_tokens: auth.auto_login_tokens.clone(),
+        user_operation_logs: auth.user_operation_logs.clone(),
+        clock: auth.clock.clone(),
+        token_generator: auth.token_generator.clone(),
+        token_hasher: auth.token_hasher.clone(),
+        allowed_hd: auth.allowed_hd.clone(),
+    };
+    let settings = SettingsDeps {
+        users: auth.users.clone(),
+        profiles,
+        google_accounts: auth.google_accounts.clone(),
+        notification_type_settings,
+        account_lifecycle,
+        auto_login_tokens: auth.auto_login_tokens.clone(),
+        user_operation_logs: auth.user_operation_logs.clone(),
+        clock: auth.clock.clone(),
+        token_hasher: auth.token_hasher.clone(),
+    };
+    AppState { auth, register, settings }
+}
+
 /// 環境変数を読み、DB 接続・マイグレーションのあとに `PORT`(既定 8080)で待ち受ける。
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -111,12 +155,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             clock.clone(),
         )?)
     };
-    let deps = build_auth_deps(pool, verifier, clock, &config.allowed_hd);
+    let state = build_app_state(pool, verifier, clock, &config.allowed_hd);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port)).await?;
     tracing::info!(port = config.port, allowed_hd = %config.allowed_hd, "kamatta-backend を起動");
-    axum::serve(listener, app_router(AppState { auth: deps }))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(listener, app_router(state)).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
 }
 

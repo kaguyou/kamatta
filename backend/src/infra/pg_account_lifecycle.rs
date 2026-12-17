@@ -1,0 +1,566 @@
+//! アカウント削除(sd23-51〜104)と 30 日以内のアカウント復活(sd02-34〜81)の PostgreSQL 実装。
+//! すべての論理削除・復元と件数更新(ADR-0009・ADR-0011)を 1 トランザクションで行う。
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+
+use crate::domain::account_lifecycle::{
+    AccountDeletionSummary, AccountLifecycleRepo, AccountRestoreSummary,
+};
+use crate::domain::error::DomainResult;
+use crate::domain::user::UserId;
+use crate::infra::db_err;
+
+/// 通知種別 10: イベントの中止(常に届く。er-diagram.md・product-specs/通知.md)。
+const NOTIFICATION_KIND_EVENT_CANCELED: i32 = 10;
+const MAX_NOTIFICATION_DETAIL_CHARS: usize = 500;
+
+pub struct PgAccountLifecycleRepo {
+    pool: PgPool,
+}
+
+impl PgAccountLifecycleRepo {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct UpcomingParticipantRow {
+    event_id: i64,
+    user_id: i64,
+    event_title: String,
+}
+
+#[async_trait]
+impl AccountLifecycleRepo for PgAccountLifecycleRepo {
+    async fn soft_delete_user_data(
+        &self,
+        user_id: UserId,
+        deleted_at: DateTime<Utc>,
+    ) -> DomainResult<AccountDeletionSummary> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        let uid = user_id.0;
+
+        // sd23-51〜53: 自分の投稿・コメントを論理削除する
+        sqlx::query(
+            "UPDATE posts
+                SET is_deleted = true, deleted_at = $2
+              WHERE author_id = $1 AND is_deleted = false",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-54〜56・60〜62: 自分の投稿いいねを論理削除し、対象投稿のいいね数を減らす(ADR-0011・ADR-0047)
+        sqlx::query(
+            "WITH deleted_likes AS (
+                 UPDATE post_likes
+                    SET is_deleted = true, deleted_at = $2
+                  WHERE user_id = $1 AND is_deleted = false
+              RETURNING post_id
+             )
+             UPDATE posts p
+                SET like_count = GREATEST(p.like_count - 1, 0)
+               FROM deleted_likes d
+              WHERE p.post_id = d.post_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-54〜56・63〜65: 自分のイベントいいねを論理削除し、対象イベントのいいね数を減らす
+        sqlx::query(
+            "WITH deleted_likes AS (
+                 UPDATE event_likes
+                    SET is_deleted = true, deleted_at = $2
+                  WHERE user_id = $1 AND is_deleted = false
+              RETURNING event_id
+             )
+             UPDATE events e
+                SET like_count = GREATEST(e.like_count - 1, 0)
+               FROM deleted_likes d
+              WHERE e.event_id = d.event_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-57〜59・60〜62: 自分の投稿共有を論理削除し、対象投稿の共有数を減らす
+        sqlx::query(
+            "WITH deleted_shares AS (
+                 UPDATE post_shares
+                    SET is_deleted = true, deleted_at = $2
+                  WHERE user_id = $1 AND is_deleted = false
+              RETURNING post_id
+             )
+             UPDATE posts p
+                SET share_count = GREATEST(p.share_count - 1, 0)
+               FROM deleted_shares d
+              WHERE p.post_id = d.post_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-57〜59・63〜65: 自分のイベント共有を論理削除し、対象イベントの共有数を減らす
+        sqlx::query(
+            "WITH deleted_shares AS (
+                 UPDATE event_shares
+                    SET is_deleted = true, deleted_at = $2
+                  WHERE user_id = $1 AND is_deleted = false
+              RETURNING event_id
+             )
+             UPDATE events e
+                SET share_count = GREATEST(e.share_count - 1, 0)
+               FROM deleted_shares d
+              WHERE e.event_id = d.event_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-66〜68: 自分のアンケート投票を論理削除する
+        sqlx::query(
+            "UPDATE poll_votes
+                SET is_deleted = true, deleted_at = $2
+              WHERE user_id = $1 AND is_deleted = false",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-69〜71: 自分のダイレクトメッセージを論理削除する
+        sqlx::query(
+            "UPDATE direct_messages
+                SET is_deleted = true, deleted_at = $2
+              WHERE sender_id = $1 AND is_deleted = false",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-72〜77: 自分が主催する開催前で未中止のイベントの参加者(参加状態=1、削除中/停止中を除く)に中止を通知
+        let participants = sqlx::query_as::<_, UpcomingParticipantRow>(
+            "SELECT ep.event_id, ep.user_id, e.event_title
+               FROM event_participations ep
+               JOIN events e ON e.event_id = ep.event_id
+               JOIN users u ON u.user_id = ep.user_id
+               JOIN google_accounts g ON g.google_account_id = u.google_account_id
+              WHERE e.organizer_id = $1
+                AND e.is_deleted = false
+                AND e.event_status = 1
+                AND e.starts_at > $2
+                AND ep.is_deleted = false
+                AND ep.participation_status = 1
+                AND ep.user_id <> $1
+                AND u.is_deleted = false
+                AND g.user_status = 1",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        let mut notified: u64 = 0;
+        for row in participants {
+            let detail: String =
+                format!("「{}」が主催者の退会により中止になりました", row.event_title)
+                    .chars()
+                    .take(MAX_NOTIFICATION_DETAIL_CHARS)
+                    .collect();
+            sqlx::query(
+                "INSERT INTO notifications
+                     (to_user_id, actor_user_id, event_id, notification_kind, notification_detail, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6)",
+            )
+            .bind(row.user_id)
+            .bind(uid)
+            .bind(row.event_id)
+            .bind(NOTIFICATION_KIND_EVENT_CANCELED)
+            .bind(&detail)
+            .bind(deleted_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+            notified += 1;
+        }
+
+        // sd23-78〜80: 自分が主催するイベントを論理削除する
+        sqlx::query(
+            "UPDATE events
+                SET is_deleted = true, deleted_at = $2
+              WHERE organizer_id = $1 AND is_deleted = false",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-81〜83: 自分のイベント参加と、自分のイベントへのイベント参加を論理削除する
+        sqlx::query(
+            "UPDATE event_participations
+                SET is_deleted = true, deleted_at = $2
+              WHERE is_deleted = false
+                AND (user_id = $1
+                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-84〜86: 自分のイベントのお知らせを論理削除する
+        sqlx::query(
+            "UPDATE event_announcements
+                SET is_deleted = true, deleted_at = $2
+              WHERE is_deleted = false
+                AND (author_id = $1
+                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-87〜89: 自分の質問・回答と、自分のイベントへの質問・回答を論理削除する
+        sqlx::query(
+            "UPDATE event_questions
+                SET is_deleted = true, deleted_at = $2
+              WHERE is_deleted = false
+                AND (author_id = $1
+                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-90〜92: ユーザー予定を論理削除する
+        sqlx::query(
+            "UPDATE user_schedules
+                SET is_deleted = true, deleted_at = $2
+              WHERE user_id = $1 AND is_deleted = false",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-93〜98: フォロー・フォロワーの関係を論理削除し、相手のフォロー数・フォロワー数を減らす
+        sqlx::query(
+            "WITH deleted_following AS (
+                 UPDATE follows
+                    SET is_deleted = true, deleted_at = $2
+                  WHERE follower_id = $1 AND is_deleted = false
+              RETURNING followee_id
+             )
+             UPDATE profiles p
+                SET follower_count = GREATEST(p.follower_count - 1, 0)
+               FROM deleted_following d
+              WHERE p.user_id = d.followee_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        sqlx::query(
+            "WITH deleted_followers AS (
+                 UPDATE follows
+                    SET is_deleted = true, deleted_at = $2
+                  WHERE followee_id = $1 AND is_deleted = false
+              RETURNING follower_id
+             )
+             UPDATE profiles p
+                SET following_count = GREATEST(p.following_count - 1, 0)
+               FROM deleted_followers d
+              WHERE p.user_id = d.follower_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd23-99〜101: profiles の is_deleted/deleted_at はマイグレーション 0018(ADR-0052) で廃止し、users.is_deleted に統一。
+
+        // sd23-102〜104: アカウントを論理削除する
+        sqlx::query(
+            "UPDATE users
+                SET is_deleted = true, deleted_at = $2
+              WHERE user_id = $1 AND is_deleted = false",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        tx.commit().await.map_err(db_err)?;
+        Ok(AccountDeletionSummary { canceled_event_notifications: notified })
+    }
+
+    async fn restore_user_data(
+        &self,
+        user_id: UserId,
+        deleted_at: DateTime<Utc>,
+    ) -> DomainResult<AccountRestoreSummary> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        let uid = user_id.0;
+
+        // sd02-34〜36: アカウント削除で消した投稿・コメントを元に戻す(削除日時一致のみ)
+        let restored_posts = sqlx::query(
+            "UPDATE posts
+                SET is_deleted = false, deleted_at = NULL
+              WHERE author_id = $1 AND is_deleted = true AND deleted_at = $2",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?
+        .rows_affected();
+
+        // sd02-37〜39・43〜45: 投稿いいねを元に戻し、対象投稿のいいね数を増やす
+        sqlx::query(
+            "WITH restored_likes AS (
+                 UPDATE post_likes
+                    SET is_deleted = false, deleted_at = NULL
+                  WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2
+              RETURNING post_id
+             )
+             UPDATE posts p
+                SET like_count = p.like_count + 1
+               FROM restored_likes r
+              WHERE p.post_id = r.post_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-37〜39・46〜48: イベントいいねを元に戻し、対象イベントのいいね数を増やす
+        sqlx::query(
+            "WITH restored_likes AS (
+                 UPDATE event_likes
+                    SET is_deleted = false, deleted_at = NULL
+                  WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2
+              RETURNING event_id
+             )
+             UPDATE events e
+                SET like_count = e.like_count + 1
+               FROM restored_likes r
+              WHERE e.event_id = r.event_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-40〜42・43〜45: 投稿共有を元に戻し、対象投稿の共有数を増やす
+        sqlx::query(
+            "WITH restored_shares AS (
+                 UPDATE post_shares
+                    SET is_deleted = false, deleted_at = NULL
+                  WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2
+              RETURNING post_id
+             )
+             UPDATE posts p
+                SET share_count = p.share_count + 1
+               FROM restored_shares r
+              WHERE p.post_id = r.post_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-40〜42・46〜48: イベント共有を元に戻し、対象イベントの共有数を増やす
+        sqlx::query(
+            "WITH restored_shares AS (
+                 UPDATE event_shares
+                    SET is_deleted = false, deleted_at = NULL
+                  WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2
+              RETURNING event_id
+             )
+             UPDATE events e
+                SET share_count = e.share_count + 1
+               FROM restored_shares r
+              WHERE e.event_id = r.event_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-49〜51: アンケート投票を元に戻す
+        sqlx::query(
+            "UPDATE poll_votes
+                SET is_deleted = false, deleted_at = NULL
+              WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-52〜54: ダイレクトメッセージを元に戻す
+        sqlx::query(
+            "UPDATE direct_messages
+                SET is_deleted = false, deleted_at = NULL
+              WHERE sender_id = $1 AND is_deleted = true AND deleted_at = $2",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-55〜57: 主催していたイベントを元に戻す
+        sqlx::query(
+            "UPDATE events
+                SET is_deleted = false, deleted_at = NULL
+              WHERE organizer_id = $1 AND is_deleted = true AND deleted_at = $2",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-58〜60: イベント参加を元に戻す
+        sqlx::query(
+            "UPDATE event_participations
+                SET is_deleted = false, deleted_at = NULL
+              WHERE is_deleted = true AND deleted_at = $2
+                AND (user_id = $1
+                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-61〜63: 主催していたイベントのお知らせを元に戻す
+        sqlx::query(
+            "UPDATE event_announcements
+                SET is_deleted = false, deleted_at = NULL
+              WHERE is_deleted = true AND deleted_at = $2
+                AND (author_id = $1
+                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-64〜66: 質問・回答を元に戻す
+        sqlx::query(
+            "UPDATE event_questions
+                SET is_deleted = false, deleted_at = NULL
+              WHERE is_deleted = true AND deleted_at = $2
+                AND (author_id = $1
+                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-67〜69: ユーザー予定を元に戻す
+        sqlx::query(
+            "UPDATE user_schedules
+                SET is_deleted = false, deleted_at = NULL
+              WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-70〜75: フォロー・フォロワーの関係を元に戻し、相手のフォロー数・フォロワー数を増やす
+        sqlx::query(
+            "WITH restored_following AS (
+                 UPDATE follows
+                    SET is_deleted = false, deleted_at = NULL
+                  WHERE follower_id = $1 AND is_deleted = true AND deleted_at = $2
+              RETURNING followee_id
+             )
+             UPDATE profiles p
+                SET follower_count = p.follower_count + 1
+               FROM restored_following r
+              WHERE p.user_id = r.followee_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        sqlx::query(
+            "WITH restored_followers AS (
+                 UPDATE follows
+                    SET is_deleted = false, deleted_at = NULL
+                  WHERE followee_id = $1 AND is_deleted = true AND deleted_at = $2
+              RETURNING follower_id
+             )
+             UPDATE profiles p
+                SET following_count = p.following_count + 1
+               FROM restored_followers r
+              WHERE p.user_id = r.follower_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd02-76〜78: profiles はマイグレーション 0018(ADR-0052) で削除フラグを持たず users に統一。
+
+        // sd02-79〜81: アカウントを元に戻す
+        sqlx::query(
+            "UPDATE users
+                SET is_deleted = false, deleted_at = NULL
+              WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        tx.commit().await.map_err(db_err)?;
+        Ok(AccountRestoreSummary { restored_posts })
+    }
+}

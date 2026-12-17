@@ -41,6 +41,8 @@ struct GoogleClaims {
     exp: i64,
     #[serde(default)]
     nbf: Option<i64>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 pub struct GoogleIdTokenVerifier {
@@ -166,6 +168,7 @@ fn decode_with_jwk(
         email: data.claims.email,
         email_verified: data.claims.email_verified,
         hd: data.claims.hd,
+        name: data.claims.name,
     })
 }
 

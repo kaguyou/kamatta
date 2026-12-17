@@ -27,6 +27,7 @@ fn parse_dev_token(id_token: &str) -> Option<IdentityClaims> {
         email: email.to_string(),
         email_verified: true,
         hd: Some(domain.to_string()),
+        name: None,
     })
 }
 

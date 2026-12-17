@@ -1,15 +1,78 @@
 //! ユーザー(エンティティ)と ユーザーDM の trait。
 //! 利用停止は Googleアカウント、削除は世代ごとの ユーザー に持つ(ADR-0050)。
+//! 区分(学生/教職員)と学籍番号はメールアドレスのローカル部から自動判定する(ADR-0017・ADR-0026)。
 use async_trait::async_trait;
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 
-use crate::domain::error::DomainResult;
+use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::google_account::UserStatus;
+
+/// 削除したアカウントを復元できる日数(sd02・ARCHITECTURE.md §5)。
+pub const ACCOUNT_RESTORE_DAYS: i64 = 30;
 
 /// ユーザーID(`users.user_id`)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct UserId(pub i64);
+
+/// ユーザー区分(`users.user_type`: 1=学生、2=教職員、ADR-0026)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(i32)]
+pub enum UserType {
+    Student = 1,
+    Staff = 2,
+}
+
+impl UserType {
+    pub fn code(self) -> i32 {
+        self as i32
+    }
+}
+
+impl TryFrom<i32> for UserType {
+    type Error = DomainError;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::Student),
+            2 => Ok(Self::Staff),
+            other => Err(DomainError::Internal(format!("users.user_type が想定外: {other}"))),
+        }
+    }
+}
+
+/// sd02-7(ADR-0017・ADR-0026): メールアドレスのローカル部から区分と学籍番号を判定する。
+///
+/// 学籍番号の形(暫定定義):
+/// - ASCII 英数字のみで構成され、長さ 6〜20 文字(`users.student_number VARCHAR(20)`)
+/// - 先頭が ASCII 英字で、数字を 4 桁以上含む(例: `a024c0001`・`k024c0001`・`c0123456`)
+///
+/// 上記に一致すれば学生(小文字に正規化した学籍番号つき)、それ以外は教職員(学籍番号なし)。
+pub fn classify_email(email: &str) -> (UserType, Option<String>) {
+    let local = email.split('@').next().unwrap_or("").trim().to_ascii_lowercase();
+    if is_student_number_shape(&local) {
+        (UserType::Student, Some(local))
+    } else {
+        (UserType::Staff, None)
+    }
+}
+
+fn is_student_number_shape(local: &str) -> bool {
+    let bytes = local.as_bytes();
+    if !(6..=20).contains(&bytes.len()) {
+        return false;
+    }
+    if !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    if !bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
+        return false;
+    }
+    let digit_count = bytes.iter().filter(|b| b.is_ascii_digit()).count();
+    digit_count >= 4
+}
 
 /// ユーザーの利用状態(図の「利用中・利用停止中・削除済み」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,12 +97,47 @@ impl UserAccountState {
     }
 }
 
-/// 最新の世代のアカウント(sd01-25 の戻り値)。
+/// 最新の世代のアカウント(sd01-25・sd02-11 の戻り値)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserAccount {
     pub user_id: UserId,
     pub generation: i32,
     pub state: UserAccountState,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+impl UserAccount {
+    /// 削除済みアカウントの復元期限(削除日時 + 30 日)。
+    pub fn restore_deadline(&self) -> Option<DateTime<Utc>> {
+        self.deleted_at.map(|d| d + TimeDelta::days(ACCOUNT_RESTORE_DAYS))
+    }
+
+    /// 削除から 30 日以内(復元可能)かどうか。境界ちょうどは「30 日以内」に含める。
+    pub fn is_within_restore_window(&self, now: DateTime<Utc>) -> bool {
+        self.restore_deadline().is_some_and(|deadline| now <= deadline)
+    }
+}
+
+/// 設定画面などで参照する ユーザー の行(sd23-3)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserRecord {
+    pub user_id: UserId,
+    pub google_account_id: String,
+    pub generation: i32,
+    pub user_type: UserType,
+    pub student_number: Option<String>,
+    pub notify_on: bool,
+}
+
+/// 新規登録する ユーザー の情報(sd02-18・82)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewUser {
+    pub google_account_id: String,
+    pub generation: i32,
+    pub user_type: UserType,
+    pub student_number: Option<String>,
+    pub notify_on: bool,
+    pub created_at: DateTime<Utc>,
 }
 
 /// ユーザーDM。
@@ -48,15 +146,26 @@ pub trait UserRepo: Send + Sync {
     /// sd01-6: ユーザーの利用状態を取得する(ユーザーID)。
     async fn find_state(&self, user_id: UserId) -> DomainResult<Option<UserAccountState>>;
 
-    /// sd01-25: 最新の世代のアカウントを取得する(GoogleアカウントID)。
+    /// sd01-25・sd02-11: 最新の世代のアカウントを取得する(GoogleアカウントID)。
     async fn find_latest_by_google_account(
         &self,
         google_account_id: &str,
     ) -> DomainResult<Option<UserAccount>>;
+
+    /// sd23-3: ユーザーを取得する(ユーザーID)。
+    async fn find_by_id(&self, user_id: UserId) -> DomainResult<Option<UserRecord>>;
+
+    /// sd02-18・82: アカウントを登録する(世代番号・区分・学籍番号)。
+    async fn insert(&self, new_user: &NewUser) -> DomainResult<UserId>;
+
+    /// sd23-21: 通知のオン・オフ(全体)を更新する。
+    async fn update_notify_on(&self, user_id: UserId, notify_on: bool) -> DomainResult<()>;
 }
 
 #[cfg(test)]
 mod tests {
+    use chrono::TimeZone;
+
     use super::*;
 
     #[test]
@@ -76,6 +185,43 @@ mod tests {
         assert_eq!(
             UserAccountState::from_flags(UserStatus::Suspended, true),
             UserAccountState::Suspended
+        );
+    }
+
+    #[test]
+    fn メールアドレスから学生と教職員を自動判定できる() {
+        assert_eq!(
+            classify_email("a024c0001@g.neec.ac.jp"),
+            (UserType::Student, Some("a024c0001".into()))
+        );
+        assert_eq!(
+            classify_email("A024C0099@g.neec.ac.jp"),
+            (UserType::Student, Some("a024c0099".into()))
+        );
+        assert_eq!(
+            classify_email("c0123456@g.neec.ac.jp"),
+            (UserType::Student, Some("c0123456".into()))
+        );
+
+        assert_eq!(classify_email("tanakataro@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("dev-admin@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("taro.tanaka@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("u1@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("staff1@g.neec.ac.jp"), (UserType::Staff, None));
+    }
+
+    #[test]
+    fn 削除後30日以内と30日超を境界まで正しく判定できる() {
+        let deleted = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).single().expect("valid");
+        let acc = UserAccount {
+            user_id: UserId(1),
+            generation: 1,
+            state: UserAccountState::Deleted,
+            deleted_at: Some(deleted),
+        };
+        assert!(acc.is_within_restore_window(deleted + TimeDelta::days(30)));
+        assert!(
+            !acc.is_within_restore_window(deleted + TimeDelta::days(30) + TimeDelta::seconds(1))
         );
     }
 }
