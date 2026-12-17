@@ -10,12 +10,12 @@
 ## 中身
 | ファイル/フォルダ | 役割 |
 |---|---|
-| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / 仮ホーム / sd23 設定) |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd23 `Settings*`) |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`HttpClientFactory.kt` |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/platform/` | OS 固有機能の `expect` 宣言(`TokenStorage`・`GoogleSignInProvider`・`PlatformContext`、ADR-0061) |
-| `shared/src/androidMain/kotlin/jp/kamatta/app/` | Android 固有の `actual` 実装(OkHttp エンジン、Keystore AES-GCM トークン保存、Credential Manager による Google ログイン) |
-| `shared/src/iosMain/kotlin/jp/kamatta/app/` | iOS 固有の `actual` 実装(Darwin エンジン、Keychain トークン保存、Google ログイン未対応フック、`MainViewController.kt` で Info.plist の `KamattaApiUrl` を読む) |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / ホーム(sd03 タイムライン) / sd04 投稿作成 / sd05 投稿詳細 / sd10 絞り込み / sd23 設定) |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd03 `Timeline*`・sd04 `PostComposer*`・sd05 `PostDetail*`・sd10 `Filter*`・sd39/41 `PostCard.kt`・sd23 `Settings*`) |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`PostApi.kt`・`PostModels.kt`、`HttpClientFactory.kt` |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/platform/` | OS 固有機能の `expect` 宣言(`TokenStorage`・`GoogleSignInProvider`・`MediaPicker`・`PlatformContext`、ADR-0061) |
+| `shared/src/androidMain/kotlin/jp/kamatta/app/` | Android 固有の `actual` 実装(OkHttp エンジン、Keystore AES-GCM トークン保存、Credential Manager による Google ログイン、Photo Picker による写真・動画選択) |
+| `shared/src/iosMain/kotlin/jp/kamatta/app/` | iOS 固有の `actual` 実装(Darwin エンジン、Keychain トークン保存、Google ログイン・メディアピッカー未対応スタブ、`MainViewController.kt` で Info.plist の `KamattaApiUrl` を読む) |
 | `shared/src/commonTest/kotlin/jp/kamatta/app/` | 共通単体テスト(`kotlin.test` + `kotlinx-coroutines-test`。JSON の読み書き、各 Presenter の全分岐) |
 | `androidApp/` | Android アプリの器(`MainActivity` が `App(BuildConfig.API_BASE_URL, PlatformContext, BuildConfig.DEBUG)` を呼ぶ)。URL は既定 `http://10.0.2.2:8080`(`-PkamattaApiUrl=`)、Google クライアント ID は `-PkamattaGoogleClientId=` |
 | `iosApp/` | 最小の Xcode プロジェクト(SwiftUI の `ContentView` が `MainViewController(isDebug:)` を表示。`Info.plist` の `KamattaApiUrl` はビルド設定 `KAMATTA_API_URL` 既定 `http://localhost:8080`) |
