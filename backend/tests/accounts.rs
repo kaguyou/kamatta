@@ -788,6 +788,9 @@ impl TestEnv {
             admin_facilities,
             search: common::noop_search_deps(self.clock.clone()),
             dm: common::noop_dm_deps(token_gen, self.clock.clone()),
+            admin_reports: common::noop_admin_reports_deps(self.clock.clone()),
+            admin_browsing: common::noop_admin_browsing_deps(),
+            admin_events: common::noop_admin_events_deps(self.clock.clone()),
         })
     }
 }

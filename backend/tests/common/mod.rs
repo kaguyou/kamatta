@@ -4,9 +4,19 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use kamatta_backend::app::admin_browsing::AdminBrowsingDeps;
+use kamatta_backend::app::admin_events::AdminEventsDeps;
+use kamatta_backend::app::admin_reports::AdminReportsDeps;
 use kamatta_backend::app::dm::DmDeps;
 use kamatta_backend::app::posts::PostsDeps;
 use kamatta_backend::app::search::SearchDeps;
+use kamatta_backend::domain::admin_browsing::{
+    AdminBrowsingRepo, AdminSearchUserItem, StoredAdminPostItem,
+};
+use kamatta_backend::domain::admin_event::{
+    AdminEventCalendarItem, AdminEventDetail, AdminEventId, AdminEventListItem,
+    AdminEventQueryRepo, AdminEventStatusFilter,
+};
 use kamatta_backend::domain::admin_operation_log::AdminOperationLogRepo;
 use kamatta_backend::domain::auto_login_token::TokenGenerator;
 use kamatta_backend::domain::clock::Clock;
@@ -22,6 +32,9 @@ use kamatta_backend::domain::post::{
     CreatePostInput, DirectMessageUnreadRepo, DraftItem, FollowQueryRepo, LikeToggleOutcome,
     PostDeleteTarget, PostFilter, PostId, PostNotificationRepo, PostPoll, PostRepo, PostViewer,
     PostVisibility, SaveDraftInput, ShareToggleOutcome, StoredPostItem, VisiblePostMeta,
+};
+use kamatta_backend::domain::report::{
+    ReportActionTx, ReportId, ReportListItem, ReportRepo, ReportStatusFilter, StoredReportDetail,
 };
 use kamatta_backend::domain::search::{
     NextScheduleCandidate, SearchEventItem, SearchEventQueryRepo, SearchFacilityItem,
@@ -432,4 +445,112 @@ pub fn noop_dm_deps(token_generator: Arc<dyn TokenGenerator>, clock: Arc<dyn Clo
         token_generator,
         clock,
     }
+}
+
+#[async_trait]
+impl ReportRepo for NoopPosts {
+    async fn list_reports(&self, _status: ReportStatusFilter) -> DomainResult<Vec<ReportListItem>> {
+        Ok(Vec::new())
+    }
+    async fn count_pending_reports(&self) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn count_suspended_users(&self) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn count_pending_permission_requests(&self) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn find_report_detail(
+        &self,
+        _report_id: ReportId,
+    ) -> DomainResult<Option<StoredReportDetail>> {
+        Ok(None)
+    }
+    async fn begin_action(&self) -> DomainResult<Box<dyn ReportActionTx>> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+}
+
+#[async_trait]
+impl AdminBrowsingRepo for NoopPosts {
+    async fn search_users(
+        &self,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<AdminSearchUserItem>> {
+        Ok(Vec::new())
+    }
+    async fn search_posts(
+        &self,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredAdminPostItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_all_posts(
+        &self,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredAdminPostItem>> {
+        Ok(Vec::new())
+    }
+    async fn count_all_posts(&self) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn find_post_by_id(&self, _post_id: PostId) -> DomainResult<Option<StoredAdminPostItem>> {
+        Ok(None)
+    }
+    async fn list_comments_by_post_id(
+        &self,
+        _post_id: PostId,
+    ) -> DomainResult<Vec<StoredAdminPostItem>> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl AdminEventQueryRepo for NoopPosts {
+    async fn list_events(
+        &self,
+        _keyword: Option<&str>,
+        _status: AdminEventStatusFilter,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminEventListItem>> {
+        Ok(Vec::new())
+    }
+    async fn find_event_detail(
+        &self,
+        _event_id: AdminEventId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<AdminEventDetail>> {
+        Ok(None)
+    }
+    async fn list_calendar_events(
+        &self,
+        _range_start: DateTime<Utc>,
+        _range_end: DateTime<Utc>,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminEventCalendarItem>> {
+        Ok(Vec::new())
+    }
+}
+
+#[allow(dead_code)]
+pub fn noop_admin_reports_deps(clock: Arc<dyn Clock>) -> AdminReportsDeps {
+    let noop = Arc::new(NoopPosts);
+    AdminReportsDeps { reports: noop.clone(), media_storage: noop, clock }
+}
+
+#[allow(dead_code)]
+pub fn noop_admin_browsing_deps() -> AdminBrowsingDeps {
+    let noop = Arc::new(NoopPosts);
+    AdminBrowsingDeps { browsing: noop.clone(), media_storage: noop }
+}
+
+#[allow(dead_code)]
+pub fn noop_admin_events_deps(clock: Arc<dyn Clock>) -> AdminEventsDeps {
+    AdminEventsDeps { events: Arc::new(NoopPosts), clock }
 }
