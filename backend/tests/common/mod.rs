@@ -6,7 +6,9 @@ use chrono::{DateTime, Utc};
 use kamatta_backend::app::admin_browsing::AdminBrowsingDeps;
 use kamatta_backend::app::admin_events::AdminEventsDeps;
 use kamatta_backend::app::admin_reports::AdminReportsDeps;
+use kamatta_backend::app::calendar::CalendarDeps;
 use kamatta_backend::app::posts::PostsDeps;
+use kamatta_backend::app::schedule_editor::ScheduleEditorDeps;
 use kamatta_backend::domain::admin_browsing::{
     AdminBrowsingRepo, AdminSearchUserItem, StoredAdminPostItem,
 };
@@ -16,6 +18,10 @@ use kamatta_backend::domain::admin_event::{
 };
 use kamatta_backend::domain::admin_operation_log::AdminOperationLogRepo;
 use kamatta_backend::domain::auto_login_token::TokenGenerator;
+use kamatta_backend::domain::calendar::{
+    CalendarEventItem, CalendarEventRepo, CalendarPeriod, ScheduleId, UserScheduleItem,
+    UserScheduleRepo, ValidatedScheduleInput,
+};
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
@@ -352,4 +358,81 @@ pub fn noop_admin_browsing_deps() -> AdminBrowsingDeps {
 #[allow(dead_code)]
 pub fn noop_admin_events_deps(clock: Arc<dyn Clock>) -> AdminEventsDeps {
     AdminEventsDeps { events: Arc::new(NoopPosts), clock }
+}
+
+struct NoopCalendar;
+
+#[async_trait]
+impl UserScheduleRepo for NoopCalendar {
+    async fn list_by_period(
+        &self,
+        _user_id: UserId,
+        _period: CalendarPeriod,
+    ) -> DomainResult<Vec<UserScheduleItem>> {
+        Ok(Vec::new())
+    }
+    async fn find_owned(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+    ) -> DomainResult<Option<UserScheduleItem>> {
+        Ok(None)
+    }
+    async fn create(
+        &self,
+        _user_id: UserId,
+        _input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<UserScheduleItem> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+    async fn update(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+        _input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<UserScheduleItem>> {
+        Ok(None)
+    }
+    async fn delete(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl CalendarEventRepo for NoopCalendar {
+    async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+        Ok(Vec::new())
+    }
+    async fn list_visible_by_ids_in_period(
+        &self,
+        _event_ids: &[i64],
+        _viewer_id: UserId,
+        _period: CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<CalendarEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_visible_in_period(
+        &self,
+        _viewer_id: UserId,
+        _period: CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<CalendarEventItem>> {
+        Ok(Vec::new())
+    }
+}
+
+pub fn noop_calendar_deps(clock: Arc<dyn Clock>) -> (CalendarDeps, ScheduleEditorDeps) {
+    let noop = Arc::new(NoopCalendar);
+    (
+        CalendarDeps { schedules: noop.clone(), events: noop.clone(), clock: clock.clone() },
+        ScheduleEditorDeps { schedules: noop, clock },
+    )
 }

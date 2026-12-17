@@ -10,9 +10,9 @@
 ## 中身
 | ファイル/フォルダ | 役割 |
 |---|---|
-| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / ホーム(sd03 タイムライン) / sd04 投稿作成 / sd05 投稿詳細 / sd10 絞り込み / sd23 設定)。ホームのマップタブ(sd13)/ sd14 施設の投稿 |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd03 `Timeline*`・sd04 `PostComposer*`・sd05 `PostDetail*`・sd10 `Filter*`・sd39/41 `PostCard.kt`・sd23 `Settings*`)・sd13 `CampusMap*`・sd14 `FacilityPost*` |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`PostApi.kt`・`PostModels.kt`、`HttpClientFactory.kt`・`FacilityApi.kt`・`FacilityModels.kt` |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / ホーム(sd03 タイムライン) / sd04 投稿作成 / sd05 投稿詳細 / sd10 絞り込み / sd23 設定)。ホームのマップタブ(sd13)/ sd14 施設の投稿、カレンダータブ(sd11)/ sd12 予定の追加・編集 |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd03 `Timeline*`・sd04 `PostComposer*`・sd05 `PostDetail*`・sd10 `Filter*`・sd39/41 `PostCard.kt`・sd23 `Settings*`)・sd13 `CampusMap*`・sd14 `FacilityPost*`・sd11 `Calendar*`・sd12 `ScheduleEditor*` |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`PostApi.kt`・`PostModels.kt`、`HttpClientFactory.kt`・`FacilityApi.kt`・`FacilityModels.kt`・`CalendarApi.kt`・`CalendarModels.kt` |
 | `shared/src/commonMain/kotlin/jp/kamatta/app/platform/` | OS 固有機能の `expect` 宣言(`TokenStorage`・`GoogleSignInProvider`・`MediaPicker`・`PlatformContext`、ADR-0061) |
 | `shared/src/androidMain/kotlin/jp/kamatta/app/` | Android 固有の `actual` 実装(OkHttp エンジン、Keystore AES-GCM トークン保存、Credential Manager による Google ログイン、Photo Picker による写真・動画選択) |
 | `shared/src/iosMain/kotlin/jp/kamatta/app/` | iOS 固有の `actual` 実装(Darwin エンジン、Keychain トークン保存、Google ログイン・メディアピッカー未対応スタブ、`MainViewController.kt` で Info.plist の `KamattaApiUrl` を読む) |
@@ -35,3 +35,4 @@
 ## 過去の失敗(android だけのもの。書き方は AGENTS.md §9)
 - API が UTC(Z)で返す日時を、画面で文字列を切り出して表示し、テストの値は +09:00 で書いていた(2026-12-17 #147)→ 日時は JST に直す共通の関数(`util/JstDate.kt`)を通して表示する。テストの JSON は backend が実際に返す形で作る
 - ログイン中だけ使う Presenter を App 直下で remember し、401・ログアウトの後も状態が残った(2026-12-17 #147、2026-12-17 #148 のタイムライン)→ 画面をまたいで持つ Presenter は、ログイン時・ログアウト時に reset する(機械では見られない。確かめ方: `App.kt` で `remember` している Presenter を並べ、どれもログイン・新規登録・ログアウトで `reset()` を呼んでいるかを見る)
+- 図の手順(sd11-20 縦長の週表示・sd11-38)とレイアウトの画面を作らないまま、product-specs の画面一覧を「実装済み」にした(2026-12-17 カレンダー S5)→ 「実装済み」にする前に、図の「画面 → ユーザー」の手順番号を 1 つずつ「実装した」か「残したこと(→ Issue)」に振り分けて計画に書く(機械では見られない。確かめ方: 図の `pN->>p0` の各行の番号が、コードのコメントか計画の振り分けにあるかを見る)
