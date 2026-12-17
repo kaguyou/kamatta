@@ -201,7 +201,7 @@ class FacilityPostPresenter(
             _state.update { it.copy(validationError = "ひとことを入力してください") }
             return false
         }
-        if (trimmedComment.length > USE_PLAN_COMMENT_MAX_LENGTH) {
+        if (countCodePoints(trimmedComment) > USE_PLAN_COMMENT_MAX_LENGTH) {
             _state.update {
                 it.copy(validationError = "ひとことは${USE_PLAN_COMMENT_MAX_LENGTH}文字以内で入力してください")
             }
@@ -258,6 +258,21 @@ class FacilityPostPresenter(
             clearLoading(it).copy(errorMessage = e.message ?: "通信に失敗しました")
         }
     }
+}
+
+/**
+ * 文字数を Unicode のコードポイントで数える。backend(`chars().count()`)と PostgreSQL の `VARCHAR(50)` に合わせ、
+ * 絵文字などのサロゲートペアを 1 文字とする(Kotlin の `length` は UTF-16 の数)。
+ */
+internal fun countCodePoints(text: String): Int {
+    var count = 0
+    var i = 0
+    while (i < text.length) {
+        val isPair = text[i].isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()
+        i += if (isPair) 2 else 1
+        count++
+    }
+    return count
 }
 
 /**

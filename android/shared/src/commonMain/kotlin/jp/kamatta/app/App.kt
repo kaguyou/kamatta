@@ -63,6 +63,7 @@ fun App(
     val facilityApi = remember(apiBaseUrl) { HttpFacilityApi(apiBaseUrl) }
     val tokenStorage = remember(platformContext) { createTokenStorage(platformContext) }
     val googleSignIn = remember(platformContext) { createGoogleSignInProvider(platformContext) }
+    // ホームのタブを行き来しても選択を保つため App 直下に置く。ログイン・新規登録・ログアウトで reset() する。
     val campusMapPresenter = remember(facilityApi, tokenStorage) {
         CampusMapPresenter(facilityApi, tokenStorage)
     }
@@ -92,7 +93,10 @@ fun App(
                     LoginScreen(
                         presenter = presenter,
                         isDebug = isDebug,
-                        onLoginSuccess = { screen = AppScreen.Home() },
+                        onLoginSuccess = {
+                            campusMapPresenter.reset()
+                            screen = AppScreen.Home()
+                        },
                         onNavigateToRegister = { screen = AppScreen.Register },
                     )
                 }
@@ -103,7 +107,10 @@ fun App(
                     RegisterScreen(
                         presenter = presenter,
                         isDebug = isDebug,
-                        onRegisterSuccess = { screen = AppScreen.Home() },
+                        onRegisterSuccess = {
+                            campusMapPresenter.reset()
+                            screen = AppScreen.Home()
+                        },
                         onBackToLogin = { screen = AppScreen.Login() },
                     )
                 }
@@ -133,7 +140,10 @@ fun App(
                     SettingsScreen(
                         presenter = presenter,
                         onBack = { screen = AppScreen.Home() },
-                        onLoggedOutOrDeleted = { screen = AppScreen.Login() },
+                        onLoggedOutOrDeleted = {
+                            campusMapPresenter.reset()
+                            screen = AppScreen.Login()
+                        },
                     )
                 }
                 is AppScreen.FacilityPost -> {
