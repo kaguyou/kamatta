@@ -50,8 +50,10 @@ fun HomePlaceholderScreen(
     onOpenComposer: () -> Unit,
     onOpenPostDetail: (Long) -> Unit,
     onSessionExpired: () -> Unit,
+    initialTab: HomeTab = HomeTab.TIMELINE,
+    mapTabContent: (@Composable () -> Unit)? = null,
 ) {
-    var selectedTab by remember { mutableStateOf(HomeTab.TIMELINE) }
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var hasUnreadDm by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -115,7 +117,9 @@ fun HomePlaceholderScreen(
         },
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            if (selectedTab == HomeTab.TIMELINE) {
+            if (selectedTab == HomeTab.MAP && mapTabContent != null) {
+                mapTabContent()
+            } else if (selectedTab == HomeTab.TIMELINE) {
                 TimelineScreen(
                     presenter = timelinePresenter,
                     refreshSignal = timelineRefreshSignal,

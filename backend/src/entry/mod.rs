@@ -13,11 +13,14 @@ use sqlx::PgPool;
 
 use crate::app::admin_accounts::AdminAccountsDeps;
 use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_facilities::AdminFacilitiesDeps;
 use crate::app::admin_logs::AdminLogsDeps;
 use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::campus_map::CampusMapDeps;
+use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
@@ -221,7 +224,12 @@ pub fn build_app_state_with_storage(
         Arc::new(infra::pg_admin_operation_logs::PgAdminOperationLogRepo::new(pool.clone()));
     let permission_requests =
         Arc::new(infra::pg_permission_requests::PgPermissionRequestRepo::new(pool.clone()));
-    let pg_posts = Arc::new(infra::pg_posts::PgPostRepo::new(pool));
+    let pg_posts = Arc::new(infra::pg_posts::PgPostRepo::new(pool.clone()));
+    let facilities = Arc::new(infra::pg_facilities::PgFacilityRepo::new(pool.clone()));
+    let congestion = Arc::new(infra::pg_facilities::PgCongestionStatusRepo::new(pool.clone()));
+    let facility_use_plans =
+        Arc::new(infra::pg_facilities::PgFacilityUsePlanRepo::new(pool.clone()));
+    let facility_events = Arc::new(infra::pg_facilities::PgFacilityEventRepo::new(pool));
     let token_generator = Arc::new(infra::crypto::CsprngTokenGenerator);
     let token_hasher = Arc::new(infra::crypto::Sha256TokenHasher);
 
@@ -306,7 +314,28 @@ pub fn build_app_state_with_storage(
         notifications: pg_posts,
         media_storage,
         token_generator,
+        user_operation_logs: user_operation_logs.clone(),
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+    };
+    let campus_map = CampusMapDeps {
+        facilities: facilities.clone(),
+        congestion: congestion.clone(),
+        use_plans: facility_use_plans.clone(),
+        events: facility_events,
+        user_operation_logs: user_operation_logs.clone(),
+        clock: clock.clone(),
+    };
+    let facility_posts = FacilityPostsDeps {
+        facilities: facilities.clone(),
+        use_plans: facility_use_plans.clone(),
         user_operation_logs,
+        clock: clock.clone(),
+    };
+    let admin_facilities = AdminFacilitiesDeps {
+        facilities,
+        congestion,
+        use_plans: facility_use_plans,
         admin_operation_logs,
         clock,
     };
@@ -323,6 +352,9 @@ pub fn build_app_state_with_storage(
         admin_profile,
         posts,
         dev_media_storage,
+        campus_map,
+        facility_posts,
+        admin_facilities,
     }
 }
 

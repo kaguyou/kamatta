@@ -12,11 +12,14 @@ use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use http_body_util::BodyExt;
 use kamatta_backend::app::admin_accounts::AdminAccountsDeps;
 use kamatta_backend::app::admin_auth::AdminAuthDeps;
+use kamatta_backend::app::admin_facilities::AdminFacilitiesDeps;
 use kamatta_backend::app::admin_logs::AdminLogsDeps;
 use kamatta_backend::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use kamatta_backend::app::admin_profile::AdminProfileDeps;
 use kamatta_backend::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use kamatta_backend::app::auth::AuthDeps;
+use kamatta_backend::app::campus_map::CampusMapDeps;
+use kamatta_backend::app::facility_posts::FacilityPostsDeps;
 use kamatta_backend::app::register::RegisterDeps;
 use kamatta_backend::app::settings::SettingsDeps;
 use kamatta_backend::domain::account_lifecycle::{
@@ -34,6 +37,11 @@ use kamatta_backend::domain::auto_login_token::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::facility::{
+    AdminCongestionPostItem, Building, BuildingId, CongestionLevel, CongestionStatusRepo,
+    CongestionSummary, Facility, FacilityEventRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
+    FacilityUsePlanItem, FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
+};
 use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
 use kamatta_backend::domain::notification_setting::{
     NotificationKind, NotificationTypeSettingRepo,
@@ -645,6 +653,155 @@ fn to_item(
     }
 }
 
+#[async_trait]
+impl FacilityRepo for MemRepos {
+    async fn list_buildings(&self) -> DomainResult<Vec<Building>> {
+        Ok(vec![])
+    }
+    async fn find_building(&self, _building_id: BuildingId) -> DomainResult<Option<Building>> {
+        Ok(None)
+    }
+    async fn list_floors(&self, _building_id: BuildingId) -> DomainResult<Vec<i32>> {
+        Ok(vec![])
+    }
+    async fn floor_exists(
+        &self,
+        _building_id: BuildingId,
+        _floor_number: i32,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+    async fn list_shared_facilities(
+        &self,
+        _building_id: BuildingId,
+    ) -> DomainResult<Vec<Facility>> {
+        Ok(vec![])
+    }
+    async fn list_floor_use_plan_facilities(
+        &self,
+        _building_id: BuildingId,
+        _floor_number: i32,
+    ) -> DomainResult<Vec<Facility>> {
+        Ok(vec![])
+    }
+    async fn list_outdoor_facilities(&self) -> DomainResult<Vec<Facility>> {
+        Ok(vec![])
+    }
+    async fn find_facility(&self, _facility_id: FacilityId) -> DomainResult<Option<Facility>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl CongestionStatusRepo for MemRepos {
+    async fn aggregate_recent(
+        &self,
+        _facility_ids: &[FacilityId],
+        _viewer_id: Option<UserId>,
+        _since: DateTime<Utc>,
+    ) -> DomainResult<Vec<CongestionSummary>> {
+        Ok(vec![])
+    }
+    async fn upsert(
+        &self,
+        _facility_id: FacilityId,
+        _user_id: UserId,
+        _level: CongestionLevel,
+        _selected_at: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn list_recent_by_building(
+        &self,
+        _building_id: BuildingId,
+        _since: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminCongestionPostItem>> {
+        Ok(vec![])
+    }
+    async fn soft_delete(
+        &self,
+        _facility_id: FacilityId,
+        _user_id: UserId,
+        _deleted_at: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl FacilityUsePlanRepo for MemRepos {
+    async fn list_by_floor(
+        &self,
+        _building_id: BuildingId,
+        _floor_number: i32,
+        _viewer_id: UserId,
+    ) -> DomainResult<Vec<FacilityUsePlanItem>> {
+        Ok(vec![])
+    }
+    async fn list_outdoor(&self, _viewer_id: UserId) -> DomainResult<Vec<FacilityUsePlanItem>> {
+        Ok(vec![])
+    }
+    async fn create(
+        &self,
+        _plan: &NewFacilityUsePlan,
+        _posted_at: DateTime<Utc>,
+    ) -> DomainResult<FacilityUsePlanItem> {
+        Err(DomainError::Internal("unused in admin_accounts test".into()))
+    }
+    async fn list_by_building(
+        &self,
+        _building_id: BuildingId,
+    ) -> DomainResult<Vec<FacilityUsePlanItem>> {
+        Ok(vec![])
+    }
+    async fn list_outdoor_for_admin(&self) -> DomainResult<Vec<FacilityUsePlanItem>> {
+        Ok(vec![])
+    }
+    async fn count_recent_by_building(
+        &self,
+        _building_id: BuildingId,
+        _since: DateTime<Utc>,
+    ) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn count_recent_outdoor(&self, _since: DateTime<Utc>) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn find_active(
+        &self,
+        _use_plan_id: FacilityUsePlanId,
+    ) -> DomainResult<Option<FacilityUsePlanItem>> {
+        Ok(None)
+    }
+    async fn soft_delete(
+        &self,
+        _use_plan_id: FacilityUsePlanId,
+        _deleted_at: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl FacilityEventRepo for MemRepos {
+    async fn list_visible_by_floor(
+        &self,
+        _building_id: BuildingId,
+        _floor_number: i32,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<FloorEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_visible_outdoor(
+        &self,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<FloorEventItem>> {
+        Ok(vec![])
+    }
+}
+
 fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
     let now = Utc.with_ymd_and_hms(2026, 12, 17, 10, 0, 0).single().expect("time");
     let store = Arc::new(Mutex::new(MemStore::default()));
@@ -780,6 +937,27 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             auto_login_tokens: repos.clone(),
             admin_operation_logs: repos.clone(),
             token_hasher,
+            clock: clock.clone(),
+        },
+        campus_map: CampusMapDeps {
+            facilities: repos.clone(),
+            congestion: repos.clone(),
+            use_plans: repos.clone(),
+            events: repos.clone(),
+            user_operation_logs: repos.clone(),
+            clock: clock.clone(),
+        },
+        facility_posts: FacilityPostsDeps {
+            facilities: repos.clone(),
+            use_plans: repos.clone(),
+            user_operation_logs: repos.clone(),
+            clock: clock.clone(),
+        },
+        admin_facilities: AdminFacilitiesDeps {
+            facilities: repos.clone(),
+            congestion: repos.clone(),
+            use_plans: repos.clone(),
+            admin_operation_logs: repos.clone(),
             clock: clock.clone(),
         },
         posts: common::noop_posts_deps(repos.clone(), token_generator, repos.clone(), repos, clock),

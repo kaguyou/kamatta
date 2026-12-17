@@ -41,3 +41,75 @@ VALUES
     ('クリエイターズカレッジ', 'ゲームクリエイター科'),
     ('テクノロジーカレッジ', '電子・電気科')
 ON CONFLICT (college, department_name) DO NOTHING;
+
+-- 施設・学内マップ(sd13・sd14・sd37)の開発用サンプルデータ(本番の施設マスタは Issue #84 で未決)
+INSERT INTO buildings (building_name, map_position)
+VALUES
+    ('3号館', 'x:65,y:55'),
+    ('6号館', 'x:25,y:30'),
+    ('学生食堂', 'x:45,y:75')
+ON CONFLICT (building_name) DO NOTHING;
+
+INSERT INTO floors (building_id, floor_number)
+SELECT b.building_id, f.floor_number
+  FROM buildings b
+  CROSS JOIN (VALUES (1), (2), (3), (4), (5)) AS f(floor_number)
+ WHERE b.building_name = '3号館'
+ON CONFLICT (building_id, floor_number) DO NOTHING;
+
+INSERT INTO floors (building_id, floor_number)
+SELECT b.building_id, f.floor_number
+  FROM buildings b
+  CROSS JOIN (VALUES (1), (2), (3)) AS f(floor_number)
+ WHERE b.building_name = '6号館'
+ON CONFLICT (building_id, floor_number) DO NOTHING;
+
+INSERT INTO floors (building_id, floor_number)
+SELECT b.building_id, 1
+  FROM buildings b
+ WHERE b.building_name = '学生食堂'
+ON CONFLICT (building_id, floor_number) DO NOTHING;
+
+-- 3号館の共有施設(facility_kind = 2)と部屋(facility_kind = 1)
+INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+SELECT b.building_id, v.floor_number, v.facility_name, v.facility_kind
+  FROM buildings b
+  CROSS JOIN (VALUES
+      (2, '自習スペース', 2),
+      (4, '図書館', 2),
+      (5, '学生ラウンジ', 2),
+      (1, '101', 1),
+      (2, '201', 1),
+      (3, '302', 1),
+      (3, '305', 1),
+      (3, '308', 1)
+  ) AS v(floor_number, facility_name, facility_kind)
+ WHERE b.building_name = '3号館'
+ON CONFLICT (building_id, floor_number, facility_name) DO NOTHING;
+
+-- 6号館の共有施設と部屋
+INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+SELECT b.building_id, v.floor_number, v.facility_name, v.facility_kind
+  FROM buildings b
+  CROSS JOIN (VALUES
+      (2, 'PCルーム', 2),
+      (1, '601', 1),
+      (2, '実習室', 1)
+  ) AS v(floor_number, facility_name, facility_kind)
+ WHERE b.building_name = '6号館'
+ON CONFLICT (building_id, floor_number, facility_name) DO NOTHING;
+
+-- 学生食堂の共有施設
+INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+SELECT b.building_id, 1, '食堂ホール', 2
+  FROM buildings b
+ WHERE b.building_name = '学生食堂'
+ON CONFLICT (building_id, floor_number, facility_name) DO NOTHING;
+
+-- 屋外施設(building_id IS NULL, floor_number IS NULL, facility_kind = 1)
+INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+VALUES
+    (NULL, NULL, '中央広場', 1),
+    (NULL, NULL, '中庭', 1),
+    (NULL, NULL, 'グラウンド', 1)
+ON CONFLICT (facility_name) WHERE building_id IS NULL DO NOTHING;

@@ -18,13 +18,19 @@ import androidx.compose.ui.Modifier
 import jp.kamatta.app.data.HttpAccountApi
 import jp.kamatta.app.data.HttpPostApi
 import jp.kamatta.app.data.PostFilter
+import jp.kamatta.app.data.HttpFacilityApi
 import jp.kamatta.app.platform.PlatformContext
 import jp.kamatta.app.platform.createGoogleSignInProvider
 import jp.kamatta.app.platform.createMediaPicker
 import jp.kamatta.app.platform.createTokenStorage
 import jp.kamatta.app.ui.FilterPresenter
 import jp.kamatta.app.ui.FilterScreen
+import jp.kamatta.app.ui.CampusMapPresenter
+import jp.kamatta.app.ui.CampusMapScreen
+import jp.kamatta.app.ui.FacilityPostPresenter
+import jp.kamatta.app.ui.FacilityPostScreen
 import jp.kamatta.app.ui.HomePlaceholderScreen
+import jp.kamatta.app.ui.HomeTab
 import jp.kamatta.app.ui.KamattaTheme
 import jp.kamatta.app.ui.LoginPresenter
 import jp.kamatta.app.ui.LoginScreen
@@ -46,11 +52,16 @@ private sealed interface AppScreen {
     data object CheckingSession : AppScreen
     data class Login(val initialMessage: String? = null) : AppScreen
     data object Register : AppScreen
-    data object Home : AppScreen
+    data class Home(val initialTab: HomeTab = HomeTab.TIMELINE) : AppScreen
     data object PostComposer : AppScreen
     data class PostDetail(val postId: Long) : AppScreen
     data class Filter(val tab: TimelineTab, val initialFilter: PostFilter) : AppScreen
     data object Settings : AppScreen
+    data class FacilityPost(
+        val initialOutdoor: Boolean = false,
+        val initialBuildingId: Long? = null,
+        val initialFloorNumber: Int? = null,
+    ) : AppScreen
 }
 
 /**
@@ -70,13 +81,17 @@ fun App(
     val mediaPicker = remember(platformContext) { createMediaPicker(platformContext) }
     val timelinePresenter = remember(postApi, tokenStorage) { TimelinePresenter(postApi, tokenStorage) }
     var timelineRefreshSignal by remember { mutableIntStateOf(0) }
+    val facilityApi = remember(apiBaseUrl) { HttpFacilityApi(apiBaseUrl) }
+    val campusMapPresenter = remember(facilityApi, tokenStorage) {
+        CampusMapPresenter(facilityApi, tokenStorage)
+    }
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.CheckingSession) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(accountApi, tokenStorage) {
         val presenter = SessionPresenter(accountApi, tokenStorage)
         screen = when (val result = presenter.checkInitialSession()) {
-            is SessionStartResult.LoggedIn -> AppScreen.Home
+            is SessionStartResult.LoggedIn -> AppScreen.Home()
             is SessionStartResult.RequireLogin -> AppScreen.Login(result.initialMessage)
         }
     }
@@ -98,7 +113,7 @@ fun App(
                         isDebug = isDebug,
                         onLoginSuccess = {
                             timelineRefreshSignal++
-                            screen = AppScreen.Home
+                            screen = AppScreen.Home()
                         },
                         onNavigateToRegister = { screen = AppScreen.Register },
                     )
@@ -112,12 +127,12 @@ fun App(
                         isDebug = isDebug,
                         onRegisterSuccess = {
                             timelineRefreshSignal++
-                            screen = AppScreen.Home
+                            screen = AppScreen.Home()
                         },
                         onBackToLogin = { screen = AppScreen.Login() },
                     )
                 }
-                AppScreen.Home -> {
+                is AppScreen.Home -> {
                     HomePlaceholderScreen(
                         timelinePresenter = timelinePresenter,
                         timelineRefreshSignal = timelineRefreshSignal,
@@ -126,6 +141,20 @@ fun App(
                         onOpenComposer = { screen = AppScreen.PostComposer },
                         onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId) },
                         onSessionExpired = { screen = AppScreen.Login() },
+                        initialTab = current.initialTab,
+                        mapTabContent = {
+                            CampusMapScreen(
+                                presenter = campusMapPresenter,
+                                onOpenPostScreen = { outdoor, buildingId, floorNumber ->
+                                    screen = AppScreen.FacilityPost(
+                                        initialOutdoor = outdoor,
+                                        initialBuildingId = buildingId,
+                                        initialFloorNumber = floorNumber,
+                                    )
+                                },
+                                onSessionExpired = { screen = AppScreen.Login() },
+                            )
+                        },
                     )
                 }
                 AppScreen.PostComposer -> {
@@ -134,10 +163,10 @@ fun App(
                     }
                     PostComposerScreen(
                         presenter = presenter,
-                        onClose = { screen = AppScreen.Home },
+                        onClose = { screen = AppScreen.Home() },
                         onPublished = {
                             timelineRefreshSignal++
-                            screen = AppScreen.Home
+                            screen = AppScreen.Home()
                         },
                         onSessionExpired = { screen = AppScreen.Login() },
                     )
@@ -150,11 +179,11 @@ fun App(
                         presenter = presenter,
                         onBack = {
                             timelineRefreshSignal++
-                            screen = AppScreen.Home
+                            screen = AppScreen.Home()
                         },
                         onPostDeleted = {
                             timelineRefreshSignal++
-                            screen = AppScreen.Home
+                            screen = AppScreen.Home()
                         },
                         onSessionExpired = { screen = AppScreen.Login() },
                     )
@@ -165,9 +194,9 @@ fun App(
                     }
                     FilterScreen(
                         presenter = presenter,
-                        onClose = { screen = AppScreen.Home },
+                        onClose = { screen = AppScreen.Home() },
                         onApply = { filter ->
-                            screen = AppScreen.Home
+                            screen = AppScreen.Home()
                             scope.launch { timelinePresenter.applyFilter(filter) }
                         },
                         onSessionExpired = { screen = AppScreen.Login() },
@@ -179,8 +208,28 @@ fun App(
                     }
                     SettingsScreen(
                         presenter = presenter,
-                        onBack = { screen = AppScreen.Home },
+                        onBack = { screen = AppScreen.Home() },
                         onLoggedOutOrDeleted = { screen = AppScreen.Login() },
+                    )
+                }
+                is AppScreen.FacilityPost -> {
+                    val presenter = remember(current) {
+                        FacilityPostPresenter(
+                            api = facilityApi,
+                            tokenStorage = tokenStorage,
+                            initialOutdoor = current.initialOutdoor,
+                            initialBuildingId = current.initialBuildingId,
+                            initialFloorNumber = current.initialFloorNumber,
+                        )
+                    }
+                    FacilityPostScreen(
+                        presenter = presenter,
+                        onBack = { screen = AppScreen.Home(HomeTab.MAP) },
+                        onSubmitted = {
+                            screen = AppScreen.Home(HomeTab.MAP)
+                            scope.launch { campusMapPresenter.refreshCurrentSchedules() }
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
                     )
                 }
             }
