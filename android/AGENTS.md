@@ -10,9 +10,9 @@
 ## 中身
 | ファイル/フォルダ | 役割 |
 |---|---|
-| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / 仮ホーム / sd23 設定) |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd23 `Settings*`) |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`HttpClientFactory.kt` |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / ホーム(マップタブ sd13) / sd14 施設の投稿 / sd23 設定) |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd13 `CampusMap*`・sd14 `FacilityPost*`・sd23 `Settings*`) |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`FacilityApi.kt`・`FacilityModels.kt`、`HttpClientFactory.kt` |
 | `shared/src/commonMain/kotlin/jp/kamatta/app/platform/` | OS 固有機能の `expect` 宣言(`TokenStorage`・`GoogleSignInProvider`・`PlatformContext`、ADR-0061) |
 | `shared/src/androidMain/kotlin/jp/kamatta/app/` | Android 固有の `actual` 実装(OkHttp エンジン、Keystore AES-GCM トークン保存、Credential Manager による Google ログイン) |
 | `shared/src/iosMain/kotlin/jp/kamatta/app/` | iOS 固有の `actual` 実装(Darwin エンジン、Keychain トークン保存、Google ログイン未対応フック、`MainViewController.kt` で Info.plist の `KamattaApiUrl` を読む) |
