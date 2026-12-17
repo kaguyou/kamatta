@@ -11,19 +11,25 @@ use crate::domain::auth::{LoginOutcome, SessionCheckOutcome};
 use crate::domain::health::Health;
 use crate::entry::auth::extract_bearer;
 use crate::entry::error::ApiResult;
+use crate::entry::state::AppState;
 
 /// 依存を持たない最小ルータ(`/health` のみ)。
 pub fn router() -> Router {
     Router::new().route("/health", get(health))
 }
 
-/// 依存を差し込んだ本番・統合テスト用のルータ。
-pub fn router_with_deps(deps: AuthDeps) -> Router {
+/// 本番・統合テスト用のルータ。ハンドラは `State<○○Deps>` で必要な依存だけを受け取る(`entry::state`)。
+pub fn app_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/auth/login", post(login))
         .route("/auth/session", get(session))
-        .with_state(deps)
+        .with_state(state)
+}
+
+/// 認証の依存だけで組み立てるルータ(sd01 の統合テスト用)。
+pub fn router_with_deps(deps: AuthDeps) -> Router {
+    app_router(AppState { auth: deps })
 }
 
 async fn health() -> Json<Health> {

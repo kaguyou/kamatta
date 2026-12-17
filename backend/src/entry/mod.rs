@@ -2,8 +2,10 @@
 pub mod auth;
 mod error;
 mod routes;
+pub mod state;
 
-pub use routes::{router, router_with_deps};
+pub use routes::{app_router, router, router_with_deps};
+pub use state::AppState;
 
 use std::sync::Arc;
 
@@ -112,7 +114,9 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let deps = build_auth_deps(pool, verifier, clock, &config.allowed_hd);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port)).await?;
     tracing::info!(port = config.port, allowed_hd = %config.allowed_hd, "kamatta-backend を起動");
-    axum::serve(listener, router_with_deps(deps)).with_graceful_shutdown(shutdown_signal()).await?;
+    axum::serve(listener, app_router(AppState { auth: deps }))
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }
 
