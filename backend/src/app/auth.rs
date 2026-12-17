@@ -135,13 +135,15 @@ pub async fn login(deps: &AuthDeps, id_token: &str) -> DomainResult<LoginOutcome
         return Ok(LoginOutcome::NotSchoolAccount);
     }
 
-    // sd01-22〜24: Googleアカウントを取得する(GoogleアカウントID)
-    let Some(_google_account) = deps.google_accounts.find_by_id(&claims.sub).await? else {
+    // sd01-22〜24: Googleアカウントを取得する(Google識別子)。ここで GoogleアカウントID が分かる(ADR-0087)
+    let Some(google_account) = deps.google_accounts.find_by_sub(&claims.sub).await? else {
         return Ok(LoginOutcome::NotRegistered);
     };
 
     // sd01-25〜27: 最新の世代のアカウントを取得する(GoogleアカウントID)
-    let Some(latest_user) = deps.users.find_latest_by_google_account(&claims.sub).await? else {
+    let Some(latest_user) =
+        deps.users.find_latest_by_google_account(google_account.google_account_id).await?
+    else {
         return Ok(LoginOutcome::NotRegistered);
     };
 
@@ -184,7 +186,7 @@ mod tests {
     use crate::domain::auth::IdentityClaims;
     use crate::domain::auto_login_token::{AdminId, RawToken};
     use crate::domain::error::DomainError;
-    use crate::domain::google_account::{GoogleAccount, UserStatus};
+    use crate::domain::google_account::{GoogleAccount, GoogleAccountId, UserStatus};
     use crate::domain::user::{NewUser, SuspendedUserAccount, UserAccount, UserId, UserRecord};
     use crate::domain::user_operation_log::UserOperationLogEntry;
 
@@ -260,57 +262,63 @@ mod tests {
             self.0
                 .lock()
                 .expect("google accounts lock")
-                .insert(account.google_account_id.clone(), account);
+                .insert(account.google_sub.clone(), account);
         }
     }
 
     #[async_trait]
     impl GoogleAccountRepo for FakeGoogleAccountRepo {
-        async fn find_by_id(&self, google_account_id: &str) -> DomainResult<Option<GoogleAccount>> {
-            Ok(self.0.lock().expect("google accounts lock").get(google_account_id).cloned())
+        async fn find_by_id(&self, id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
+            Ok(self
+                .0
+                .lock()
+                .expect("google accounts lock")
+                .values()
+                .find(|g| g.google_account_id == id)
+                .cloned())
         }
-
-        async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()> {
-            self.0.lock().expect("google accounts lock").insert(
-                google_account_id.to_string(),
-                GoogleAccount {
-                    google_account_id: google_account_id.to_string(),
-                    google_email: google_email.to_string(),
-                    user_status: UserStatus::Active,
-                },
-            );
-            Ok(())
+        async fn find_by_sub(&self, google_sub: &str) -> DomainResult<Option<GoogleAccount>> {
+            Ok(self.0.lock().expect("google accounts lock").get(google_sub).cloned())
         }
-
+        async fn insert(
+            &self,
+            google_sub: &str,
+            google_email: &str,
+        ) -> DomainResult<GoogleAccountId> {
+            self.insert_if_absent(google_sub, google_email).await
+        }
         async fn insert_if_absent(
             &self,
-            google_account_id: &str,
+            google_sub: &str,
             google_email: &str,
-        ) -> DomainResult<()> {
-            self.0.lock().expect("google accounts lock").entry(google_account_id.into()).or_insert(
-                GoogleAccount {
-                    google_account_id: google_account_id.into(),
-                    google_email: google_email.into(),
-                    user_status: UserStatus::Active,
-                },
-            );
-            Ok(())
+        ) -> DomainResult<GoogleAccountId> {
+            let mut guard = self.0.lock().expect("google accounts lock");
+            let accounts = &mut guard;
+            // ユーザーID・管理者ID と取り違えたらテストが落ちるように、101 から付ける
+            let next = GoogleAccountId(101 + accounts.len() as i64);
+            let account = accounts.entry(google_sub.to_string()).or_insert_with(|| GoogleAccount {
+                google_account_id: next,
+                google_sub: google_sub.to_string(),
+                google_email: google_email.to_string(),
+                user_status: UserStatus::Active,
+            });
+            Ok(account.google_account_id)
         }
     }
 
     #[derive(Default)]
     struct FakeUserRepo {
         by_id: Mutex<HashMap<UserId, UserAccountState>>,
-        latest_by_google: Mutex<HashMap<String, UserAccount>>,
+        latest_by_google: Mutex<HashMap<GoogleAccountId, UserAccount>>,
     }
 
     impl FakeUserRepo {
-        fn put(&self, google_account_id: &str, account: UserAccount) {
+        fn put(&self, google_account_id: GoogleAccountId, account: UserAccount) {
             self.by_id.lock().expect("users by_id").insert(account.user_id, account.state);
             self.latest_by_google
                 .lock()
                 .expect("users by_google")
-                .insert(google_account_id.to_string(), account);
+                .insert(google_account_id, account);
         }
 
         fn set_state(&self, user_id: UserId, state: UserAccountState) {
@@ -331,13 +339,13 @@ mod tests {
 
         async fn find_latest_by_google_account(
             &self,
-            google_account_id: &str,
+            google_account_id: GoogleAccountId,
         ) -> DomainResult<Option<UserAccount>> {
             Ok(self
                 .latest_by_google
                 .lock()
                 .expect("users by_google")
-                .get(google_account_id)
+                .get(&google_account_id)
                 .cloned())
         }
 
@@ -379,7 +387,10 @@ mod tests {
         async fn find_status(&self, admin_id: AdminId) -> DomainResult<Option<AdminStatus>> {
             Ok(self.0.lock().expect("admins lock").get(&admin_id).copied())
         }
-        async fn find_by_google_account(&self, _sub: &str) -> DomainResult<Option<Admin>> {
+        async fn find_by_google_account(
+            &self,
+            _sub: GoogleAccountId,
+        ) -> DomainResult<Option<Admin>> {
             Ok(None)
         }
         async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
@@ -391,7 +402,11 @@ mod tests {
         async fn list_all(&self) -> DomainResult<Vec<Admin>> {
             Ok(vec![])
         }
-        async fn link_google_account(&self, _id: AdminId, _sub: &str) -> DomainResult<()> {
+        async fn link_google_account(
+            &self,
+            _id: AdminId,
+            _sub: GoogleAccountId,
+        ) -> DomainResult<()> {
             Ok(())
         }
         async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
@@ -521,12 +536,13 @@ mod tests {
 
         fn seed_active_user(&self, sub: &str, user_id: i64) {
             self.google_accounts.insert(GoogleAccount {
-                google_account_id: sub.into(),
+                google_account_id: GoogleAccountId(101),
+                google_sub: sub.into(),
                 google_email: format!("{sub}@g.neec.ac.jp"),
                 user_status: UserStatus::Active,
             });
             self.users.put(
-                sub,
+                GoogleAccountId(101),
                 UserAccount {
                     user_id: UserId(user_id),
                     generation: 1,
@@ -597,12 +613,13 @@ mod tests {
     async fn login_最新世代が削除済みなら未登録を返す() {
         let h = Harness::new();
         h.google_accounts.insert(GoogleAccount {
-            google_account_id: "sub-1".into(),
+            google_account_id: GoogleAccountId(101),
+            google_sub: "sub-1".into(),
             google_email: "sub-1@g.neec.ac.jp".into(),
             user_status: UserStatus::Active,
         });
         h.users.put(
-            "sub-1",
+            GoogleAccountId(101),
             UserAccount {
                 user_id: UserId(10),
                 generation: 2,

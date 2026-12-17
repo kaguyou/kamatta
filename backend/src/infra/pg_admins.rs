@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use crate::domain::admin::{Admin, AdminRepo, AdminStatus};
 use crate::domain::auto_login_token::AdminId;
 use crate::domain::error::DomainResult;
+use crate::domain::google_account::GoogleAccountId;
 use crate::infra::db_err;
 
 pub struct PgAdminRepo {
@@ -21,7 +22,7 @@ impl PgAdminRepo {
 #[derive(sqlx::FromRow)]
 struct AdminRow {
     admin_id: i64,
-    google_account_id: Option<String>,
+    google_account_id: Option<i64>,
     admin_email: String,
     admin_name: String,
     image_url: Option<String>,
@@ -36,7 +37,7 @@ impl TryFrom<AdminRow> for Admin {
     fn try_from(r: AdminRow) -> Result<Self, Self::Error> {
         Ok(Self {
             admin_id: AdminId(r.admin_id),
-            google_account_id: r.google_account_id,
+            google_account_id: r.google_account_id.map(GoogleAccountId),
             admin_email: r.admin_email,
             admin_name: r.admin_name,
             image_url: r.image_url,
@@ -75,14 +76,17 @@ impl AdminRepo for PgAdminRepo {
         row.map(|(s,)| AdminStatus::try_from(s)).transpose()
     }
 
-    async fn find_by_google_account(&self, google_account_id: &str) -> DomainResult<Option<Admin>> {
+    async fn find_by_google_account(
+        &self,
+        google_account_id: GoogleAccountId,
+    ) -> DomainResult<Option<Admin>> {
         let row = sqlx::query_as::<_, AdminRow>(
             "SELECT admin_id, google_account_id, admin_email, admin_name, image_url,
                     admin_status, created_at, last_login_at
                FROM admins
               WHERE google_account_id = $1",
         )
-        .bind(google_account_id)
+        .bind(google_account_id.0)
         .fetch_optional(&self.pool)
         .await
         .map_err(db_err)?;
@@ -134,7 +138,7 @@ impl AdminRepo for PgAdminRepo {
     async fn link_google_account(
         &self,
         admin_id: AdminId,
-        google_account_id: &str,
+        google_account_id: GoogleAccountId,
     ) -> DomainResult<()> {
         sqlx::query(
             "UPDATE admins
@@ -143,7 +147,7 @@ impl AdminRepo for PgAdminRepo {
                 AND google_account_id IS NULL",
         )
         .bind(admin_id.0)
-        .bind(google_account_id)
+        .bind(google_account_id.0)
         .execute(&self.pool)
         .await
         .map_err(db_err)?;

@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 use crate::domain::error::{DomainError, DomainResult};
-use crate::domain::google_account::UserStatus;
+use crate::domain::google_account::{GoogleAccountId, UserStatus};
 use crate::domain::user::{
     NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
     UserType,
@@ -40,7 +40,7 @@ struct LatestUserRow {
 #[derive(sqlx::FromRow)]
 struct UserRecordRow {
     user_id: i64,
-    google_account_id: String,
+    google_account_id: i64,
     generation: i32,
     user_type: i32,
     student_number: Option<String>,
@@ -82,7 +82,7 @@ impl UserRepo for PgUserRepo {
 
     async fn find_latest_by_google_account(
         &self,
-        google_account_id: &str,
+        google_account_id: GoogleAccountId,
     ) -> DomainResult<Option<UserAccount>> {
         let row = sqlx::query_as::<_, LatestUserRow>(
             "SELECT u.user_id, u.generation, g.user_status, u.is_deleted, u.deleted_at
@@ -92,7 +92,7 @@ impl UserRepo for PgUserRepo {
               ORDER BY u.generation DESC
               LIMIT 1",
         )
-        .bind(google_account_id)
+        .bind(google_account_id.0)
         .fetch_optional(&self.pool)
         .await
         .map_err(db_err)?;
@@ -123,7 +123,7 @@ impl UserRepo for PgUserRepo {
         row.map(|r| {
             Ok(UserRecord {
                 user_id: UserId(r.user_id),
-                google_account_id: r.google_account_id,
+                google_account_id: GoogleAccountId(r.google_account_id),
                 generation: r.generation,
                 user_type: UserType::try_from(r.user_type)?,
                 student_number: r.student_number,
@@ -139,7 +139,7 @@ impl UserRepo for PgUserRepo {
              VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING user_id",
         )
-        .bind(&new_user.google_account_id)
+        .bind(new_user.google_account_id.0)
         .bind(new_user.generation)
         .bind(new_user.user_type.code())
         .bind(&new_user.student_number)
