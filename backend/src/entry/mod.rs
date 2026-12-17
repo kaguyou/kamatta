@@ -250,7 +250,6 @@ pub fn build_app_state_with_storage(
         google_accounts: google_accounts.clone(),
         users: users.clone(),
         departments: departments.clone(),
-        profiles: profiles.clone(),
         account_lifecycle: account_lifecycle.clone(),
         auto_login_tokens: auto_login_tokens.clone(),
         user_operation_logs: user_operation_logs.clone(),

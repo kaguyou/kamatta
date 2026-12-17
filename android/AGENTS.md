@@ -31,3 +31,7 @@
 - 1 画面 = 1 ファイル、`sdNN` をコメントに書く(今後 `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` に置く)
 - 検査: Linux では `make lint-android test-android`(Android SDK が必要。`kotlin.native.ignoreDisabledTargets=true` により iOS ターゲットは無視する)。iOS ビルドは GitHub Actions の macOS ランナー(`.github/workflows/ios.yml`)で検査する(ADR-0057)
 - 平文 HTTP(Android の `usesCleartextTraffic`、iOS の `NSAllowsLocalNetworking`)は開発用。公開前に外す(#152「実装のときにやること」。Android と iOS の両方)
+
+## 過去の失敗(android だけのもの。書き方は AGENTS.md §9)
+- API が UTC(Z)で返す日時を、画面で文字列を切り出して表示し、テストの値は +09:00 で書いていた(2026-12-17 #147)→ 日時は JST に直す共通の関数(`util/JstDate.kt`)を通して表示する。テストの JSON は backend が実際に返す形で作る
+- ログイン中だけ使う Presenter を App 直下で remember し、401・ログアウトの後も状態が残った(2026-12-17 #147)→ 画面をまたいで持つ Presenter は、ログイン時・ログアウト時に reset する

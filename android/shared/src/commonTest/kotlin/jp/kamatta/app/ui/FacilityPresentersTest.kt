@@ -69,8 +69,8 @@ private class FakeFacilityApi : FacilityApi {
                 eventTitle = "読書会",
                 organizerId = 1L,
                 organizerDisplayName = "学生",
-                startsAt = "2026-12-17T13:00:00+09:00",
-                endsAt = "2026-12-17T15:00:00+09:00",
+                startsAt = "2026-12-17T04:00:00Z",
+                endsAt = "2026-12-17T06:00:00Z",
                 eventStatus = 1,
                 isMine = true,
             ),
@@ -216,6 +216,32 @@ class FacilityPresentersTest {
     }
 
     @Test
+    fun campusMapResetClearsSessionExpiredAndPreviousUsersData() = runTest {
+        val api = FakeFacilityApi()
+        val presenter = CampusMapPresenter(api, FakeFacilityTokenStorage())
+        presenter.loadBuildings()
+        presenter.selectBuilding(1L)
+        presenter.selectFloor(1L, 3)
+        assertNotNull(presenter.state.value.schedules)
+
+        // 401 で sessionExpired が立つ
+        api.failWith = ApiException(401, "未認証")
+        presenter.selectFloor(1L, 2)
+        assertTrue(presenter.state.value.sessionExpired)
+
+        // ログインし直したときの reset() で初期状態に戻る
+        presenter.reset()
+        val state = presenter.state.value
+        assertFalse(state.sessionExpired)
+        assertTrue(state.buildings.isEmpty())
+        assertNull(state.buildingInfo)
+        assertNull(state.schedules)
+        assertNull(state.selectedFloor)
+        assertEquals(MapSelection.None, state.selection)
+        assertEquals(CampusMapUiState(), state)
+    }
+
+    @Test
     fun facilityPostValidatesInputsAndSubmitsIndoorAndOutdoor() = runTest {
         val api = FakeFacilityApi()
         val presenter = FacilityPostPresenter(
@@ -255,6 +281,35 @@ class FacilityPresentersTest {
         assertEquals(30L, presenter.state.value.selectedFacilityId)
         assertTrue(presenter.submit())
         assertEquals(30L, api.createdRequests[1].facilityId)
+    }
+
+    @Test
+    fun facilityPostCountsCommentLengthInCodePointsLikeBackend() = runTest {
+        val api = FakeFacilityApi()
+        val presenter = FacilityPostPresenter(
+            api = api,
+            tokenStorage = FakeFacilityTokenStorage(),
+            initialBuildingId = 1L,
+            initialFloorNumber = 3,
+            today = "2026-12-17",
+        )
+        presenter.loadInitial()
+        presenter.updateStartTime("11:00")
+        presenter.updateEndTime("13:00")
+
+        // 絵文字 50 個は UTF-16 では 100 だが、コードポイントでは 50 文字なので通る
+        val fifty = "😀".repeat(50)
+        assertEquals(100, fifty.length)
+        assertEquals(50, countCodePoints(fifty))
+        presenter.updateComment(fifty)
+        assertTrue(presenter.submit())
+        assertEquals(fifty, api.createdRequests.last().comment)
+
+        // 51 個は断る
+        presenter.updateComment("😀".repeat(51))
+        assertFalse(presenter.submit())
+        assertNotNull(presenter.state.value.validationError)
+        assertEquals(1, api.createdRequests.size)
     }
 
     @Test

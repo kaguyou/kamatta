@@ -229,6 +229,12 @@ pub struct FloorScheduleResponse {
     pub use_plans: Vec<FacilityUsePlanItem>,
 }
 
+/// 混雑度を集計する窓「直近 15 分」(sd13-12・24、sd37-15・35)。学生のマップと管理画面の両方で使う業務ルール。
+pub const CONGESTION_WINDOW_MINUTES: i64 = 15;
+
+/// 利用予定の投稿数を数える窓「直近 1 時間」(sd37-15・35)。
+pub const RECENT_USE_PLAN_WINDOW_HOURS: i64 = 1;
+
 /// ひとことの最大文字数(`facility_use_plans.comment VARCHAR(50)`)。
 pub const USE_PLAN_COMMENT_MAX_CHARS: usize = 50;
 

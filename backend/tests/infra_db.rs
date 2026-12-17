@@ -824,6 +824,274 @@ async fn アカウント削除の論理削除と中止通知と件数減算お�
     assert!(!u1_deleted);
 }
 
+/// 削除・復活のテスト用に、Googleアカウント・世代 1 のユーザー・プロフィールを作る。
+async fn insert_user_with_profile(pool: &PgPool, ga: &str, created_at: DateTime<Utc>) -> i64 {
+    sqlx::query("INSERT INTO google_accounts (google_account_id, google_email) VALUES ($1, $2)")
+        .bind(ga)
+        .bind(format!("{ga}@g.neec.ac.jp"))
+        .execute(pool)
+        .await
+        .expect("ga");
+    let (uid,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at)
+         VALUES ($1, 1, 2, true, $2) RETURNING user_id",
+    )
+    .bind(ga)
+    .bind(created_at)
+    .fetch_one(pool)
+    .await
+    .expect("user");
+    sqlx::query("INSERT INTO profiles (user_id, display_name) VALUES ($1, $2)")
+        .bind(uid)
+        .bind(ga)
+        .execute(pool)
+        .await
+        .expect("profile");
+    uid
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 登録はユーザーとプロフィールを1つのトランザクションで作りプロフィールが失敗したらユーザーも残さない()
+ {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::domain::department::DepartmentId;
+    use kamatta_backend::domain::error::DomainError;
+    use kamatta_backend::domain::user::{NewUser, UserType};
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email)
+         VALUES ('g-ok', 'a024c0001@g.neec.ac.jp'), ('g-ng', 'a024c0002@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+    let new_user = |ga: &str, num: &str| NewUser {
+        google_account_id: ga.into(),
+        generation: 1,
+        user_type: UserType::Student,
+        student_number: Some(num.into()),
+        notify_on: true,
+        created_at: now,
+    };
+
+    // 1. 失敗: 存在しない学科 ID でプロフィールの INSERT が外部キー違反になる → ユーザーの行も残らない
+    let res = repo
+        .create_user_with_profile(
+            &new_user("g-ng", "a024c0002"),
+            "失敗する人",
+            Some(DepartmentId(999_999)),
+        )
+        .await;
+    assert!(matches!(res, Err(DomainError::Internal(_))), "外部キー違反はエラー: {res:?}");
+    let (users_ng,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM users WHERE google_account_id = 'g-ng'")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+    let (profiles_all,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM profiles").fetch_one(&pool).await.expect("count");
+    assert_eq!((users_ng, profiles_all), (0, 0), "ユーザーだけが残ってはいけない");
+
+    // 2. 成功: ユーザーとプロフィールが両方できる
+    let uid = repo
+        .create_user_with_profile(&new_user("g-ok", "a024c0001"), "山田 花子", None)
+        .await
+        .expect("create");
+    let (name,): (String,) = sqlx::query_as("SELECT display_name FROM profiles WHERE user_id = $1")
+        .bind(uid.0)
+        .fetch_one(&pool)
+        .await
+        .expect("profile");
+    assert_eq!(name, "山田 花子");
+
+    // 3. 同じ Googleアカウント・世代の 2 回目は Conflict(409)で、プロフィールも増えない
+    let dup = repo.create_user_with_profile(&new_user("g-ok", "a024c0001"), "二重", None).await;
+    assert!(matches!(dup, Err(DomainError::Conflict(_))), "重複は Conflict: {dup:?}");
+    let (profiles_all,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM profiles").fetch_one(&pool).await.expect("count");
+    assert_eq!(profiles_all, 1);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 復活は後から削除された相手とのフォローと参加を戻さず相手の件数も増やさない() {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let base = fixed_time();
+    let a_deleted_at = base;
+    let b_deleted_at = base + TimeDelta::hours(1);
+    let a = insert_user_with_profile(&pool, "ga", base - TimeDelta::days(10)).await;
+    let b = insert_user_with_profile(&pool, "gb", base - TimeDelta::days(10)).await;
+
+    // A と B は相互フォロー(件数もそろえる)
+    sqlx::query(
+        "INSERT INTO follows (followee_id, follower_id, followed_at) VALUES ($1, $2, $3), ($2, $1, $3)",
+    )
+    .bind(a)
+    .bind(b)
+    .bind(base - TimeDelta::days(5))
+    .execute(&pool)
+    .await
+    .expect("follows");
+    sqlx::query(
+        "UPDATE profiles SET following_count = 1, follower_count = 1 WHERE user_id IN ($1, $2)",
+    )
+    .bind(a)
+    .bind(b)
+    .execute(&pool)
+    .await
+    .expect("counts");
+
+    // A 主催のイベントに B が参加
+    let (ev,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at, visibility, has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '交流会', 'A', $2, $3, 1, false, 1, $4, 3, 'https://example.com')
+         RETURNING event_id",
+    )
+    .bind(a)
+    .bind(base + TimeDelta::days(5))
+    .bind(base + TimeDelta::days(5) + TimeDelta::hours(2))
+    .bind(base - TimeDelta::days(1))
+    .fetch_one(&pool)
+    .await
+    .expect("event");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 1, $3)",
+    )
+    .bind(b)
+    .bind(ev)
+    .bind(base - TimeDelta::hours(5))
+    .execute(&pool)
+    .await
+    .expect("participation");
+
+    // A が削除 → B が削除 → A が復活
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    repo.soft_delete_user_data(UserId(a), a_deleted_at).await.expect("delete a");
+    repo.soft_delete_user_data(UserId(b), b_deleted_at).await.expect("delete b");
+    let counts_before: (i32, i32) =
+        sqlx::query_as("SELECT following_count, follower_count FROM profiles WHERE user_id = $1")
+            .bind(b)
+            .fetch_one(&pool)
+            .await
+            .expect("b counts");
+    repo.restore_user_data(UserId(a), a_deleted_at).await.expect("restore a");
+
+    // フォローはどちら向きも削除のまま、B の件数は復活の前と同じ
+    let follows: Vec<(bool,)> =
+        sqlx::query_as("SELECT is_deleted FROM follows").fetch_all(&pool).await.expect("follows");
+    assert_eq!(follows, vec![(true,), (true,)], "削除中の B とのフォローは戻さない");
+    let counts_after: (i32, i32) =
+        sqlx::query_as("SELECT following_count, follower_count FROM profiles WHERE user_id = $1")
+            .bind(b)
+            .fetch_one(&pool)
+            .await
+            .expect("b counts");
+    assert_eq!(counts_after, counts_before);
+    assert_eq!(counts_after, (0, 0));
+
+    // A のイベントは戻るが、削除中の B の参加は戻らない
+    let (ev_deleted,): (bool,) =
+        sqlx::query_as("SELECT is_deleted FROM events WHERE event_id = $1")
+            .bind(ev)
+            .fetch_one(&pool)
+            .await
+            .expect("event");
+    assert!(!ev_deleted);
+    let (part_deleted,): (bool,) = sqlx::query_as(
+        "SELECT is_deleted FROM event_participations WHERE user_id = $1 AND event_id = $2",
+    )
+    .bind(b)
+    .bind(ev)
+    .fetch_one(&pool)
+    .await
+    .expect("participation");
+    assert!(part_deleted, "削除中の B の参加は戻さない");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 復活は削除された投稿へのいいねを戻さずいいね数も増やさない() {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let base = fixed_time();
+    let a = insert_user_with_profile(&pool, "ga", base - TimeDelta::days(10)).await;
+    let c = insert_user_with_profile(&pool, "gc", base - TimeDelta::days(10)).await;
+
+    // C の投稿 P(後で削除される)と Q(残る)に、A がいいねしている
+    let mut posts = Vec::new();
+    for body in ["P", "Q"] {
+        let (pid,): (i64,) = sqlx::query_as(
+            "INSERT INTO posts (author_id, post_body, posted_at, like_count, visibility, is_draft, is_pinned)
+             VALUES ($1, $2, $3, 1, 1, false, false) RETURNING post_id",
+        )
+        .bind(c)
+        .bind(body)
+        .bind(base - TimeDelta::days(2))
+        .fetch_one(&pool)
+        .await
+        .expect("post");
+        sqlx::query("INSERT INTO post_likes (user_id, post_id, liked_at) VALUES ($1, $2, $3)")
+            .bind(a)
+            .bind(pid)
+            .bind(base - TimeDelta::days(1))
+            .execute(&pool)
+            .await
+            .expect("like");
+        posts.push(pid);
+    }
+    let (p, q) = (posts[0], posts[1]);
+
+    // A が削除 → P が(C によって)削除 → A が復活
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    repo.soft_delete_user_data(UserId(a), base).await.expect("delete a");
+    sqlx::query("UPDATE posts SET is_deleted = true, deleted_at = $2 WHERE post_id = $1")
+        .bind(p)
+        .bind(base + TimeDelta::hours(1))
+        .execute(&pool)
+        .await
+        .expect("delete p");
+    repo.restore_user_data(UserId(a), base).await.expect("restore a");
+
+    let like_state = |pid: i64| {
+        let pool = pool.clone();
+        async move {
+            let (deleted,): (bool,) = sqlx::query_as(
+                "SELECT is_deleted FROM post_likes WHERE user_id = $1 AND post_id = $2",
+            )
+            .bind(a)
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .expect("like");
+            let (count,): (i32,) =
+                sqlx::query_as("SELECT like_count FROM posts WHERE post_id = $1")
+                    .bind(pid)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("count");
+            (deleted, count)
+        }
+    };
+    // 削除された P へのいいねは削除のまま、P のいいね数は削除で減った 0 のまま
+    assert_eq!(like_state(p).await, (true, 0));
+    // 残っている Q へのいいねは戻り、いいね数も 1 に戻る(絞り込みが全部を止めていないこと)
+    assert_eq!(like_state(q).await, (false, 1));
+}
+
 #[tokio::test]
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し過去世代idでも停止解除できる() {
@@ -877,7 +1145,7 @@ async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し�
 
     // 過去世代(u1)の ID を渡しても、その人(Googleアカウント)の停止が解除され理由・日時が NULL になる
     let out = repo.unsuspend_by_user_id(UserId(u1)).await.expect("unsuspend");
-    assert_eq!(out, kamatta_backend::domain::user::UnsuspendOutcome::Unsuspended);
+    assert!(out, "停止中の行を 1 件書き換える");
     assert!(repo.list_suspended().await.expect("list").is_empty());
 
     let (st, reason, at): (i32, Option<String>, Option<DateTime<Utc>>) = sqlx::query_as(
@@ -890,9 +1158,16 @@ async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し�
     assert_eq!(reason, None);
     assert_eq!(at, None);
 
-    // すでに利用中なら NotSuspended
+    // すでに利用中なら書き換えない(停止中かどうかの判断は app: find_state は Active を返す)
     let out2 = repo.unsuspend_by_user_id(UserId(u2)).await.expect("again");
-    assert_eq!(out2, kamatta_backend::domain::user::UnsuspendOutcome::NotSuspended);
+    assert!(!out2, "利用中の行は書き換えない");
+    assert_eq!(
+        repo.find_state(UserId(u2)).await.expect("state"),
+        Some(kamatta_backend::domain::user::UserAccountState::Active)
+    );
+    // 無い ID でも何も書き換えない(見つからないの判断は app: find_state は None を返す)
+    assert!(!repo.unsuspend_by_user_id(UserId(u2 + 1000)).await.expect("missing"));
+    assert_eq!(repo.find_state(UserId(u2 + 1000)).await.expect("state"), None);
 }
 
 #[tokio::test]

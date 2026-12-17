@@ -221,6 +221,14 @@ class CampusMapPresenter(
         }
     }
 
+    /**
+     * 初期状態に戻す。App 直下で remember しているので、ログイン・新規登録・ログアウトのたびに呼び、
+     * 401 で立てた `sessionExpired` と前の人のデータ(`my_level`・`is_mine`)を残さない。
+     */
+    fun reset() {
+        _state.value = CampusMapUiState()
+    }
+
     fun showNotice(message: String) {
         _state.update { it.copy(infoMessage = message) }
     }

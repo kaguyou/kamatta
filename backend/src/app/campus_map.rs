@@ -7,15 +7,12 @@ use chrono::TimeDelta;
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::facility::{
-    Building, BuildingId, BuildingInfo, CongestionLevel, CongestionStatusRepo, CongestionSummary,
-    FacilityEventRepo, FacilityId, FacilityKind, FacilityRepo, FacilityUsePlanRepo,
-    FloorScheduleResponse, SharedFacilityWithCongestion,
+    Building, BuildingId, BuildingInfo, CONGESTION_WINDOW_MINUTES, CongestionLevel,
+    CongestionStatusRepo, CongestionSummary, FacilityEventRepo, FacilityId, FacilityKind,
+    FacilityRepo, FacilityUsePlanRepo, FloorScheduleResponse, SharedFacilityWithCongestion,
 };
 use crate::domain::user::UserId;
 use crate::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
-
-/// 直近 15 分の混雑集計ウィンドウ(sd13-12・24)。
-pub const CONGESTION_WINDOW_MINUTES: i64 = 15;
 
 #[derive(Clone)]
 pub struct CampusMapDeps {

@@ -30,8 +30,8 @@ use kamatta_backend::domain::post::{
     StoredPostItem, StoredPostMedia, VisiblePostMeta,
 };
 use kamatta_backend::domain::user::{
-    NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserId,
-    UserRecord, UserRepo, UserType,
+    NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
+    UserType,
 };
 use kamatta_backend::domain::user_operation_log::{
     UserOperation, UserOperationLogEntry, UserOperationLogRepo,
@@ -240,8 +240,8 @@ impl UserRepo for MemRepos {
     async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
         Ok(Vec::new())
     }
-    async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
-        Ok(UnsuspendOutcome::NotFound)
+    async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<bool> {
+        Ok(false)
     }
 }
 

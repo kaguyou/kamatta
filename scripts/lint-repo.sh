@@ -118,6 +118,8 @@ fi
 ./scripts/check-issue-refs.sh || status=1
 ./scripts/test-issue-refs.sh || status=1
 ./scripts/check-structure.sh || status=1
+# 依存の向きの検査(scripts/check-deps.sh。本体は make deps が回す)のテスト
+./scripts/test-deps.sh || status=1
 
 # 停止時フックのふるまい(検査が落ちていれば差し戻す、飛ばした知らせは 1 セッションに 1 回)。
 # 仮の git と make で動かすので、本物の検査は回らない

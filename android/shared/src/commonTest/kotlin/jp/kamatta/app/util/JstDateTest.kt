@@ -14,4 +14,20 @@ class JstDateTest {
         // うるう日
         assertEquals("2028-02-29", todayJst(1_835_362_800))
     }
+
+    @Test
+    fun UTCの時刻を日本時間の月日と時分にする() {
+        // backend は DateTime<Utc> を Z 付きで返す
+        assertEquals("12/17 11:00", formatJstMonthDayTime("2026-12-17T02:00:00Z"))
+        // 日本時間で日付が変わる
+        assertEquals("12/18 00:30", formatJstMonthDayTime("2026-12-17T15:30:00Z"))
+        // 年をまたぐ・1 桁の月日
+        assertEquals("1/1 08:05", formatJstMonthDayTime("2026-12-31T23:05:00Z"))
+        // 小数秒が付いても読める
+        assertEquals("12/17 11:00", formatJstMonthDayTime("2026-12-17T02:00:00.123456Z"))
+        // オフセット付きも同じ時刻になる
+        assertEquals("12/17 11:00", formatJstMonthDayTime("2026-12-17T11:00:00+09:00"))
+        // 読めないものはそのまま
+        assertEquals("not-a-time", formatJstMonthDayTime("not-a-time"))
+    }
 }

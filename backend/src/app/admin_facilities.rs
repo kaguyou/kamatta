@@ -4,20 +4,17 @@ use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
 
-use crate::app::campus_map::CONGESTION_WINDOW_MINUTES;
 use crate::domain::admin_operation_log::{AdminOperation, AdminOperationLogRepo};
 use crate::domain::auto_login_token::AdminId;
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::facility::{
     AdminBuildingFacilityStatus, AdminDeleteFacilityPostOutcome, AdminOutdoorFacilityStatus,
-    Building, BuildingId, CongestionStatusRepo, CongestionSummary, FacilityId, FacilityRepo,
-    FacilityUsePlanId, FacilityUsePlanRepo, SharedFacilityWithCongestion,
+    Building, BuildingId, CONGESTION_WINDOW_MINUTES, CongestionStatusRepo, CongestionSummary,
+    FacilityId, FacilityRepo, FacilityUsePlanId, FacilityUsePlanRepo, RECENT_USE_PLAN_WINDOW_HOURS,
+    SharedFacilityWithCongestion,
 };
 use crate::domain::user::UserId;
-
-/// 直近 1 時間の利用予定投稿数の集計ウィンドウ(sd37-15・35)。
-pub const RECENT_USE_PLAN_WINDOW_HOURS: i64 = 1;
 
 #[derive(Clone)]
 pub struct AdminFacilitiesDeps {

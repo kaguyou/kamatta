@@ -52,8 +52,7 @@ use kamatta_backend::domain::permission_request::{
 };
 use kamatta_backend::domain::profile::{ProfileRepo, ProfileSummary};
 use kamatta_backend::domain::user::{
-    NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserId,
-    UserRecord, UserRepo,
+    NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
 };
 use kamatta_backend::domain::user_operation_log::{
     UserOperation, UserOperationLogEntry, UserOperationLogRepo,
@@ -165,17 +164,15 @@ impl UserRepo for MemRepos {
     async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
         Ok(self.0.lock().expect("lock").suspended_users.clone())
     }
-    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<UnsuspendOutcome> {
+    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<bool> {
+        // 停止中の行だけを書き換える(PgUserRepo と同じ)
         let mut s = self.0.lock().expect("lock");
-        if let Some(pos) = s.suspended_users.iter().position(|u| u.user_id == user_id) {
-            s.suspended_users.remove(pos);
-            s.user_states.insert(user_id, UserAccountState::Active);
-            return Ok(UnsuspendOutcome::Unsuspended);
+        if s.user_states.get(&user_id) != Some(&UserAccountState::Suspended) {
+            return Ok(false);
         }
-        if s.user_states.contains_key(&user_id) {
-            return Ok(UnsuspendOutcome::NotSuspended);
-        }
-        Ok(UnsuspendOutcome::NotFound)
+        s.user_states.insert(user_id, UserAccountState::Active);
+        s.suspended_users.retain(|u| u.user_id != user_id);
+        Ok(true)
     }
 }
 
@@ -309,6 +306,14 @@ impl NotificationTypeSettingRepo for MemRepos {
 
 #[async_trait]
 impl AccountLifecycleRepo for MemRepos {
+    async fn create_user_with_profile(
+        &self,
+        _new_user: &NewUser,
+        _display_name: &str,
+        _department_id: Option<DepartmentId>,
+    ) -> DomainResult<UserId> {
+        Ok(UserId(1))
+    }
     async fn soft_delete_user_data(
         &self,
         _user_id: UserId,
@@ -881,7 +886,6 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             google_accounts: repos.clone(),
             users: repos.clone(),
             departments: repos.clone(),
-            profiles: repos.clone(),
             account_lifecycle: repos.clone(),
             auto_login_tokens: repos.clone(),
             user_operation_logs: repos.clone(),
@@ -1184,4 +1188,47 @@ async fn 管理者系エンドポイント全14本を入口から通して確認
 
     let (st, _) = send(app.clone(), Method::GET, "/admin/profile", Some(t1), None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn sd32_停止解除は停止中でなければ_409_見つからなければ_404_を入口から返す() {
+    let (app, store, _user_token) = build_test_app();
+    let (st, body) = send(
+        app.clone(),
+        Method::POST,
+        "/admin/auth/login",
+        None,
+        Some(json!({ "id_token": "dev:a1:dev-admin@g.neec.ac.jp" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let t1 = body["token"].as_str().expect("token").to_string();
+
+    let (st, _) =
+        send(app.clone(), Method::POST, "/admin/suspended-users/20/unsuspend", Some(&t1), None)
+            .await;
+    assert_eq!(st, StatusCode::OK);
+    // 2 回目(もう利用中)・もともと利用中の人は 409
+    for user_id in [20, 10] {
+        let (st, _) = send(
+            app.clone(),
+            Method::POST,
+            &format!("/admin/suspended-users/{user_id}/unsuspend"),
+            Some(&t1),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::CONFLICT, "user {user_id}");
+    }
+    let (st, _) =
+        send(app.clone(), Method::POST, "/admin/suspended-users/999/unsuspend", Some(&t1), None)
+            .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // 停止解除の管理者ログ(種別 8)は成功した 1 回だけ
+    let s = store.lock().expect("lock");
+    assert_eq!(s.user_states.get(&UserId(20)), Some(&UserAccountState::Active));
+    let unsuspend_logs: Vec<i64> =
+        s.admin_logs.iter().filter(|l| l.operation == 8).map(|l| l.target_id).collect();
+    assert_eq!(unsuspend_logs, vec![20]);
 }

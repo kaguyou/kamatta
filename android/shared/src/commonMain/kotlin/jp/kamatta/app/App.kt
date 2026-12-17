@@ -82,6 +82,7 @@ fun App(
     val timelinePresenter = remember(postApi, tokenStorage) { TimelinePresenter(postApi, tokenStorage) }
     var timelineRefreshSignal by remember { mutableIntStateOf(0) }
     val facilityApi = remember(apiBaseUrl) { HttpFacilityApi(apiBaseUrl) }
+    // ホームのタブを行き来しても選択を保つため App 直下に置く。ログイン・新規登録・ログアウトで reset() する。
     val campusMapPresenter = remember(facilityApi, tokenStorage) {
         CampusMapPresenter(facilityApi, tokenStorage)
     }
@@ -113,6 +114,7 @@ fun App(
                         isDebug = isDebug,
                         onLoginSuccess = {
                             timelineRefreshSignal++
+                            campusMapPresenter.reset()
                             screen = AppScreen.Home()
                         },
                         onNavigateToRegister = { screen = AppScreen.Register },
@@ -127,6 +129,7 @@ fun App(
                         isDebug = isDebug,
                         onRegisterSuccess = {
                             timelineRefreshSignal++
+                            campusMapPresenter.reset()
                             screen = AppScreen.Home()
                         },
                         onBackToLogin = { screen = AppScreen.Login() },
@@ -209,7 +212,10 @@ fun App(
                     SettingsScreen(
                         presenter = presenter,
                         onBack = { screen = AppScreen.Home() },
-                        onLoggedOutOrDeleted = { screen = AppScreen.Login() },
+                        onLoggedOutOrDeleted = {
+                            campusMapPresenter.reset()
+                            screen = AppScreen.Login()
+                        },
                     )
                 }
                 is AppScreen.FacilityPost -> {
