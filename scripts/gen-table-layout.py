@@ -3,6 +3,8 @@
 
   python3 scripts/gen-table-layout.py          # docs/generated/table-layout/ を書き直す(make gen-docs から呼ぶ)
   python3 scripts/gen-table-layout.py --check  # ER 図と合っているかだけ見る(lint-repo.sh から呼ぶ)
+  ... | python3 scripts/gen-table-layout.py --check-db
+      # DB の「表|列|型|必須(t/f)|初期値」を標準入力で受けて、型・必須・初期値を比べる(test-migrations.sh から呼ぶ)
 
 ER 図に無いもの(分類・表の説明・初期値)はこのファイルに書く。表を足したら GROUPS に 1 行足す。
 """
@@ -158,8 +160,9 @@ def build():
     for who, rule, _ in table_rows(section(text, "行の制約(CHECK)")):
         if who.startswith("削除フラグ・削除日時 を持つ表"):
             excluded = re.search(r"\((.+?) を除く\)", who)
+            skip = names_in(excluded.group(1), tables) if excluded else []
             targets = [n for n, (_, cs) in tables.items()
-                       if {"is_deleted", "deleted_at"} <= {c[1] for c in cs} and not (excluded and n == excluded.group(1))]
+                       if {"is_deleted", "deleted_at"} <= {c[1] for c in cs} and n not in skip]
         else:
             targets = names_in(who, tables)
         for n in targets:
@@ -203,13 +206,35 @@ def build():
                 det += ["**このテーブルを参照しているテーブル**: " + "、".join(users) + "\n"]
             det.append("[一覧へ戻る](table-list.md)\n")
         lst.append("")
-    return {"table-list.md": "\n".join(lst).rstrip() + "\n", "table-layout.md": "\n".join(det).rstrip() + "\n"}
+    facts = {(phys, c[1]): (db_type(n, c), c[3], "" if auto_numbered(n, c) else DEFAULTS.get(c[1], ""))
+             for n, (phys, cs) in tables.items() for c in cs}
+    return facts, {"table-list.md": "\n".join(lst).rstrip() + "\n", "table-layout.md": "\n".join(det).rstrip() + "\n"}
+
+
+def check_db(facts, lines):
+    """DB から取り出した列の一覧と、レイアウトに出す型・必須・初期値を比べる。"""
+    short = {"character varying": "VARCHAR", "character": "CHAR", "timestamp with time zone": "TIMESTAMPTZ"}
+    db = {}
+    for line in filter(None, (l.strip() for l in lines)):
+        table, column, kind, required, default = line.split("|", 4)
+        base, size = re.fullmatch(r"([a-z ]+)(\(\d+\))?", kind).groups()
+        db[table, column] = (short.get(base, base.upper()) + (size or ""), required == "t",
+                             default.upper() if default in ("true", "false") else default)
+    diff = [f"{t}.{c}: レイアウト {facts.get((t, c))} / DB {db.get((t, c))}"
+            for t, c in sorted(set(facts) | set(db)) if facts.get((t, c)) != db.get((t, c))]
+    if diff:
+        die("DB と合っていない(型, 必須, 初期値)。ER 図か DEFAULTS を直す\n  " + "\n  ".join(diff))
+    print(f"テーブルレイアウトと DB: {len(db)} 列の型・必須・初期値が一致")
 
 
 def main():
     check = "--check" in sys.argv[1:]
     stale = []
-    for filename, content in build().items():
+    facts, files = build()
+    if "--check-db" in sys.argv[1:]:
+        check_db(facts, sys.stdin)
+        return
+    for filename, content in files.items():
         path = OUT / filename
         if check:
             if not path.exists() or path.read_text(encoding="utf-8") != content:

@@ -4,6 +4,7 @@
 #   2. backend/migrations/*.sql を番号の順に全部流す。1 本でも失敗したら落とす
 #      (sqlx migrate run と同じく 1 本を 1 トランザクションで流す。sqlx はまだ入っていないので psql で流す)
 #   3. backend/db-tests/*.sql を流す(RLS が無効な表が無いこと、制約ごとに違反する書き込みが弾かれること)
+#   4. テーブルレイアウトの型・必須・初期値が、流した DB と同じか比べる(scripts/gen-table-layout.py --check-db)
 #
 # 手元の DB(make db-up)には触らない。ポートも開けない(psql はコンテナの中のものを使う)。
 # コンテナの道具(docker / podman)が無いときは、手元では大きく言って飛ばし、
@@ -68,4 +69,18 @@ for f in backend/db-tests/*.sql; do
     status=1
   fi
 done
+
+# テーブルレイアウト(docs/generated/table-layout/)の型・必須・初期値が、流した DB と合っているか
+. scripts/find-python.sh
+if [ ${#PY[@]} -gt 0 ]; then
+  columns=$(psql -At -c "
+    SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, coalesce(pg_get_expr(d.adbin, d.adrelid), '')
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+      LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped") || status=1
+  printf '[test-db] '
+  printf '%s\n' "$columns" | "${PY[@]}" scripts/gen-table-layout.py --check-db || status=1
+else
+  echo "[test-db] !!! スキップ: Python 3 が無いので、テーブルレイアウトと DB を比べていない !!!" >&2
+fi
 exit "$status"
