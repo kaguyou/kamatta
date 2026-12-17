@@ -135,8 +135,7 @@ mod tests {
     use crate::domain::google_account::{GoogleAccount, UserStatus};
     use crate::domain::profile::ProfileSummary;
     use crate::domain::user::{
-        NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserRecord,
-        UserType,
+        NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserRecord, UserType,
     };
     use crate::domain::user_operation_log::UserOperationLogEntry;
 
@@ -186,8 +185,8 @@ mod tests {
         async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
             Ok(vec![])
         }
-        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
-            Ok(UnsuspendOutcome::NotFound)
+        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<bool> {
+            Ok(false)
         }
     }
 

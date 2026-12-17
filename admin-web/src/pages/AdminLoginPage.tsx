@@ -28,10 +28,13 @@ type AdminLoginPageProps = {
   devAuthEnabled?: boolean;
 };
 
+// backend/seed/dev.sql の管理者 3 名と、backend/AGENTS.md の `dev:admin1:dev-admin@g.neec.ac.jp` に合わせる。
+// 管理者は最初のログインの sub に結び付くので、ここが文書・seed とずれると curl で先にログインした後は
+// このボタンが「管理者として登録されていない」になる(#145 のレビュー)。
 const DEV_PRESETS = [
-  { label: "管理者 太郎", sub: "dev-admin-1", email: "dev-admin@g.neec.ac.jp" },
-  { label: "管理者 花子", sub: "dev-admin-2", email: "dev-admin2@g.neec.ac.jp" },
-  { label: "管理者 次郎", sub: "dev-admin-3", email: "dev-admin3@g.neec.ac.jp" },
+  { label: "管理者 太郎", sub: "admin1", email: "dev-admin@g.neec.ac.jp" },
+  { label: "管理者 花子", sub: "admin2", email: "dev-admin2@g.neec.ac.jp" },
+  { label: "管理者 次郎", sub: "admin3", email: "dev-admin3@g.neec.ac.jp" },
 ];
 
 export function AdminLoginPage({
@@ -40,8 +43,8 @@ export function AdminLoginPage({
   devAuthEnabled = import.meta.env.DEV,
 }: AdminLoginPageProps) {
   const gisButtonRef = useRef<HTMLDivElement | null>(null);
-  const [devSub, setDevSub] = useState("dev-admin-1");
-  const [devEmail, setDevEmail] = useState("dev-admin@g.neec.ac.jp");
+  const [devSub, setDevSub] = useState(DEV_PRESETS[0].sub);
+  const [devEmail, setDevEmail] = useState(DEV_PRESETS[0].email);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

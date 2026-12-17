@@ -41,8 +41,7 @@ use kamatta_backend::domain::permission_request::{
 };
 use kamatta_backend::domain::profile::{ProfileRepo, ProfileSummary};
 use kamatta_backend::domain::user::{
-    NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserId,
-    UserRecord, UserRepo,
+    NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
 };
 use kamatta_backend::domain::user_operation_log::{
     UserOperation, UserOperationLogEntry, UserOperationLogRepo,
@@ -216,8 +215,8 @@ impl UserRepo for InMemoryUsers {
         Ok(vec![])
     }
 
-    async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
-        Ok(UnsuspendOutcome::NotFound)
+    async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<bool> {
+        Ok(false)
     }
 }
 

@@ -1138,7 +1138,7 @@ async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し�
 
     // 過去世代(u1)の ID を渡しても、その人(Googleアカウント)の停止が解除され理由・日時が NULL になる
     let out = repo.unsuspend_by_user_id(UserId(u1)).await.expect("unsuspend");
-    assert_eq!(out, kamatta_backend::domain::user::UnsuspendOutcome::Unsuspended);
+    assert!(out, "停止中の行を 1 件書き換える");
     assert!(repo.list_suspended().await.expect("list").is_empty());
 
     let (st, reason, at): (i32, Option<String>, Option<DateTime<Utc>>) = sqlx::query_as(
@@ -1151,9 +1151,16 @@ async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し�
     assert_eq!(reason, None);
     assert_eq!(at, None);
 
-    // すでに利用中なら NotSuspended
+    // すでに利用中なら書き換えない(停止中かどうかの判断は app: find_state は Active を返す)
     let out2 = repo.unsuspend_by_user_id(UserId(u2)).await.expect("again");
-    assert_eq!(out2, kamatta_backend::domain::user::UnsuspendOutcome::NotSuspended);
+    assert!(!out2, "利用中の行は書き換えない");
+    assert_eq!(
+        repo.find_state(UserId(u2)).await.expect("state"),
+        Some(kamatta_backend::domain::user::UserAccountState::Active)
+    );
+    // 無い ID でも何も書き換えない(見つからないの判断は app: find_state は None を返す)
+    assert!(!repo.unsuspend_by_user_id(UserId(u2 + 1000)).await.expect("missing"));
+    assert_eq!(repo.find_state(UserId(u2 + 1000)).await.expect("state"), None);
 }
 
 #[tokio::test]
