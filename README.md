@@ -59,7 +59,9 @@ docs/
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査をまとめて呼ぶ)、check-svg-text.py(SVG の文字つぶれ)、
                    check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-adr-index.sh(ADR の状態と一覧の食い違い)、
                    check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
+                   check-issue-refs.sh(番号の無い Issue・PR への先送り)、
                    test-on-stop.sh(停止時フックのふるまいのテスト)、test-adr-index.sh(check-adr-index.sh のテスト)、
+                   test-issue-refs.sh(check-issue-refs.sh のテスト)、
                    test-migrations.sh(マイグレーションと制約のテスト)、
                    gen-db-schema.sh(db-schema.md の中身)、
                    find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
