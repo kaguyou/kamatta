@@ -4,6 +4,7 @@ pub mod admin;
 pub mod admin_operation_log;
 pub mod auth;
 pub mod auto_login_token;
+pub mod calendar;
 pub mod clock;
 pub mod department;
 pub mod error;

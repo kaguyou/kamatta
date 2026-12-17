@@ -964,8 +964,16 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             admin_operation_logs: repos.clone(),
             clock: clock.clone(),
         },
-        posts: common::noop_posts_deps(repos.clone(), token_generator, repos.clone(), repos, clock),
+        posts: common::noop_posts_deps(
+            repos.clone(),
+            token_generator,
+            repos.clone(),
+            repos.clone(),
+            clock.clone(),
+        ),
         dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
+        calendar: common::noop_calendar_deps(repos.clone(), clock.clone()).0,
+        schedule_editor: common::noop_calendar_deps(repos, clock).1,
     };
     (app_router(state), store, user_token)
 }

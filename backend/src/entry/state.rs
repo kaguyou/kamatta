@@ -12,10 +12,12 @@ use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
+use crate::app::schedule_editor::ScheduleEditorDeps;
 use crate::app::settings::SettingsDeps;
 use crate::infra::local_storage::LocalDiskMediaStorage;
 
@@ -53,6 +55,10 @@ pub struct AppState {
     pub facility_posts: FacilityPostsDeps,
     /// 学内マップ(施設状況)(sd37)
     pub admin_facilities: AdminFacilitiesDeps,
+    /// カレンダー(sd11)
+    pub calendar: CalendarDeps,
+    /// 予定の追加・編集(sd12)
+    pub schedule_editor: ScheduleEditorDeps,
 }
 
 impl FromRef<AppState> for AuthDeps {
@@ -136,5 +142,17 @@ impl FromRef<AppState> for FacilityPostsDeps {
 impl FromRef<AppState> for AdminFacilitiesDeps {
     fn from_ref(state: &AppState) -> Self {
         state.admin_facilities.clone()
+    }
+}
+
+impl FromRef<AppState> for CalendarDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.calendar.clone()
+    }
+}
+
+impl FromRef<AppState> for ScheduleEditorDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.schedule_editor.clone()
     }
 }

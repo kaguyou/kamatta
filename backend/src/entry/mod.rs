@@ -4,7 +4,7 @@ mod error;
 mod routes;
 pub mod state;
 
-pub use routes::{app_router, posts_router, router, router_with_deps};
+pub use routes::{app_router, calendar_router, posts_router, router, router_with_deps};
 pub use state::{AppState, DevMediaStorage};
 
 use std::sync::Arc;
@@ -19,10 +19,12 @@ use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
+use crate::app::schedule_editor::ScheduleEditorDeps;
 use crate::app::settings::SettingsDeps;
 use crate::domain::auth::IdTokenVerifier;
 use crate::domain::clock::Clock;
@@ -229,7 +231,9 @@ pub fn build_app_state_with_storage(
     let congestion = Arc::new(infra::pg_facilities::PgCongestionStatusRepo::new(pool.clone()));
     let facility_use_plans =
         Arc::new(infra::pg_facilities::PgFacilityUsePlanRepo::new(pool.clone()));
-    let facility_events = Arc::new(infra::pg_facilities::PgFacilityEventRepo::new(pool));
+    let facility_events = Arc::new(infra::pg_facilities::PgFacilityEventRepo::new(pool.clone()));
+    let user_schedules = Arc::new(infra::pg_calendar::PgUserScheduleRepo::new(pool.clone()));
+    let calendar_events = Arc::new(infra::pg_calendar::PgCalendarEventRepo::new(pool));
     let token_generator = Arc::new(infra::crypto::CsprngTokenGenerator);
     let token_hasher = Arc::new(infra::crypto::Sha256TokenHasher);
 
@@ -328,7 +332,7 @@ pub fn build_app_state_with_storage(
     let facility_posts = FacilityPostsDeps {
         facilities: facilities.clone(),
         use_plans: facility_use_plans.clone(),
-        user_operation_logs,
+        user_operation_logs: user_operation_logs.clone(),
         clock: clock.clone(),
     };
     let admin_facilities = AdminFacilitiesDeps {
@@ -336,8 +340,16 @@ pub fn build_app_state_with_storage(
         congestion,
         use_plans: facility_use_plans,
         admin_operation_logs,
-        clock,
+        clock: clock.clone(),
     };
+    let calendar = CalendarDeps {
+        schedules: user_schedules.clone(),
+        events: calendar_events,
+        user_operation_logs: user_operation_logs.clone(),
+        clock: clock.clone(),
+    };
+    let schedule_editor =
+        ScheduleEditorDeps { schedules: user_schedules, user_operation_logs, clock };
 
     AppState {
         auth,
@@ -354,6 +366,8 @@ pub fn build_app_state_with_storage(
         campus_map,
         facility_posts,
         admin_facilities,
+        calendar,
+        schedule_editor,
     }
 }
 
