@@ -7237,11 +7237,12 @@ async fn pg_イベント検索でカバー画像の保存先パスが取得で�
     .await
     .expect("ga_id");
     let uid: i64 = sqlx::query_scalar(
-        "INSERT INTO users (google_account_id, user_type, student_number, is_deleted)
-         VALUES ($1, 1, 'a024c0901', false)
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ($1, 1, 1, 'a024c0901', true, $2)
          RETURNING user_id",
     )
     .bind(ga_id)
+    .bind(now)
     .fetch_one(&pool)
     .await
     .expect("uid");
