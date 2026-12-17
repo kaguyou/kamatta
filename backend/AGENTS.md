@@ -35,3 +35,10 @@ kamatta の API サーバ(Rust、axum + tokio)。業務ルールはすべてこ�
 - 起動して叩く: `make run-backend` → `curl localhost:8080/health`
 - 手元でログインが要る画面を動かす: `KAMATTA_DEV_AUTH=1 make run-backend`。ID トークンの代わりに `dev:<sub>:<email>`(例 `dev:u1:a024c0001@g.neec.ac.jp`、管理者なら `dev:admin1:dev-admin@g.neec.ac.jp`)を送る。Cloud Run では起動しない(ADR-0060)
 - 手元 DB に開発用の初期管理者を入れる: `make db-up` → backend 起動(マイグレーション適用) → `make db-seed`(`backend/seed/dev.sql` を流し込む。何度流しても安全)
+
+## 過去の失敗(backend だけのもの。書き方は AGENTS.md §9)
+- `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた(2026-12-02)→ `pkill -x kamatta-backend` のようにプロセス名で止める
+- Dockerfile の依存キャッシュで仮の `fn main() {}` が本番イメージに残った(2026-12-02)→ COPY 後に `touch` と成果物削除を入れる(backend/Dockerfile のコメント参照)。コンテナは必ず `/health` を叩いて確かめる
+- コンパイル時にファイルを埋め込むマクロ(`sqlx::migrate!`)を、build.rs の `rerun-if-changed` なしで入れた(2026-12-17 #141)→ `include_*!`・`migrate!` を足すときは build.rs で埋め込み元を見張らせる
+- domain に外部 crate を足したのに、層ごとの「依存してよい」一覧を直さなかった(2026-12-17 #141)→ domain で新しい crate を use したら、ARCHITECTURE.md §2・domain/AGENTS.md と ADR を同じ PR で直す
+- 表を消すテストが、本番と同じ名前の `DATABASE_URL` を読んでいた(2026-12-17 #141)→ 破壊的なテストは専用の環境変数(`KAMATTA_TEST_*`)だけを読み、つないだ先の DB 名を確かめてから消す
