@@ -2,7 +2,7 @@
 
 - 状態: 採用
 - 日付: 2026-12-17
-- 関係する計画: docs/exec-plans/active/2026-12-17-利用者のアカウント(sd02・sd23・アプリのログイン).md
+- 関係する計画: docs/exec-plans/completed/2026-12-17-利用者のアカウント(sd02・sd23・アプリのログイン).md
 
 ## 背景
 自動ログイントークンは 30 日間有効な Bearer 資格情報(ADR-0010・ADR-0042)であり、端末の平文ストレージ(素の SharedPreferences や UserDefaults)に置くのは避けたい。
