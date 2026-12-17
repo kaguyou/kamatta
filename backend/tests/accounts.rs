@@ -8,15 +8,25 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use http_body_util::BodyExt;
+use kamatta_backend::app::admin_accounts::AdminAccountsDeps;
+use kamatta_backend::app::admin_auth::AdminAuthDeps;
+use kamatta_backend::app::admin_logs::AdminLogsDeps;
+use kamatta_backend::app::admin_permission_requests::AdminPermissionRequestsDeps;
+use kamatta_backend::app::admin_profile::AdminProfileDeps;
+use kamatta_backend::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use kamatta_backend::app::auth::AuthDeps;
 use kamatta_backend::app::register::RegisterDeps;
 use kamatta_backend::app::settings::SettingsDeps;
 use kamatta_backend::domain::account_lifecycle::{
     AccountDeletionSummary, AccountLifecycleRepo, AccountRestoreSummary,
 };
+use kamatta_backend::domain::admin::{Admin, AdminRepo, AdminStatus};
+use kamatta_backend::domain::admin_operation_log::{
+    AdminOperation, AdminOperationLogEntry, AdminOperationLogRepo,
+};
 use kamatta_backend::domain::auth::{IdTokenVerifier, IdentityClaims};
 use kamatta_backend::domain::auto_login_token::{
-    AutoLoginToken, AutoLoginTokenRepo, Principal, RawToken, TokenGenerator, TokenHash,
+    AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, RawToken, TokenGenerator, TokenHash,
 };
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
@@ -25,11 +35,18 @@ use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, 
 use kamatta_backend::domain::notification_setting::{
     NotificationKind, NotificationTypeSettingRepo,
 };
+use kamatta_backend::domain::permission_request::{
+    ApprovalTx, NewPermissionRequest, PermissionRequestId, PermissionRequestItem,
+    PermissionRequestRepo,
+};
 use kamatta_backend::domain::profile::{ProfileRepo, ProfileSummary};
 use kamatta_backend::domain::user::{
-    NewUser, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
+    NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserId,
+    UserRecord, UserRepo,
 };
-use kamatta_backend::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
+use kamatta_backend::domain::user_operation_log::{
+    UserOperation, UserOperationLogEntry, UserOperationLogRepo,
+};
 use kamatta_backend::entry::{AppState, app_router};
 use kamatta_backend::infra::crypto::Sha256TokenHasher;
 use serde_json::{Value, json};
@@ -84,6 +101,13 @@ impl GoogleAccountRepo for InMemoryGoogleAccounts {
         Ok(self.0.lock().expect("ga").get(google_account_id).cloned())
     }
     async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()> {
+        self.insert_if_absent(google_account_id, google_email).await
+    }
+    async fn insert_if_absent(
+        &self,
+        google_account_id: &str,
+        google_email: &str,
+    ) -> DomainResult<()> {
         self.0.lock().expect("ga").entry(google_account_id.to_string()).or_insert(GoogleAccount {
             google_account_id: google_account_id.to_string(),
             google_email: google_email.to_string(),
@@ -186,6 +210,14 @@ impl UserRepo for InMemoryUsers {
             u.record.notify_on = notify_on;
         }
         Ok(())
+    }
+
+    async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
+        Ok(vec![])
+    }
+
+    async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
+        Ok(UnsuspendOutcome::NotFound)
     }
 }
 
@@ -324,6 +356,93 @@ impl UserOperationLogRepo for InMemoryLogs {
         self.0.lock().expect("l").push((user_id, operation));
         Ok(())
     }
+
+    async fn list_recent(
+        &self,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<UserOperationLogEntry>> {
+        Ok(vec![])
+    }
+}
+
+struct NoopAdminRepos;
+#[async_trait]
+impl AdminRepo for NoopAdminRepos {
+    async fn find_by_id(&self, _admin_id: AdminId) -> DomainResult<Option<Admin>> {
+        Ok(None)
+    }
+    async fn find_status(&self, _admin_id: AdminId) -> DomainResult<Option<AdminStatus>> {
+        Ok(None)
+    }
+    async fn find_by_google_account(&self, _sub: &str) -> DomainResult<Option<Admin>> {
+        Ok(None)
+    }
+    async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
+        Ok(None)
+    }
+    async fn exists_by_email(&self, _email: &str) -> DomainResult<bool> {
+        Ok(false)
+    }
+    async fn list_all(&self) -> DomainResult<Vec<Admin>> {
+        Ok(vec![])
+    }
+    async fn link_google_account(&self, _id: AdminId, _sub: &str) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn update_image_url(
+        &self,
+        _id: AdminId,
+        _url: Option<&str>,
+    ) -> DomainResult<Option<Admin>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl AdminOperationLogRepo for NoopAdminRepos {
+    async fn record(
+        &self,
+        _admin_id: AdminId,
+        _operation: AdminOperation,
+        _target_id: i64,
+        _detail: Option<&str>,
+        _logged_at: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn list_recent(
+        &self,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<AdminOperationLogEntry>> {
+        Ok(vec![])
+    }
+}
+
+#[async_trait]
+impl PermissionRequestRepo for NoopAdminRepos {
+    async fn create(&self, _req: &NewPermissionRequest) -> DomainResult<PermissionRequestId> {
+        Ok(PermissionRequestId(1))
+    }
+    async fn list_pending_suspend_target_ids(&self) -> DomainResult<Vec<AdminId>> {
+        Ok(vec![])
+    }
+    async fn list_by_others(&self, _admin_id: AdminId) -> DomainResult<Vec<PermissionRequestItem>> {
+        Ok(vec![])
+    }
+    async fn list_by_requester(
+        &self,
+        _admin_id: AdminId,
+    ) -> DomainResult<Vec<PermissionRequestItem>> {
+        Ok(vec![])
+    }
+    async fn begin_approval(&self) -> DomainResult<Box<dyn ApprovalTx>> {
+        Err(DomainError::Internal("unused in accounts test".into()))
+    }
 }
 
 struct TestEnv {
@@ -366,10 +485,12 @@ impl TestEnv {
             Arc::new(Sha256TokenHasher);
         let lifecycle: Arc<dyn AccountLifecycleRepo> =
             Arc::new(InMemoryLifecycle { users: self.users.clone() });
+        let noop_admin = Arc::new(NoopAdminRepos);
         let auth = AuthDeps {
             verifier: self.verifier.clone(),
             google_accounts: self.google_accounts.clone(),
             users: self.users.clone(),
+            admins: noop_admin.clone(),
             auto_login_tokens: self.tokens.clone(),
             user_operation_logs: self.logs.clone(),
             clock: self.clock.clone(),
@@ -387,7 +508,7 @@ impl TestEnv {
             auto_login_tokens: self.tokens.clone(),
             user_operation_logs: self.logs.clone(),
             clock: self.clock.clone(),
-            token_generator: token_gen,
+            token_generator: token_gen.clone(),
             token_hasher: token_hasher.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
         };
@@ -400,9 +521,57 @@ impl TestEnv {
             auto_login_tokens: self.tokens.clone(),
             user_operation_logs: self.logs.clone(),
             clock: self.clock.clone(),
-            token_hasher,
+            token_hasher: token_hasher.clone(),
         };
-        app_router(AppState { auth, register, settings })
+        let admin_auth = AdminAuthDeps {
+            verifier: self.verifier.clone(),
+            google_accounts: self.google_accounts.clone(),
+            admins: noop_admin.clone(),
+            auto_login_tokens: self.tokens.clone(),
+            admin_operation_logs: noop_admin.clone(),
+            clock: self.clock.clone(),
+            token_generator: token_gen,
+            token_hasher: token_hasher.clone(),
+            allowed_hd: "g.neec.ac.jp".into(),
+        };
+        let admin_logs = AdminLogsDeps {
+            user_operation_logs: self.logs.clone(),
+            admin_operation_logs: noop_admin.clone(),
+        };
+        let admin_accounts = AdminAccountsDeps {
+            admins: noop_admin.clone(),
+            permission_requests: noop_admin.clone(),
+            admin_operation_logs: noop_admin.clone(),
+            clock: self.clock.clone(),
+            allowed_hd: "g.neec.ac.jp".into(),
+        };
+        let admin_suspended_users = AdminSuspendedUsersDeps {
+            users: self.users.clone(),
+            admin_operation_logs: noop_admin.clone(),
+            clock: self.clock.clone(),
+        };
+        let admin_permission_requests = AdminPermissionRequestsDeps {
+            permission_requests: noop_admin.clone(),
+            clock: self.clock.clone(),
+        };
+        let admin_profile = AdminProfileDeps {
+            admins: noop_admin.clone(),
+            auto_login_tokens: self.tokens.clone(),
+            admin_operation_logs: noop_admin,
+            token_hasher,
+            clock: self.clock.clone(),
+        };
+        app_router(AppState {
+            auth,
+            register,
+            settings,
+            admin_auth,
+            admin_logs,
+            admin_accounts,
+            admin_suspended_users,
+            admin_permission_requests,
+            admin_profile,
+        })
     }
 }
 

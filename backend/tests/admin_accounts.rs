@@ -1,0 +1,1005 @@
+//! 入口から通す管理者アカウント関連(sd24・sd29〜sd35)の全エンドポイント統合テスト。
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use http_body_util::BodyExt;
+use kamatta_backend::app::admin_accounts::AdminAccountsDeps;
+use kamatta_backend::app::admin_auth::AdminAuthDeps;
+use kamatta_backend::app::admin_logs::AdminLogsDeps;
+use kamatta_backend::app::admin_permission_requests::AdminPermissionRequestsDeps;
+use kamatta_backend::app::admin_profile::AdminProfileDeps;
+use kamatta_backend::app::admin_suspended_users::AdminSuspendedUsersDeps;
+use kamatta_backend::app::auth::AuthDeps;
+use kamatta_backend::app::register::RegisterDeps;
+use kamatta_backend::app::settings::SettingsDeps;
+use kamatta_backend::domain::account_lifecycle::{
+    AccountDeletionSummary, AccountLifecycleRepo, AccountRestoreSummary,
+};
+use kamatta_backend::domain::admin::{Admin, AdminRepo, AdminStatus};
+use kamatta_backend::domain::admin_operation_log::{
+    AdminOperation, AdminOperationLogEntry, AdminOperationLogRepo,
+};
+use kamatta_backend::domain::auth::{IdTokenVerifier, IdentityClaims};
+use kamatta_backend::domain::auto_login_token::{
+    AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, RawToken, TokenGenerator, TokenHash,
+    TokenHasher,
+};
+use kamatta_backend::domain::clock::Clock;
+use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
+use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
+use kamatta_backend::domain::notification_setting::{
+    NotificationKind, NotificationTypeSettingRepo,
+};
+use kamatta_backend::domain::permission_request::{
+    ApprovalTx, LockedPermissionRequest, NewPermissionRequest, PermissionRequestId,
+    PermissionRequestItem, PermissionRequestRepo, PermissionRequestStatus, PermissionRequestTarget,
+};
+use kamatta_backend::domain::profile::{ProfileRepo, ProfileSummary};
+use kamatta_backend::domain::user::{
+    NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserId,
+    UserRecord, UserRepo,
+};
+use kamatta_backend::domain::user_operation_log::{
+    UserOperation, UserOperationLogEntry, UserOperationLogRepo,
+};
+use kamatta_backend::entry::{AppState, app_router};
+use kamatta_backend::infra::crypto::Sha256TokenHasher;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+struct FixedClock(Mutex<DateTime<Utc>>);
+impl Clock for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self.0.lock().expect("clock")
+    }
+}
+
+struct SeqTokenGenerator(Mutex<u64>);
+impl TokenGenerator for SeqTokenGenerator {
+    fn generate(&self) -> DomainResult<RawToken> {
+        let mut n = self.0.lock().expect("seq");
+        *n += 1;
+        RawToken::new(format!("{:064x}", *n))
+    }
+}
+
+struct DevStyleVerifier;
+#[async_trait]
+impl IdTokenVerifier for DevStyleVerifier {
+    async fn verify(&self, id_token: &str) -> DomainResult<IdentityClaims> {
+        let Some(rest) = id_token.strip_prefix("dev:") else {
+            return Err(DomainError::Unauthorized);
+        };
+        let Some((sub, email)) = rest.split_once(':') else {
+            return Err(DomainError::Unauthorized);
+        };
+        let hd = email.rsplit_once('@').map(|(_, d)| d.to_string());
+        Ok(IdentityClaims {
+            sub: sub.into(),
+            email: email.into(),
+            email_verified: true,
+            hd,
+            name: None,
+        })
+    }
+}
+
+#[derive(Default)]
+struct MemStore {
+    google_accounts: HashMap<String, GoogleAccount>,
+    user_states: HashMap<UserId, UserAccountState>,
+    suspended_users: Vec<SuspendedUserAccount>,
+    admins: HashMap<AdminId, Admin>,
+    next_admin_id: i64,
+    tokens: HashMap<TokenHash, AutoLoginToken>,
+    user_logs: Vec<UserOperationLogEntry>,
+    admin_logs: Vec<AdminOperationLogEntry>,
+    requests: HashMap<PermissionRequestId, StoredReq>,
+    approvals: HashMap<PermissionRequestId, HashSet<AdminId>>,
+    next_req_id: i64,
+}
+
+#[derive(Clone)]
+struct StoredReq {
+    requester_id: AdminId,
+    target: PermissionRequestTarget,
+    reason: String,
+    requested_at: DateTime<Utc>,
+    status: PermissionRequestStatus,
+}
+
+#[derive(Clone)]
+struct MemRepos(Arc<Mutex<MemStore>>);
+
+#[async_trait]
+impl GoogleAccountRepo for MemRepos {
+    async fn find_by_id(&self, id: &str) -> DomainResult<Option<GoogleAccount>> {
+        Ok(self.0.lock().expect("lock").google_accounts.get(id).cloned())
+    }
+    async fn insert(&self, id: &str, email: &str) -> DomainResult<()> {
+        self.insert_if_absent(id, email).await
+    }
+    async fn insert_if_absent(&self, id: &str, email: &str) -> DomainResult<()> {
+        self.0.lock().expect("lock").google_accounts.entry(id.into()).or_insert(GoogleAccount {
+            google_account_id: id.into(),
+            google_email: email.into(),
+            user_status: UserStatus::Active,
+        });
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl UserRepo for MemRepos {
+    async fn find_state(&self, user_id: UserId) -> DomainResult<Option<UserAccountState>> {
+        Ok(self.0.lock().expect("lock").user_states.get(&user_id).copied())
+    }
+    async fn find_latest_by_google_account(&self, _sub: &str) -> DomainResult<Option<UserAccount>> {
+        Ok(None)
+    }
+    async fn find_by_id(&self, _user_id: UserId) -> DomainResult<Option<UserRecord>> {
+        Ok(None)
+    }
+    async fn insert(&self, _new_user: &NewUser) -> DomainResult<UserId> {
+        Ok(UserId(1))
+    }
+    async fn update_notify_on(&self, _user_id: UserId, _notify_on: bool) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
+        Ok(self.0.lock().expect("lock").suspended_users.clone())
+    }
+    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<UnsuspendOutcome> {
+        let mut s = self.0.lock().expect("lock");
+        if let Some(pos) = s.suspended_users.iter().position(|u| u.user_id == user_id) {
+            s.suspended_users.remove(pos);
+            s.user_states.insert(user_id, UserAccountState::Active);
+            return Ok(UnsuspendOutcome::Unsuspended);
+        }
+        if s.user_states.contains_key(&user_id) {
+            return Ok(UnsuspendOutcome::NotSuspended);
+        }
+        Ok(UnsuspendOutcome::NotFound)
+    }
+}
+
+#[async_trait]
+impl AdminRepo for MemRepos {
+    async fn find_by_id(&self, admin_id: AdminId) -> DomainResult<Option<Admin>> {
+        Ok(self.0.lock().expect("lock").admins.get(&admin_id).cloned())
+    }
+    async fn find_status(&self, admin_id: AdminId) -> DomainResult<Option<AdminStatus>> {
+        Ok(self.0.lock().expect("lock").admins.get(&admin_id).map(|a| a.admin_status))
+    }
+    async fn find_by_google_account(&self, sub: &str) -> DomainResult<Option<Admin>> {
+        Ok(self
+            .0
+            .lock()
+            .expect("lock")
+            .admins
+            .values()
+            .find(|a| a.google_account_id.as_deref() == Some(sub))
+            .cloned())
+    }
+    async fn find_unlinked_by_email(&self, email: &str) -> DomainResult<Option<Admin>> {
+        Ok(self
+            .0
+            .lock()
+            .expect("lock")
+            .admins
+            .values()
+            .find(|a| a.google_account_id.is_none() && a.admin_email.eq_ignore_ascii_case(email))
+            .cloned())
+    }
+    async fn exists_by_email(&self, email: &str) -> DomainResult<bool> {
+        Ok(self
+            .0
+            .lock()
+            .expect("lock")
+            .admins
+            .values()
+            .any(|a| a.admin_email.eq_ignore_ascii_case(email)))
+    }
+    async fn list_all(&self) -> DomainResult<Vec<Admin>> {
+        let mut list: Vec<_> = self.0.lock().expect("lock").admins.values().cloned().collect();
+        list.sort_by_key(|a| a.admin_id.0);
+        Ok(list)
+    }
+    async fn link_google_account(&self, id: AdminId, sub: &str) -> DomainResult<()> {
+        if let Some(a) = self.0.lock().expect("lock").admins.get_mut(&id) {
+            a.google_account_id = Some(sub.into());
+        }
+        Ok(())
+    }
+    async fn update_last_login_at(&self, id: AdminId, at: DateTime<Utc>) -> DomainResult<()> {
+        if let Some(a) = self.0.lock().expect("lock").admins.get_mut(&id) {
+            a.last_login_at = Some(at);
+        }
+        Ok(())
+    }
+    async fn update_image_url(
+        &self,
+        id: AdminId,
+        url: Option<&str>,
+    ) -> DomainResult<Option<Admin>> {
+        let mut s = self.0.lock().expect("lock");
+        if let Some(a) = s.admins.get_mut(&id) {
+            a.image_url = url.map(String::from);
+            return Ok(Some(a.clone()));
+        }
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl AutoLoginTokenRepo for MemRepos {
+    async fn find_by_hash(&self, h: &TokenHash) -> DomainResult<Option<AutoLoginToken>> {
+        Ok(self.0.lock().expect("lock").tokens.get(h).cloned())
+    }
+    async fn insert(&self, t: &AutoLoginToken) -> DomainResult<()> {
+        self.0.lock().expect("lock").tokens.insert(t.token_hash.clone(), t.clone());
+        Ok(())
+    }
+    async fn delete_by_hash(&self, h: &TokenHash) -> DomainResult<()> {
+        self.0.lock().expect("lock").tokens.remove(h);
+        Ok(())
+    }
+    async fn delete_all_by_user(&self, user_id: UserId) -> DomainResult<()> {
+        self.0.lock().expect("lock").tokens.retain(|_, t| t.owner != Principal::User(user_id));
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DepartmentRepo for MemRepos {
+    async fn find_by_student_number(
+        &self,
+        _student_number: &str,
+    ) -> DomainResult<Option<DepartmentId>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl ProfileRepo for MemRepos {
+    async fn create(
+        &self,
+        _user_id: UserId,
+        _display_name: &str,
+        _department_id: Option<DepartmentId>,
+    ) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn find_summary_by_user_id(
+        &self,
+        _user_id: UserId,
+    ) -> DomainResult<Option<ProfileSummary>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl NotificationTypeSettingRepo for MemRepos {
+    async fn find_disabled_kinds(&self, _user_id: UserId) -> DomainResult<Vec<NotificationKind>> {
+        Ok(vec![])
+    }
+    async fn disable_kind(&self, _user_id: UserId, _kind: NotificationKind) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn enable_kind(&self, _user_id: UserId, _kind: NotificationKind) -> DomainResult<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl AccountLifecycleRepo for MemRepos {
+    async fn soft_delete_user_data(
+        &self,
+        _user_id: UserId,
+        _deleted_at: DateTime<Utc>,
+    ) -> DomainResult<AccountDeletionSummary> {
+        Ok(AccountDeletionSummary::default())
+    }
+    async fn restore_user_data(
+        &self,
+        _user_id: UserId,
+        _deleted_at: DateTime<Utc>,
+    ) -> DomainResult<AccountRestoreSummary> {
+        Ok(AccountRestoreSummary::default())
+    }
+}
+
+#[async_trait]
+impl UserOperationLogRepo for MemRepos {
+    async fn record(
+        &self,
+        user_id: UserId,
+        operation: UserOperation,
+        detail: Option<&str>,
+        logged_at: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        let mut s = self.0.lock().expect("lock");
+        let log_id = (s.user_logs.len() as i64) + 1;
+        s.user_logs.push(UserOperationLogEntry {
+            log_id,
+            user_id,
+            user_display_name: Some("学生".into()),
+            user_email: "a024c0001@g.neec.ac.jp".into(),
+            logged_at,
+            operation: operation.code(),
+            operation_label: UserOperation::label_for(operation.code()).into(),
+            operation_detail: detail.map(String::from),
+        });
+        Ok(())
+    }
+    async fn list_recent(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<UserOperationLogEntry>> {
+        let mut list = self.0.lock().expect("lock").user_logs.clone();
+        list.reverse();
+        Ok(list.into_iter().skip(offset as usize).take(limit as usize).collect())
+    }
+}
+
+#[async_trait]
+impl AdminOperationLogRepo for MemRepos {
+    async fn record(
+        &self,
+        admin_id: AdminId,
+        operation: AdminOperation,
+        target_id: i64,
+        detail: Option<&str>,
+        logged_at: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        let mut s = self.0.lock().expect("lock");
+        let (name, email) = s
+            .admins
+            .get(&admin_id)
+            .map(|a| (a.admin_name.clone(), a.admin_email.clone()))
+            .unwrap_or_else(|| ("不明".into(), "unknown@g.neec.ac.jp".into()));
+        let log_id = (s.admin_logs.len() as i64) + 1;
+        s.admin_logs.push(AdminOperationLogEntry {
+            log_id,
+            admin_id,
+            admin_name: name,
+            admin_email: email,
+            logged_at,
+            operation: operation.code(),
+            operation_label: operation.label().into(),
+            target_type: operation.target_type().into(),
+            target_id,
+            operation_detail: detail.map(String::from),
+        });
+        Ok(())
+    }
+    async fn list_recent(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<AdminOperationLogEntry>> {
+        let mut list = self.0.lock().expect("lock").admin_logs.clone();
+        list.reverse();
+        Ok(list.into_iter().skip(offset as usize).take(limit as usize).collect())
+    }
+}
+
+type PendingLog = (AdminId, AdminOperation, i64, Option<String>, DateTime<Utc>);
+
+struct MemApprovalTx {
+    store: Arc<Mutex<MemStore>>,
+    inserts: Vec<(PermissionRequestId, AdminId)>,
+    executed_req: Option<PermissionRequestId>,
+    new_admin: Option<(String, String, DateTime<Utc>)>,
+    suspended_admin: Option<AdminId>,
+    log: Option<PendingLog>,
+}
+
+#[async_trait]
+impl ApprovalTx for MemApprovalTx {
+    async fn lock_request(
+        &mut self,
+        request_id: PermissionRequestId,
+        approver_id: AdminId,
+    ) -> DomainResult<Option<LockedPermissionRequest>> {
+        let s = self.store.lock().expect("lock");
+        let Some(r) = s.requests.get(&request_id) else {
+            return Ok(None);
+        };
+        let approved = s.approvals.get(&request_id).is_some_and(|set| set.contains(&approver_id));
+        Ok(Some(LockedPermissionRequest {
+            request_id,
+            requester_id: r.requester_id,
+            target: r.target.clone(),
+            request_status: r.status,
+            already_approved_by_me: approved,
+        }))
+    }
+    async fn insert_approval(
+        &mut self,
+        request_id: PermissionRequestId,
+        approver_id: AdminId,
+        _decided_at: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        self.inserts.push((request_id, approver_id));
+        Ok(())
+    }
+    async fn count_approvals(&mut self, request_id: PermissionRequestId) -> DomainResult<i64> {
+        let s = self.store.lock().expect("lock");
+        let base = s.approvals.get(&request_id).map_or(0, HashSet::len);
+        let added = self.inserts.iter().filter(|(id, _)| *id == request_id).count();
+        Ok((base + added) as i64)
+    }
+    async fn mark_executed_if_pending(
+        &mut self,
+        request_id: PermissionRequestId,
+    ) -> DomainResult<bool> {
+        let s = self.store.lock().expect("lock");
+        if s.requests.get(&request_id).is_some_and(|r| r.status == PermissionRequestStatus::Pending)
+        {
+            self.executed_req = Some(request_id);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+    async fn create_admin(
+        &mut self,
+        admin_name: &str,
+        admin_email: &str,
+        created_at: DateTime<Utc>,
+    ) -> DomainResult<AdminId> {
+        let s = self.store.lock().expect("lock");
+        if s.admins.values().any(|a| a.admin_email.eq_ignore_ascii_case(admin_email)) {
+            return Err(DomainError::Conflict("すでに登録済み".into()));
+        }
+        let next_id = AdminId(s.next_admin_id + 1);
+        self.new_admin = Some((admin_name.into(), admin_email.into(), created_at));
+        Ok(next_id)
+    }
+    async fn suspend_admin(&mut self, target_admin_id: AdminId) -> DomainResult<()> {
+        self.suspended_admin = Some(target_admin_id);
+        Ok(())
+    }
+    async fn record_admin_log(
+        &mut self,
+        admin_id: AdminId,
+        operation: AdminOperation,
+        target_id: i64,
+        detail: Option<&str>,
+        logged_at: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        self.log = Some((admin_id, operation, target_id, detail.map(String::from), logged_at));
+        Ok(())
+    }
+    async fn commit(self: Box<Self>) -> DomainResult<()> {
+        let mut s = self.store.lock().expect("lock");
+        for (req_id, appr_id) in self.inserts {
+            s.approvals.entry(req_id).or_default().insert(appr_id);
+        }
+        if let Some(req_id) = self.executed_req
+            && let Some(r) = s.requests.get_mut(&req_id)
+        {
+            r.status = PermissionRequestStatus::Executed;
+        }
+        if let Some((name, email, created_at)) = self.new_admin {
+            s.next_admin_id += 1;
+            let id = AdminId(s.next_admin_id);
+            s.admins.insert(
+                id,
+                Admin {
+                    admin_id: id,
+                    google_account_id: None,
+                    admin_email: email,
+                    admin_name: name,
+                    image_url: None,
+                    admin_status: AdminStatus::Active,
+                    created_at,
+                    last_login_at: None,
+                },
+            );
+        }
+        if let Some(target_id) = self.suspended_admin {
+            if let Some(a) = s.admins.get_mut(&target_id) {
+                a.admin_status = AdminStatus::Suspended;
+            }
+            s.tokens.retain(|_, t| t.owner != Principal::Admin(target_id));
+        }
+        if let Some((admin_id, op, target_id, detail, logged_at)) = self.log {
+            let (name, email) = s
+                .admins
+                .get(&admin_id)
+                .map(|a| (a.admin_name.clone(), a.admin_email.clone()))
+                .unwrap_or_else(|| ("不明".into(), "unknown@g.neec.ac.jp".into()));
+            let log_id = (s.admin_logs.len() as i64) + 1;
+            s.admin_logs.push(AdminOperationLogEntry {
+                log_id,
+                admin_id,
+                admin_name: name,
+                admin_email: email,
+                logged_at,
+                operation: op.code(),
+                operation_label: op.label().into(),
+                target_type: op.target_type().into(),
+                target_id,
+                operation_detail: detail,
+            });
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl PermissionRequestRepo for MemRepos {
+    async fn create(&self, req: &NewPermissionRequest) -> DomainResult<PermissionRequestId> {
+        let mut s = self.0.lock().expect("lock");
+        s.next_req_id += 1;
+        let id = PermissionRequestId(s.next_req_id);
+        s.requests.insert(
+            id,
+            StoredReq {
+                requester_id: req.requester_id,
+                target: req.target.clone(),
+                reason: req.request_reason.clone(),
+                requested_at: req.requested_at,
+                status: PermissionRequestStatus::Pending,
+            },
+        );
+        Ok(id)
+    }
+    async fn list_pending_suspend_target_ids(&self) -> DomainResult<Vec<AdminId>> {
+        let s = self.0.lock().expect("lock");
+        Ok(s.requests
+            .values()
+            .filter(|r| r.status == PermissionRequestStatus::Pending)
+            .filter_map(|r| match r.target {
+                PermissionRequestTarget::SuspendAdmin { target_admin_id, .. } => {
+                    Some(target_admin_id)
+                }
+                PermissionRequestTarget::AddAdmin(_) => None,
+            })
+            .collect())
+    }
+    async fn list_by_others(&self, admin_id: AdminId) -> DomainResult<Vec<PermissionRequestItem>> {
+        let s = self.0.lock().expect("lock");
+        Ok(s.requests
+            .iter()
+            .filter(|(_, r)| r.requester_id != admin_id)
+            .map(|(id, r)| to_item(&s, *id, r, admin_id))
+            .collect())
+    }
+    async fn list_by_requester(
+        &self,
+        admin_id: AdminId,
+    ) -> DomainResult<Vec<PermissionRequestItem>> {
+        let s = self.0.lock().expect("lock");
+        Ok(s.requests
+            .iter()
+            .filter(|(_, r)| r.requester_id == admin_id)
+            .map(|(id, r)| to_item(&s, *id, r, admin_id))
+            .collect())
+    }
+    async fn begin_approval(&self) -> DomainResult<Box<dyn ApprovalTx>> {
+        Ok(Box::new(MemApprovalTx {
+            store: self.0.clone(),
+            inserts: vec![],
+            executed_req: None,
+            new_admin: None,
+            suspended_admin: None,
+            log: None,
+        }))
+    }
+}
+
+fn to_item(
+    s: &MemStore,
+    id: PermissionRequestId,
+    r: &StoredReq,
+    viewer: AdminId,
+) -> PermissionRequestItem {
+    let requester_name = s
+        .admins
+        .get(&r.requester_id)
+        .map(|a| a.admin_name.clone())
+        .unwrap_or_else(|| "不明".into());
+    let (target_admin_id, target_admin_name, target_admin_email, target_detail) = match &r.target {
+        PermissionRequestTarget::AddAdmin(t) => (
+            None,
+            Some(t.admin_name.clone()),
+            Some(t.admin_email.clone()),
+            format!("{} ({})", t.admin_name, t.admin_email),
+        ),
+        PermissionRequestTarget::SuspendAdmin { target_admin_id, target_summary } => {
+            let a = s.admins.get(target_admin_id);
+            (
+                Some(*target_admin_id),
+                a.map(|x| x.admin_name.clone()),
+                a.map(|x| x.admin_email.clone()),
+                target_summary.clone(),
+            )
+        }
+    };
+    PermissionRequestItem {
+        request_id: id,
+        requester_id: r.requester_id,
+        requester_name,
+        requested_operation: r.target.operation(),
+        target_admin_id,
+        target_admin_name,
+        target_admin_email,
+        target_detail,
+        request_reason: r.reason.clone(),
+        requested_at: r.requested_at,
+        request_status: r.status,
+        approval_count: s.approvals.get(&id).map_or(0, HashSet::len) as i64,
+        approved_by_me: s.approvals.get(&id).is_some_and(|set| set.contains(&viewer)),
+    }
+}
+
+fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 10, 0, 0).single().expect("time");
+    let store = Arc::new(Mutex::new(MemStore::default()));
+    let user_token = "u".repeat(64);
+    {
+        let mut s = store.lock().expect("lock");
+        s.next_admin_id = 3;
+        for (id, name, email) in [
+            (1, "管理者1", "dev-admin@g.neec.ac.jp"),
+            (2, "管理者2", "dev-admin2@g.neec.ac.jp"),
+            (3, "管理者3", "dev-admin3@g.neec.ac.jp"),
+        ] {
+            s.admins.insert(
+                AdminId(id),
+                Admin {
+                    admin_id: AdminId(id),
+                    google_account_id: None,
+                    admin_email: email.into(),
+                    admin_name: name.into(),
+                    image_url: None,
+                    admin_status: AdminStatus::Active,
+                    created_at: now - TimeDelta::days(1),
+                    last_login_at: None,
+                },
+            );
+        }
+        s.user_states.insert(UserId(10), UserAccountState::Active);
+        s.user_states.insert(UserId(20), UserAccountState::Suspended);
+        s.suspended_users.push(SuspendedUserAccount {
+            user_id: UserId(20),
+            display_name: Some("停止学生".into()),
+            email: "a024c9999@g.neec.ac.jp".into(),
+            user_type: 1,
+            student_number: Some("a024c9999".into()),
+            generation: 1,
+            suspend_reason: "スパム".into(),
+            suspended_at: now,
+        });
+        s.user_logs.push(UserOperationLogEntry {
+            log_id: 1,
+            user_id: UserId(10),
+            user_display_name: Some("学生1".into()),
+            user_email: "a024c0001@g.neec.ac.jp".into(),
+            logged_at: now,
+            operation: 1,
+            operation_label: "ログイン".into(),
+            operation_detail: None,
+        });
+        let hasher = Sha256TokenHasher;
+        s.tokens.insert(
+            hasher.hash(&user_token),
+            AutoLoginToken::issue(hasher.hash(&user_token), Principal::User(UserId(10)), now),
+        );
+    }
+
+    let repos = Arc::new(MemRepos(store.clone()));
+    let verifier = Arc::new(DevStyleVerifier);
+    let clock = Arc::new(FixedClock(Mutex::new(now)));
+    let token_generator = Arc::new(SeqTokenGenerator(Mutex::new(0)));
+    let token_hasher = Arc::new(Sha256TokenHasher);
+
+    let state = AppState {
+        auth: AuthDeps {
+            verifier: verifier.clone(),
+            google_accounts: repos.clone(),
+            users: repos.clone(),
+            admins: repos.clone(),
+            auto_login_tokens: repos.clone(),
+            user_operation_logs: repos.clone(),
+            clock: clock.clone(),
+            token_generator: token_generator.clone(),
+            token_hasher: token_hasher.clone(),
+            allowed_hd: "g.neec.ac.jp".into(),
+        },
+        register: RegisterDeps {
+            verifier: verifier.clone(),
+            google_accounts: repos.clone(),
+            users: repos.clone(),
+            departments: repos.clone(),
+            profiles: repos.clone(),
+            account_lifecycle: repos.clone(),
+            auto_login_tokens: repos.clone(),
+            user_operation_logs: repos.clone(),
+            clock: clock.clone(),
+            token_generator: token_generator.clone(),
+            token_hasher: token_hasher.clone(),
+            allowed_hd: "g.neec.ac.jp".into(),
+        },
+        settings: SettingsDeps {
+            users: repos.clone(),
+            profiles: repos.clone(),
+            google_accounts: repos.clone(),
+            notification_type_settings: repos.clone(),
+            account_lifecycle: repos.clone(),
+            auto_login_tokens: repos.clone(),
+            user_operation_logs: repos.clone(),
+            clock: clock.clone(),
+            token_hasher: token_hasher.clone(),
+        },
+        admin_auth: AdminAuthDeps {
+            verifier,
+            google_accounts: repos.clone(),
+            admins: repos.clone(),
+            auto_login_tokens: repos.clone(),
+            admin_operation_logs: repos.clone(),
+            clock: clock.clone(),
+            token_generator,
+            token_hasher: token_hasher.clone(),
+            allowed_hd: "g.neec.ac.jp".into(),
+        },
+        admin_logs: AdminLogsDeps {
+            user_operation_logs: repos.clone(),
+            admin_operation_logs: repos.clone(),
+        },
+        admin_accounts: AdminAccountsDeps {
+            admins: repos.clone(),
+            permission_requests: repos.clone(),
+            admin_operation_logs: repos.clone(),
+            clock: clock.clone(),
+            allowed_hd: "g.neec.ac.jp".into(),
+        },
+        admin_suspended_users: AdminSuspendedUsersDeps {
+            users: repos.clone(),
+            admin_operation_logs: repos.clone(),
+            clock: clock.clone(),
+        },
+        admin_permission_requests: AdminPermissionRequestsDeps {
+            permission_requests: repos.clone(),
+            clock: clock.clone(),
+        },
+        admin_profile: AdminProfileDeps {
+            admins: repos.clone(),
+            auto_login_tokens: repos.clone(),
+            admin_operation_logs: repos,
+            token_hasher,
+            clock,
+        },
+    };
+    (app_router(state), store, user_token)
+}
+
+async fn send(
+    app: Router,
+    method: Method,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut b = Request::builder().method(method).uri(uri);
+    if let Some(tok) = bearer {
+        b = b.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+    }
+    let req = if let Some(v) = body {
+        b.header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(v.to_string()))
+            .expect("req")
+    } else {
+        b.body(Body::empty()).expect("req")
+    };
+    let res = app.oneshot(req).await.expect("res");
+    let status = res.status();
+    let bytes = res.into_body().collect().await.expect("bytes").to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).expect("json");
+    (status, json)
+}
+
+#[tokio::test]
+async fn 管理者系エンドポイント全14本を入口から通して確認できる() {
+    let (app, _store, user_token) = build_test_app();
+
+    // 未認証は 401、一般ユーザートークンは 403
+    let (st, _) = send(app.clone(), Method::GET, "/admin/profile", None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _) = send(app.clone(), Method::GET, "/admin/profile", Some(&user_token), None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // sd24: 管理者 3 名ログイン
+    let mut tokens = Vec::new();
+    for (sub, email) in [
+        ("a1", "dev-admin@g.neec.ac.jp"),
+        ("a2", "dev-admin2@g.neec.ac.jp"),
+        ("a3", "dev-admin3@g.neec.ac.jp"),
+    ] {
+        let (st, body) = send(
+            app.clone(),
+            Method::POST,
+            "/admin/auth/login",
+            None,
+            Some(json!({ "id_token": format!("dev:{sub}:{email}") })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body["status"], "success");
+        tokens.push(body["token"].as_str().expect("token").to_string());
+    }
+    let (t1, t2, t3) = (&tokens[0], &tokens[1], &tokens[2]);
+
+    // sd34・sd35: プロフィール取得と画像更新
+    let (st, prof) = send(app.clone(), Method::GET, "/admin/profile", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(prof["admin_email"], "dev-admin@g.neec.ac.jp");
+    assert!(prof.get("role").is_none());
+
+    let (st, prof) = send(
+        app.clone(),
+        Method::PATCH,
+        "/admin/profile",
+        Some(t1),
+        Some(json!({ "image_url": "https://example.com/admin.png" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(prof["image_url"], "https://example.com/admin.png");
+
+    // sd30: 管理者一覧・詳細
+    let (st, list) = send(app.clone(), Method::GET, "/admin/admins", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list["admins"].as_array().expect("arr").len(), 3);
+    assert_eq!(list["admins"][0]["is_self"], true);
+
+    let (st, detail) = send(app.clone(), Method::GET, "/admin/admins/2", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail["admin_email"], "dev-admin2@g.neec.ac.jp");
+
+    // sd31: 管理者追加申請 → sd33 で 2 名承認し自動登録
+    let (st, created) = send(
+        app.clone(),
+        Method::POST,
+        "/admin/admins/add-requests",
+        Some(t1),
+        Some(json!({
+            "name": "管理者4",
+            "email": "dev-admin4@g.neec.ac.jp",
+            "reason": "増員のため"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let add_req_id = created["request_id"].as_i64().expect("req id");
+
+    // sd33: 申請一覧(mine / others)
+    let (st, mine) =
+        send(app.clone(), Method::GET, "/admin/permission-requests?scope=mine", Some(t1), None)
+            .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(mine["requests"].as_array().expect("arr").len(), 1);
+
+    let (st, others) = send(
+        app.clone(),
+        Method::GET,
+        "/admin/permission-requests?scope=others&status=pending",
+        Some(t2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(others["requests"].as_array().expect("arr").len(), 1);
+
+    // 申請者本人の承認は 403
+    let (st, _) = send(
+        app.clone(),
+        Method::POST,
+        &format!("/admin/permission-requests/{add_req_id}/approve"),
+        Some(t1),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // 管理者 2 が 1 人目の承認
+    let (st, appr1) = send(
+        app.clone(),
+        Method::POST,
+        &format!("/admin/permission-requests/{add_req_id}/approve"),
+        Some(t2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(appr1["approval_count"], 1);
+    assert_eq!(appr1["executed"], false);
+
+    // 管理者 3 が 2 人目の承認 → 自動実行
+    let (st, appr2) = send(
+        app.clone(),
+        Method::POST,
+        &format!("/admin/permission-requests/{add_req_id}/approve"),
+        Some(t3),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(appr2["approval_count"], 2);
+    assert_eq!(appr2["executed"], true);
+    assert_eq!(appr2["request_status"], "executed");
+
+    // 追加された管理者 4 が一覧に現れ、ログインできる
+    let (st, list) = send(app.clone(), Method::GET, "/admin/admins", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list["admins"].as_array().expect("arr").len(), 4);
+
+    // sd30: 管理者 4 の停止申請 → 2 名承認で自動停止
+    let (st, susp_req) = send(
+        app.clone(),
+        Method::POST,
+        "/admin/admins/4/suspend-requests",
+        Some(t1),
+        Some(json!({ "reason": "テスト停止" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let susp_req_id = susp_req["request_id"].as_i64().expect("req id");
+    let (st, _) = send(
+        app.clone(),
+        Method::POST,
+        &format!("/admin/permission-requests/{susp_req_id}/approve"),
+        Some(t2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, appr_s2) = send(
+        app.clone(),
+        Method::POST,
+        &format!("/admin/permission-requests/{susp_req_id}/approve"),
+        Some(t3),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(appr_s2["executed"], true);
+
+    // sd32: 停止済みアカウント一覧と停止解除
+    let (st, susp) = send(app.clone(), Method::GET, "/admin/suspended-users", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(susp["accounts"].as_array().expect("arr").len(), 1);
+
+    let (st, unsusp) =
+        send(app.clone(), Method::POST, "/admin/suspended-users/20/unsuspend", Some(t1), None)
+            .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(unsusp["status"], "active");
+
+    // sd29: ユーザーログと管理者ログ
+    let (st, ulogs) = send(app.clone(), Method::GET, "/admin/logs/users", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ulogs["logs"].as_array().expect("arr").len(), 1);
+
+    let (st, alogs) = send(app.clone(), Method::GET, "/admin/logs/admins", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(alogs["logs"].as_array().expect("arr").len() >= 8);
+
+    // sd34: ログアウト後は同じトークンで 401
+    let (st, lo) = send(app.clone(), Method::POST, "/admin/auth/logout", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(lo["status"], "logged_out");
+
+    let (st, _) = send(app.clone(), Method::GET, "/admin/profile", Some(t1), None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+}

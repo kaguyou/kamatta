@@ -268,7 +268,8 @@ mod tests {
     use crate::domain::department::DepartmentId;
     use crate::domain::google_account::GoogleAccount;
     use crate::domain::profile::ProfileSummary;
-    use crate::domain::user::{UserRecord, UserType};
+    use crate::domain::user::{SuspendedUserAccount, UnsuspendOutcome, UserRecord, UserType};
+    use crate::domain::user_operation_log::UserOperationLogEntry;
 
     struct FixedClock(Mutex<DateTime<Utc>>);
     impl FixedClock {
@@ -338,6 +339,20 @@ mod tests {
             );
             Ok(())
         }
+        async fn insert_if_absent(
+            &self,
+            google_account_id: &str,
+            google_email: &str,
+        ) -> DomainResult<()> {
+            self.0.lock().expect("ga").entry(google_account_id.to_string()).or_insert(
+                GoogleAccount {
+                    google_account_id: google_account_id.to_string(),
+                    google_email: google_email.to_string(),
+                    user_status: UserStatus::Active,
+                },
+            );
+            Ok(())
+        }
     }
 
     #[derive(Default)]
@@ -383,6 +398,12 @@ mod tests {
         }
         async fn update_notify_on(&self, _user_id: UserId, _notify_on: bool) -> DomainResult<()> {
             Ok(())
+        }
+        async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
+            Ok(vec![])
+        }
+        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
+            Ok(UnsuspendOutcome::NotFound)
         }
     }
 
@@ -481,6 +502,13 @@ mod tests {
         ) -> DomainResult<()> {
             self.0.lock().expect("logs").push((user_id, operation, detail.map(String::from)));
             Ok(())
+        }
+        async fn list_recent(
+            &self,
+            _limit: i64,
+            _offset: i64,
+        ) -> DomainResult<Vec<UserOperationLogEntry>> {
+            Ok(vec![])
         }
     }
 

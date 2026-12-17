@@ -134,7 +134,11 @@ mod tests {
     use crate::domain::department::DepartmentId;
     use crate::domain::google_account::{GoogleAccount, UserStatus};
     use crate::domain::profile::ProfileSummary;
-    use crate::domain::user::{NewUser, UserAccount, UserAccountState, UserRecord, UserType};
+    use crate::domain::user::{
+        NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserRecord,
+        UserType,
+    };
+    use crate::domain::user_operation_log::UserOperationLogEntry;
 
     struct FixedClock(DateTime<Utc>);
     impl Clock for FixedClock {
@@ -179,6 +183,12 @@ mod tests {
             }
             Ok(())
         }
+        async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
+            Ok(vec![])
+        }
+        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
+            Ok(UnsuspendOutcome::NotFound)
+        }
     }
 
     #[derive(Default)]
@@ -209,6 +219,13 @@ mod tests {
             Ok(self.0.lock().expect("ga").get(google_account_id).cloned())
         }
         async fn insert(&self, _google_account_id: &str, _google_email: &str) -> DomainResult<()> {
+            Ok(())
+        }
+        async fn insert_if_absent(
+            &self,
+            _google_account_id: &str,
+            _google_email: &str,
+        ) -> DomainResult<()> {
             Ok(())
         }
     }
@@ -299,6 +316,13 @@ mod tests {
         ) -> DomainResult<()> {
             self.0.lock().expect("l").push((user_id, operation, logged_at));
             Ok(())
+        }
+        async fn list_recent(
+            &self,
+            _limit: i64,
+            _offset: i64,
+        ) -> DomainResult<Vec<UserOperationLogEntry>> {
+            Ok(vec![])
         }
     }
 

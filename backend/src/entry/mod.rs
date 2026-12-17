@@ -11,6 +11,12 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
+use crate::app::admin_accounts::AdminAccountsDeps;
+use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_logs::AdminLogsDeps;
+use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
+use crate::app::admin_profile::AdminProfileDeps;
+use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
@@ -78,6 +84,7 @@ pub fn build_auth_deps(
             pool.clone(),
         )),
         users: Arc::new(infra::pg_users::PgUserRepo::new(pool.clone())),
+        admins: Arc::new(infra::pg_admins::PgAdminRepo::new(pool.clone())),
         auto_login_tokens: Arc::new(infra::pg_auto_login_tokens::PgAutoLoginTokenRepo::new(
             pool.clone(),
         )),
@@ -98,39 +105,106 @@ pub fn build_app_state(
     clock: Arc<dyn Clock>,
     allowed_hd: &str,
 ) -> AppState {
-    let auth = build_auth_deps(pool.clone(), verifier, clock, allowed_hd);
+    let google_accounts =
+        Arc::new(infra::pg_google_accounts::PgGoogleAccountRepo::new(pool.clone()));
+    let users = Arc::new(infra::pg_users::PgUserRepo::new(pool.clone()));
+    let admins = Arc::new(infra::pg_admins::PgAdminRepo::new(pool.clone()));
     let departments = Arc::new(infra::pg_departments::PgDepartmentRepo::new());
     let profiles = Arc::new(infra::pg_profiles::PgProfileRepo::new(pool.clone()));
     let account_lifecycle =
         Arc::new(infra::pg_account_lifecycle::PgAccountLifecycleRepo::new(pool.clone()));
-    let notification_type_settings =
-        Arc::new(infra::pg_notification_type_settings::PgNotificationTypeSettingRepo::new(pool));
+    let notification_type_settings = Arc::new(
+        infra::pg_notification_type_settings::PgNotificationTypeSettingRepo::new(pool.clone()),
+    );
+    let auto_login_tokens =
+        Arc::new(infra::pg_auto_login_tokens::PgAutoLoginTokenRepo::new(pool.clone()));
+    let user_operation_logs =
+        Arc::new(infra::pg_user_operation_logs::PgUserOperationLogRepo::new(pool.clone()));
+    let admin_operation_logs =
+        Arc::new(infra::pg_admin_operation_logs::PgAdminOperationLogRepo::new(pool.clone()));
+    let permission_requests =
+        Arc::new(infra::pg_permission_requests::PgPermissionRequestRepo::new(pool));
+    let token_generator = Arc::new(infra::crypto::CsprngTokenGenerator);
+    let token_hasher = Arc::new(infra::crypto::Sha256TokenHasher);
+
+    let auth = AuthDeps {
+        verifier: verifier.clone(),
+        google_accounts: google_accounts.clone(),
+        users: users.clone(),
+        admins: admins.clone(),
+        auto_login_tokens: auto_login_tokens.clone(),
+        user_operation_logs: user_operation_logs.clone(),
+        clock: clock.clone(),
+        token_generator: token_generator.clone(),
+        token_hasher: token_hasher.clone(),
+        allowed_hd: allowed_hd.to_string(),
+    };
     let register = RegisterDeps {
-        verifier: auth.verifier.clone(),
-        google_accounts: auth.google_accounts.clone(),
-        users: auth.users.clone(),
+        verifier: verifier.clone(),
+        google_accounts: google_accounts.clone(),
+        users: users.clone(),
         departments,
         profiles: profiles.clone(),
         account_lifecycle: account_lifecycle.clone(),
-        auto_login_tokens: auth.auto_login_tokens.clone(),
-        user_operation_logs: auth.user_operation_logs.clone(),
-        clock: auth.clock.clone(),
-        token_generator: auth.token_generator.clone(),
-        token_hasher: auth.token_hasher.clone(),
-        allowed_hd: auth.allowed_hd.clone(),
+        auto_login_tokens: auto_login_tokens.clone(),
+        user_operation_logs: user_operation_logs.clone(),
+        clock: clock.clone(),
+        token_generator: token_generator.clone(),
+        token_hasher: token_hasher.clone(),
+        allowed_hd: allowed_hd.to_string(),
     };
     let settings = SettingsDeps {
-        users: auth.users.clone(),
+        users: users.clone(),
         profiles,
-        google_accounts: auth.google_accounts.clone(),
+        google_accounts: google_accounts.clone(),
         notification_type_settings,
         account_lifecycle,
-        auto_login_tokens: auth.auto_login_tokens.clone(),
-        user_operation_logs: auth.user_operation_logs.clone(),
-        clock: auth.clock.clone(),
-        token_hasher: auth.token_hasher.clone(),
+        auto_login_tokens: auto_login_tokens.clone(),
+        user_operation_logs: user_operation_logs.clone(),
+        clock: clock.clone(),
+        token_hasher: token_hasher.clone(),
     };
-    AppState { auth, register, settings }
+    let admin_auth = AdminAuthDeps {
+        verifier,
+        google_accounts,
+        admins: admins.clone(),
+        auto_login_tokens: auto_login_tokens.clone(),
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+        token_generator,
+        token_hasher: token_hasher.clone(),
+        allowed_hd: allowed_hd.to_string(),
+    };
+    let admin_logs =
+        AdminLogsDeps { user_operation_logs, admin_operation_logs: admin_operation_logs.clone() };
+    let admin_accounts = AdminAccountsDeps {
+        admins: admins.clone(),
+        permission_requests: permission_requests.clone(),
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+        allowed_hd: allowed_hd.to_string(),
+    };
+    let admin_suspended_users = AdminSuspendedUsersDeps {
+        users,
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+    };
+    let admin_permission_requests =
+        AdminPermissionRequestsDeps { permission_requests, clock: clock.clone() };
+    let admin_profile =
+        AdminProfileDeps { admins, auto_login_tokens, admin_operation_logs, token_hasher, clock };
+
+    AppState {
+        auth,
+        register,
+        settings,
+        admin_auth,
+        admin_logs,
+        admin_accounts,
+        admin_suspended_users,
+        admin_permission_requests,
+        admin_profile,
+    }
 }
 
 /// 環境変数を読み、DB 接続・マイグレーションのあとに `PORT`(既定 8080)で待ち受ける。

@@ -2,6 +2,7 @@
 //! 自動ログイントークンから本人を取り出す共通処理(ADR-0010)。
 use std::sync::Arc;
 
+use crate::domain::admin::{AdminRepo, AdminStatus};
 use crate::domain::auth::{IdTokenVerifier, LoginOutcome, SessionCheckOutcome};
 use crate::domain::auto_login_token::{
     AutoLoginToken, AutoLoginTokenRepo, Principal, TokenGenerator, TokenHash, TokenHasher,
@@ -18,6 +19,7 @@ pub struct AuthDeps {
     pub verifier: Arc<dyn IdTokenVerifier>,
     pub google_accounts: Arc<dyn GoogleAccountRepo>,
     pub users: Arc<dyn UserRepo>,
+    pub admins: Arc<dyn AdminRepo>,
     pub auto_login_tokens: Arc<dyn AutoLoginTokenRepo>,
     pub user_operation_logs: Arc<dyn UserOperationLogRepo>,
     pub clock: Arc<dyn Clock>,
@@ -56,7 +58,8 @@ pub async fn resolve_token(
 /// 認証が要る API の本人確認(ADR-0010)。トークンの期限に加えて、持ち主が今も使えるかを見る。
 /// - ユーザー: 利用中なら通す。利用停止中・削除済みならトークンを消して通さない
 ///   (停止・削除のあと、`/auth/session` を叩くまで他の API を使えてしまわないように)
-/// - 管理者: 管理者の状態(`admins.admin_status`)を見る仕組みは管理者ログイン(sd24)で足す。それまでは通さない
+/// - 管理者: 利用中(`admins.admin_status = 1`)なら通す。停止中・存在しない場合はトークンを消して通さない(sd24)。
+///   ユーザー側の利用停止(`google_accounts.user_status = 2`)は管理者認証を妨げない(ADR-0050)
 pub async fn authenticate(deps: &AuthDeps, raw_token: &str) -> DomainResult<Option<Principal>> {
     let Some(ResolvedToken { principal, token_hash }) = resolve_token(deps, raw_token).await?
     else {
@@ -70,7 +73,13 @@ pub async fn authenticate(deps: &AuthDeps, raw_token: &str) -> DomainResult<Opti
                 Ok(None)
             }
         },
-        Principal::Admin(_) => Ok(None),
+        Principal::Admin(admin_id) => match deps.admins.find_status(admin_id).await? {
+            Some(AdminStatus::Active) => Ok(Some(principal)),
+            Some(AdminStatus::Suspended) | None => {
+                deps.auto_login_tokens.delete_by_hash(&token_hash).await?;
+                Ok(None)
+            }
+        },
     }
 }
 
@@ -171,11 +180,15 @@ mod tests {
     use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 
     use super::*;
+    use crate::domain::admin::Admin;
     use crate::domain::auth::IdentityClaims;
     use crate::domain::auto_login_token::{AdminId, RawToken};
     use crate::domain::error::DomainError;
     use crate::domain::google_account::{GoogleAccount, UserStatus};
-    use crate::domain::user::{NewUser, UserAccount, UserId, UserRecord};
+    use crate::domain::user::{
+        NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserId, UserRecord,
+    };
+    use crate::domain::user_operation_log::UserOperationLogEntry;
 
     struct FixedClock(Mutex<DateTime<Utc>>);
 
@@ -270,6 +283,21 @@ mod tests {
             );
             Ok(())
         }
+
+        async fn insert_if_absent(
+            &self,
+            google_account_id: &str,
+            google_email: &str,
+        ) -> DomainResult<()> {
+            self.0.lock().expect("google accounts lock").entry(google_account_id.into()).or_insert(
+                GoogleAccount {
+                    google_account_id: google_account_id.into(),
+                    google_email: google_email.into(),
+                    user_status: UserStatus::Active,
+                },
+            );
+            Ok(())
+        }
     }
 
     #[derive(Default)]
@@ -325,6 +353,58 @@ mod tests {
 
         async fn update_notify_on(&self, _user_id: UserId, _notify_on: bool) -> DomainResult<()> {
             Ok(())
+        }
+
+        async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
+            Ok(vec![])
+        }
+
+        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
+            Ok(UnsuspendOutcome::NotFound)
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeAdminRepo(Mutex<HashMap<AdminId, AdminStatus>>);
+
+    impl FakeAdminRepo {
+        fn set_status(&self, admin_id: AdminId, status: AdminStatus) {
+            self.0.lock().expect("admins lock").insert(admin_id, status);
+        }
+    }
+
+    #[async_trait]
+    impl AdminRepo for FakeAdminRepo {
+        async fn find_by_id(&self, _admin_id: AdminId) -> DomainResult<Option<Admin>> {
+            Ok(None)
+        }
+        async fn find_status(&self, admin_id: AdminId) -> DomainResult<Option<AdminStatus>> {
+            Ok(self.0.lock().expect("admins lock").get(&admin_id).copied())
+        }
+        async fn find_by_google_account(&self, _sub: &str) -> DomainResult<Option<Admin>> {
+            Ok(None)
+        }
+        async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
+            Ok(None)
+        }
+        async fn exists_by_email(&self, _email: &str) -> DomainResult<bool> {
+            Ok(false)
+        }
+        async fn list_all(&self) -> DomainResult<Vec<Admin>> {
+            Ok(vec![])
+        }
+        async fn link_google_account(&self, _id: AdminId, _sub: &str) -> DomainResult<()> {
+            Ok(())
+        }
+        async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
+            Ok(())
+        }
+        async fn update_image_url(
+            &self,
+            _id: AdminId,
+            _url: Option<&str>,
+        ) -> DomainResult<Option<Admin>> {
+            Ok(None)
         }
     }
 
@@ -387,12 +467,21 @@ mod tests {
             self.0.lock().expect("logs lock").push((user_id, operation, logged_at));
             Ok(())
         }
+
+        async fn list_recent(
+            &self,
+            _limit: i64,
+            _offset: i64,
+        ) -> DomainResult<Vec<UserOperationLogEntry>> {
+            Ok(vec![])
+        }
     }
 
     struct Harness {
         verifier: Arc<FakeVerifier>,
         google_accounts: Arc<FakeGoogleAccountRepo>,
         users: Arc<FakeUserRepo>,
+        admins: Arc<FakeAdminRepo>,
         tokens: Arc<FakeAutoLoginTokenRepo>,
         logs: Arc<FakeUserOperationLogRepo>,
         clock: Arc<FixedClock>,
@@ -408,6 +497,7 @@ mod tests {
                 verifier: Arc::new(FakeVerifier::new(Ok(school_claims("sub-1")))),
                 google_accounts: Arc::new(FakeGoogleAccountRepo::default()),
                 users: Arc::new(FakeUserRepo::default()),
+                admins: Arc::new(FakeAdminRepo::default()),
                 tokens: Arc::new(FakeAutoLoginTokenRepo::default()),
                 logs: Arc::new(FakeUserOperationLogRepo::default()),
                 clock: Arc::new(FixedClock::new(now)),
@@ -421,6 +511,7 @@ mod tests {
                 verifier: self.verifier.clone(),
                 google_accounts: self.google_accounts.clone(),
                 users: self.users.clone(),
+                admins: self.admins.clone(),
                 auto_login_tokens: self.tokens.clone(),
                 user_operation_logs: self.logs.clone(),
                 clock: self.clock.clone(),
@@ -658,19 +749,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authenticate_管理者のトークンは_sd24_までは通さず消さない() {
-        let h = Harness::new();
-        let deps = h.deps();
-        let raw = "e".repeat(64);
-        let record = AutoLoginToken::issue(
-            deps.token_hasher.hash(&raw),
-            Principal::Admin(AdminId(9)),
-            deps.clock.now(),
-        );
-        deps.auto_login_tokens.insert(&record).await.expect("insert");
+    async fn authenticate_利用中の管理者だけを通し停止中と不在はトークンを消す() {
+        for (status, expected) in [
+            (Some(AdminStatus::Active), true),
+            (Some(AdminStatus::Suspended), false),
+            (None, false),
+        ] {
+            let h = Harness::new();
+            if let Some(st) = status {
+                h.admins.set_status(AdminId(9), st);
+            }
+            let deps = h.deps();
+            let raw = "e".repeat(64);
+            let record = AutoLoginToken::issue(
+                deps.token_hasher.hash(&raw),
+                Principal::Admin(AdminId(9)),
+                deps.clock.now(),
+            );
+            deps.auto_login_tokens.insert(&record).await.expect("insert");
 
-        assert_eq!(authenticate(&deps, &raw).await.expect("authenticate"), None);
-        assert_eq!(h.tokens.len(), 1);
+            assert_eq!(
+                authenticate(&deps, &raw).await.expect("authenticate"),
+                expected.then_some(Principal::Admin(AdminId(9))),
+                "{status:?}"
+            );
+            assert_eq!(h.tokens.len(), usize::from(expected), "{status:?}");
+        }
     }
 
     #[tokio::test]

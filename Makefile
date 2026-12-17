@@ -2,7 +2,7 @@
 # 3 つのサブプロジェクト(ADR-0004): backend(Rust) / admin-web(TypeScript) / android(Kotlin)
 .PHONY: setup check lint deps test gen-docs gen-seqdiag gen-classdiag run-backend run-admin-web run-android \
         lint-repo lint-backend lint-admin-web lint-android test-backend test-db test-admin-web test-android \
-        db-up db-down container-socket container-build container-run
+        db-up db-down db-seed container-socket container-build container-run
 
 # シーケンス図の元 PDF。図を直したら `make gen-seqdiag SEQDIAG_PDF=<新しい PDF>` で写しを作り直す
 SEQDIAG_PDF ?= $(HOME)/Downloads/シーケンス図_画面ごと_全42枚_修正版20.pdf
@@ -82,6 +82,10 @@ db-up: container-socket
 
 db-down: container-socket
 	$(CONTAINER) compose down
+
+db-seed: container-socket
+	$(CONTAINER) compose exec -T db psql -X -v ON_ERROR_STOP=1 -U kamatta -d kamatta < backend/seed/dev.sql
+	@echo "[db-seed] backend/seed/dev.sql を読み込んだ"
 
 # --- コンテナ(本番は Cloud Run: ADR-0005、デプロイは .github/workflows/deploy.yml) -----
 container-build:

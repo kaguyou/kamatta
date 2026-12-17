@@ -47,6 +47,14 @@ impl GoogleAccountRepo for PgGoogleAccountRepo {
     }
 
     async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()> {
+        self.insert_if_absent(google_account_id, google_email).await
+    }
+
+    async fn insert_if_absent(
+        &self,
+        google_account_id: &str,
+        google_email: &str,
+    ) -> DomainResult<()> {
         sqlx::query(
             "INSERT INTO google_accounts (google_account_id, google_email)
              VALUES ($1, $2)
