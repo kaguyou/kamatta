@@ -393,12 +393,30 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .map_err(db_err)?
         .rows_affected();
 
-        // sd02-37〜39・43〜45: 投稿いいねを元に戻し、対象投稿のいいね数を増やす
+        // sd02-55〜57: 主催していたイベントを元に戻す。
+        // 下のいいね・共有・参加などが「相手のイベントが削除中でないか」を見るので、図の順より先に戻す
+        sqlx::query(
+            "UPDATE events
+                SET is_deleted = false, deleted_at = NULL
+              WHERE organizer_id = $1 AND is_deleted = true AND deleted_at = $2",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // ここから下は、相手(投稿・イベント・ほかのユーザー)が削除中の行を戻さない(#152 台帳 23)。
+        // 戻した行の数だけ件数を増やすので、件数と行は食い違わない。
+
+        // sd02-37〜39・43〜45: 投稿いいねを元に戻し、対象投稿のいいね数を増やす(削除中の投稿へのいいねは戻さない)
         sqlx::query(
             "WITH restored_likes AS (
-                 UPDATE post_likes
+                 UPDATE post_likes l
                     SET is_deleted = false, deleted_at = NULL
-                  WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2
+                  WHERE l.user_id = $1 AND l.is_deleted = true AND l.deleted_at = $2
+                    AND EXISTS (SELECT 1 FROM posts p
+                                 WHERE p.post_id = l.post_id AND p.is_deleted = false)
               RETURNING post_id
              )
              UPDATE posts p
@@ -412,12 +430,14 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-37〜39・46〜48: イベントいいねを元に戻し、対象イベントのいいね数を増やす
+        // sd02-37〜39・46〜48: イベントいいねを元に戻し、対象イベントのいいね数を増やす(削除中のイベントへは戻さない)
         sqlx::query(
             "WITH restored_likes AS (
-                 UPDATE event_likes
+                 UPDATE event_likes l
                     SET is_deleted = false, deleted_at = NULL
-                  WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2
+                  WHERE l.user_id = $1 AND l.is_deleted = true AND l.deleted_at = $2
+                    AND EXISTS (SELECT 1 FROM events e
+                                 WHERE e.event_id = l.event_id AND e.is_deleted = false)
               RETURNING event_id
              )
              UPDATE events e
@@ -431,12 +451,14 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-40〜42・43〜45: 投稿共有を元に戻し、対象投稿の共有数を増やす
+        // sd02-40〜42・43〜45: 投稿共有を元に戻し、対象投稿の共有数を増やす(削除中の投稿へは戻さない)
         sqlx::query(
             "WITH restored_shares AS (
-                 UPDATE post_shares
+                 UPDATE post_shares s
                     SET is_deleted = false, deleted_at = NULL
-                  WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2
+                  WHERE s.user_id = $1 AND s.is_deleted = true AND s.deleted_at = $2
+                    AND EXISTS (SELECT 1 FROM posts p
+                                 WHERE p.post_id = s.post_id AND p.is_deleted = false)
               RETURNING post_id
              )
              UPDATE posts p
@@ -450,12 +472,14 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-40〜42・46〜48: イベント共有を元に戻し、対象イベントの共有数を増やす
+        // sd02-40〜42・46〜48: イベント共有を元に戻し、対象イベントの共有数を増やす(削除中のイベントへは戻さない)
         sqlx::query(
             "WITH restored_shares AS (
-                 UPDATE event_shares
+                 UPDATE event_shares s
                     SET is_deleted = false, deleted_at = NULL
-                  WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2
+                  WHERE s.user_id = $1 AND s.is_deleted = true AND s.deleted_at = $2
+                    AND EXISTS (SELECT 1 FROM events e
+                                 WHERE e.event_id = s.event_id AND e.is_deleted = false)
               RETURNING event_id
              )
              UPDATE events e
@@ -493,11 +517,18 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-55〜57: 主催していたイベントを元に戻す
+        // sd02-58〜60: イベント参加を元に戻す。
+        // 自分の参加は相手のイベントが削除中でないときだけ、自分のイベントへの他の人の参加はその人が削除中でないときだけ戻す
         sqlx::query(
-            "UPDATE events
+            "UPDATE event_participations ep
                 SET is_deleted = false, deleted_at = NULL
-              WHERE organizer_id = $1 AND is_deleted = true AND deleted_at = $2",
+              WHERE ep.is_deleted = true AND ep.deleted_at = $2
+                AND ((ep.user_id = $1
+                      AND EXISTS (SELECT 1 FROM events e
+                                   WHERE e.event_id = ep.event_id AND e.is_deleted = false))
+                  OR (ep.event_id IN (SELECT event_id FROM events WHERE organizer_id = $1)
+                      AND EXISTS (SELECT 1 FROM users u
+                                   WHERE u.user_id = ep.user_id AND u.is_deleted = false)))",
         )
         .bind(uid)
         .bind(deleted_at)
@@ -505,13 +536,17 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-58〜60: イベント参加を元に戻す
+        // sd02-61〜63: 主催していたイベントのお知らせを元に戻す(参加と同じく、相手が削除中の行は戻さない)
         sqlx::query(
-            "UPDATE event_participations
+            "UPDATE event_announcements a
                 SET is_deleted = false, deleted_at = NULL
-              WHERE is_deleted = true AND deleted_at = $2
-                AND (user_id = $1
-                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
+              WHERE a.is_deleted = true AND a.deleted_at = $2
+                AND ((a.author_id = $1
+                      AND EXISTS (SELECT 1 FROM events e
+                                   WHERE e.event_id = a.event_id AND e.is_deleted = false))
+                  OR (a.event_id IN (SELECT event_id FROM events WHERE organizer_id = $1)
+                      AND EXISTS (SELECT 1 FROM users u
+                                   WHERE u.user_id = a.author_id AND u.is_deleted = false)))",
         )
         .bind(uid)
         .bind(deleted_at)
@@ -519,27 +554,17 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-61〜63: 主催していたイベントのお知らせを元に戻す
+        // sd02-64〜66: 質問・回答を元に戻す(参加と同じく、相手が削除中の行は戻さない)
         sqlx::query(
-            "UPDATE event_announcements
+            "UPDATE event_questions q
                 SET is_deleted = false, deleted_at = NULL
-              WHERE is_deleted = true AND deleted_at = $2
-                AND (author_id = $1
-                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
-        )
-        .bind(uid)
-        .bind(deleted_at)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_err)?;
-
-        // sd02-64〜66: 質問・回答を元に戻す
-        sqlx::query(
-            "UPDATE event_questions
-                SET is_deleted = false, deleted_at = NULL
-              WHERE is_deleted = true AND deleted_at = $2
-                AND (author_id = $1
-                     OR event_id IN (SELECT event_id FROM events WHERE organizer_id = $1))",
+              WHERE q.is_deleted = true AND q.deleted_at = $2
+                AND ((q.author_id = $1
+                      AND EXISTS (SELECT 1 FROM events e
+                                   WHERE e.event_id = q.event_id AND e.is_deleted = false))
+                  OR (q.event_id IN (SELECT event_id FROM events WHERE organizer_id = $1)
+                      AND EXISTS (SELECT 1 FROM users u
+                                   WHERE u.user_id = q.author_id AND u.is_deleted = false)))",
         )
         .bind(uid)
         .bind(deleted_at)
@@ -559,12 +584,15 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-70〜75: フォロー・フォロワーの関係を元に戻し、相手のフォロー数・フォロワー数を増やす
+        // sd02-70〜75: フォロー・フォロワーの関係を元に戻し、相手のフォロー数・フォロワー数を増やす。
+        // 相手が削除中の関係は戻さず、相手の件数も増やさない
         sqlx::query(
             "WITH restored_following AS (
-                 UPDATE follows
+                 UPDATE follows f
                     SET is_deleted = false, deleted_at = NULL
-                  WHERE follower_id = $1 AND is_deleted = true AND deleted_at = $2
+                  WHERE f.follower_id = $1 AND f.is_deleted = true AND f.deleted_at = $2
+                    AND EXISTS (SELECT 1 FROM users u
+                                 WHERE u.user_id = f.followee_id AND u.is_deleted = false)
               RETURNING followee_id
              )
              UPDATE profiles p
@@ -580,9 +608,11 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
 
         sqlx::query(
             "WITH restored_followers AS (
-                 UPDATE follows
+                 UPDATE follows f
                     SET is_deleted = false, deleted_at = NULL
-                  WHERE followee_id = $1 AND is_deleted = true AND deleted_at = $2
+                  WHERE f.followee_id = $1 AND f.is_deleted = true AND f.deleted_at = $2
+                    AND EXISTS (SELECT 1 FROM users u
+                                 WHERE u.user_id = f.follower_id AND u.is_deleted = false)
               RETURNING follower_id
              )
              UPDATE profiles p

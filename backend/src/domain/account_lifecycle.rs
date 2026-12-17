@@ -44,6 +44,7 @@ pub trait AccountLifecycleRepo: Send + Sync {
 
     /// sd02-34〜81: 指定した `deleted_at` で論理削除されたユーザーの全データを復元し、
     /// 関連する投稿/イベント/相手の件数を増やす。
+    /// 相手(投稿・イベント・ほかのユーザー)が削除中の行は戻さず、件数も増やさない(#152 台帳 23)。
     async fn restore_user_data(
         &self,
         user_id: UserId,
