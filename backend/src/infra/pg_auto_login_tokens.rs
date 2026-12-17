@@ -86,4 +86,13 @@ impl AutoLoginTokenRepo for PgAutoLoginTokenRepo {
             .map_err(db_err)?;
         Ok(())
     }
+
+    async fn delete_all_by_user(&self, user_id: UserId) -> DomainResult<()> {
+        sqlx::query("DELETE FROM auto_login_tokens WHERE user_id = $1")
+            .bind(user_id.0)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
 }

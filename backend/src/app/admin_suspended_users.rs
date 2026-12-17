@@ -68,7 +68,7 @@ mod tests {
 
     use super::*;
     use crate::domain::admin_operation_log::AdminOperationLogEntry;
-    use crate::domain::user::{UserAccount, UserAccountState};
+    use crate::domain::user::{NewUser, UserAccount, UserAccountState, UserRecord};
 
     struct FixedClock(DateTime<Utc>);
     impl Clock for FixedClock {
@@ -97,6 +97,15 @@ mod tests {
             _sub: &str,
         ) -> DomainResult<Option<UserAccount>> {
             Ok(None)
+        }
+        async fn find_by_id(&self, _user_id: UserId) -> DomainResult<Option<UserRecord>> {
+            Ok(None)
+        }
+        async fn insert(&self, _new_user: &NewUser) -> DomainResult<UserId> {
+            Ok(UserId(1))
+        }
+        async fn update_notify_on(&self, _user_id: UserId, _notify_on: bool) -> DomainResult<()> {
+            Ok(())
         }
         async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
             Ok(self.suspended.lock().expect("lock").clone())

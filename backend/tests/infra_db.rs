@@ -20,7 +20,7 @@ use kamatta_backend::domain::error::DomainResult;
 use kamatta_backend::domain::google_account::{GoogleAccountRepo, UserStatus};
 use kamatta_backend::domain::user::{UserAccountState, UserId, UserRepo};
 use kamatta_backend::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
-use kamatta_backend::entry::{build_auth_deps, router_with_deps};
+use kamatta_backend::entry::{app_router, build_app_state, build_auth_deps, router_with_deps};
 use kamatta_backend::infra::crypto::Sha256TokenHasher;
 use kamatta_backend::infra::db;
 use kamatta_backend::infra::pg_auto_login_tokens::PgAutoLoginTokenRepo;
@@ -295,6 +295,7 @@ async fn 本物のdbを通してloginからsessionと停止による失効まで
         email: "a024c0099@g.neec.ac.jp".into(),
         email_verified: true,
         hd: Some("g.neec.ac.jp".into()),
+        name: None,
     }));
     let deps = build_auth_deps(pool.clone(), verifier, Arc::new(FixedClock(now)), "g.neec.ac.jp");
 
@@ -380,6 +381,24 @@ async fn 本物のdbを通してloginからsessionと停止による失効まで
     assert_eq!(ops, vec![(1,), (2,)]);
 }
 
+async fn reset_all_user_tables(pool: &PgPool) {
+    sqlx::query(
+        "TRUNCATE TABLE
+            notifications, follows, user_schedules, event_questions, event_announcements,
+            event_participations, event_shares, event_likes, events,
+            direct_messages, direct_message_rooms,
+            poll_votes, poll_options, post_shares, post_likes, posts,
+            notification_type_settings, profiles, departments,
+            request_approvals, admin_operation_permission_requests, admin_operation_logs,
+            user_operation_logs, auto_login_tokens, admins, users, google_accounts,
+            facilities, floors, buildings
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(pool)
+    .await
+    .expect("truncate all");
+}
+
 async fn reset_admin_tables(pool: &PgPool) {
     sqlx::query(
         "TRUNCATE TABLE request_approvals, admin_operation_permission_requests,
@@ -390,6 +409,688 @@ async fn reset_admin_tables(pool: &PgPool) {
     .execute(pool)
     .await
     .expect("truncate");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 本物のdbで新規登録と設定変更とログアウトと再登録が通る() {
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+
+    let verifier = Arc::new(StubVerifier(IdentityClaims {
+        sub: "sub-reg".into(),
+        email: "a024c0123@g.neec.ac.jp".into(),
+        email_verified: true,
+        hd: Some("g.neec.ac.jp".into()),
+        name: Some("山田 花子".into()),
+    }));
+    let state = build_app_state(pool.clone(), verifier, Arc::new(FixedClock(now)), "g.neec.ac.jp");
+
+    // 1. POST /auth/register → 世代 1 の学生アカウントとプロフィールを作成
+    let res = app_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/auth/register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "id_token": "stub" }).to_string()))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
+            .expect("json");
+    assert_eq!(body["status"], "success");
+    let user_id = body["user_id"].as_i64().expect("user_id");
+    let token = body["token"].as_str().expect("token").to_string();
+
+    // 2. PUT /settings/notifications/kinds/1 (オフ) & PATCH /settings/notifications (全体オフ)
+    let res = app_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/settings/notifications/kinds/1")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "enabled": false }).to_string()))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = app_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/settings/notifications")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "notify_on": false }).to_string()))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 3. GET /settings で保存内容を確認
+    let res = app_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/settings")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
+            .expect("json");
+    assert_eq!(body["user_id"], user_id);
+    assert_eq!(body["display_name"], "山田 花子");
+    assert_eq!(body["user_type"], "student");
+    assert_eq!(body["email"], "a024c0123@g.neec.ac.jp");
+    assert_eq!(body["notify_on"], false);
+    assert_eq!(body["disabled_notification_kinds"], json!([1]));
+
+    // 4. POST /auth/logout → トークン削除と操作ログ(5)記録
+    let res = app_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/auth/logout")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let (token_count,): (i64,) = sqlx::query_as("SELECT count(*) FROM auto_login_tokens")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(token_count, 0);
+
+    let ops: Vec<(i32,)> =
+        sqlx::query_as("SELECT operation FROM user_operation_logs ORDER BY log_id ASC")
+            .fetch_all(&pool)
+            .await
+            .expect("ops");
+    assert_eq!(ops, vec![(3,), (5,)]);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn アカウント削除の論理削除と中止通知と件数減算および30日以内の復活が正確に動く() {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let base = fixed_time();
+    let earlier_deleted = base - TimeDelta::hours(2);
+    let delete_time = base;
+
+    // ユーザー 3 人: 対象(u1)、相手(u2: 利用中)、削除済み相手(u3: 削除中なので中止通知を受けない)
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email)
+         VALUES ('g1', 'a024c0001@g.neec.ac.jp'),
+                ('g2', 'a024c0002@g.neec.ac.jp'),
+                ('g3', 'a024c0003@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+    let (u1,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('g1', 1, 1, 'a024c0001', true, $1) RETURNING user_id",
+    )
+    .bind(base - TimeDelta::days(10))
+    .fetch_one(&pool)
+    .await
+    .expect("u1");
+    let (u2,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('g2', 1, 1, 'a024c0002', true, $1) RETURNING user_id",
+    )
+    .bind(base - TimeDelta::days(10))
+    .fetch_one(&pool)
+    .await
+    .expect("u2");
+    let (u3,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
+         VALUES ('g3', 1, 1, 'a024c0003', true, $1, true, $2) RETURNING user_id",
+    )
+    .bind(base - TimeDelta::days(10))
+    .bind(earlier_deleted)
+    .fetch_one(&pool)
+    .await
+    .expect("u3");
+
+    sqlx::query(
+        "INSERT INTO profiles (user_id, display_name, following_count, follower_count)
+         VALUES ($1, 'U1', 1, 1), ($2, 'U2', 1, 1), ($3, 'U3', 0, 0)",
+    )
+    .bind(u1)
+    .bind(u2)
+    .bind(u3)
+    .execute(&pool)
+    .await
+    .expect("profiles");
+
+    // 相互フォロー(u1 <-> u2)
+    sqlx::query(
+        "INSERT INTO follows (followee_id, follower_id, followed_at)
+         VALUES ($1, $2, $3), ($2, $1, $3)",
+    )
+    .bind(u1)
+    .bind(u2)
+    .bind(base - TimeDelta::days(5))
+    .execute(&pool)
+    .await
+    .expect("follows");
+
+    // 投稿: u1 の公開投稿、u1 の事前削除済み投稿(復活時に戻ってはいけない)、u2 の投稿(u1 がいいね・共有・投票)
+    let (u1_post,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, 'u1 の投稿', $2, 1, false, false) RETURNING post_id",
+    )
+    .bind(u1)
+    .bind(base - TimeDelta::days(2))
+    .fetch_one(&pool)
+    .await
+    .expect("u1_post");
+    let (u1_old_deleted_post,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned, is_deleted, deleted_at)
+         VALUES ($1, '前に自分で消した投稿', $2, 1, false, false, true, $3) RETURNING post_id",
+    )
+    .bind(u1)
+    .bind(base - TimeDelta::days(4))
+    .bind(earlier_deleted)
+    .fetch_one(&pool)
+    .await
+    .expect("u1_old_deleted_post");
+    let (u2_post,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, like_count, share_count, visibility, is_draft, is_pinned)
+         VALUES ($1, 'u2 の投稿', $2, 1, 1, 1, false, false) RETURNING post_id",
+    )
+    .bind(u2)
+    .bind(base - TimeDelta::days(3))
+    .fetch_one(&pool)
+    .await
+    .expect("u2_post");
+
+    sqlx::query("INSERT INTO post_likes (user_id, post_id, liked_at) VALUES ($1, $2, $3)")
+        .bind(u1)
+        .bind(u2_post)
+        .bind(base - TimeDelta::days(1))
+        .execute(&pool)
+        .await
+        .expect("post_like");
+    sqlx::query("INSERT INTO post_shares (user_id, post_id, shared_at) VALUES ($1, $2, $3)")
+        .bind(u1)
+        .bind(u2_post)
+        .bind(base - TimeDelta::days(1))
+        .execute(&pool)
+        .await
+        .expect("post_share");
+    sqlx::query(
+        "INSERT INTO poll_options (post_id, sort_order, option_text) VALUES ($1, 1, 'はい'), ($1, 2, 'いいえ')",
+    )
+    .bind(u2_post)
+    .execute(&pool)
+    .await
+    .expect("poll_options");
+    sqlx::query(
+        "INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES ($1, $2, 1, $3)",
+    )
+    .bind(u1)
+    .bind(u2_post)
+    .bind(base - TimeDelta::days(1))
+    .execute(&pool)
+    .await
+    .expect("poll_vote");
+
+    // DM と予定
+    let (room_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_message_rooms (member1_id, member2_id, created_at)
+         VALUES ($1, $2, $3) RETURNING direct_message_room_id",
+    )
+    .bind(u1.min(u2))
+    .bind(u1.max(u2))
+    .bind(base - TimeDelta::days(3))
+    .fetch_one(&pool)
+    .await
+    .expect("room");
+    sqlx::query(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, 'こんにちは', $3)",
+    )
+    .bind(room_id)
+    .bind(u1)
+    .bind(base - TimeDelta::days(1))
+    .execute(&pool)
+    .await
+    .expect("dm");
+    sqlx::query(
+        "INSERT INTO user_schedules (user_id, schedule_title, category, starts_at, ends_at, all_day)
+         VALUES ($1, '授業', 1, $2, $3, false)",
+    )
+    .bind(u1)
+    .bind(base + TimeDelta::days(1))
+    .bind(base + TimeDelta::days(1) + TimeDelta::hours(1))
+    .execute(&pool)
+    .await
+    .expect("schedule");
+
+    // u1 主催の開催前イベント(u2 と削除済み u3 が参加)、お知らせ、質問
+    let (ev_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at, visibility, has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '交流会', 'U1', $2, $3, 1, false, 1, $4, 3, 'https://example.com')
+         RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(base + TimeDelta::days(5))
+    .bind(base + TimeDelta::days(5) + TimeDelta::hours(2))
+    .bind(base - TimeDelta::days(1))
+    .fetch_one(&pool)
+    .await
+    .expect("event");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 1, $3), ($4, $2, 1, $3)",
+    )
+    .bind(u2)
+    .bind(ev_id)
+    .bind(base - TimeDelta::hours(5))
+    .bind(u3)
+    .execute(&pool)
+    .await
+    .expect("participations");
+    sqlx::query(
+        "INSERT INTO event_announcements (event_id, author_id, announcement_body, posted_at)
+         VALUES ($1, $2, '持ち物案内', $3)",
+    )
+    .bind(ev_id)
+    .bind(u1)
+    .bind(base - TimeDelta::hours(4))
+    .execute(&pool)
+    .await
+    .expect("announcement");
+    sqlx::query(
+        "INSERT INTO event_questions (event_id, author_id, question_body, posted_at)
+         VALUES ($1, $2, '何時からですか', $3)",
+    )
+    .bind(ev_id)
+    .bind(u2)
+    .bind(base - TimeDelta::hours(3))
+    .execute(&pool)
+    .await
+    .expect("question");
+
+    // 1. 論理削除を実行(sd23-51〜104)
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    let del_summary = repo.soft_delete_user_data(UserId(u1), delete_time).await.expect("delete");
+    // 利用中の u2 だけに中止通知(種別 10)が作られ、削除中の u3 には作られない
+    assert_eq!(del_summary.canceled_event_notifications, 1);
+
+    let notif_rows: Vec<(i64, i32, Option<i64>)> =
+        sqlx::query_as("SELECT to_user_id, notification_kind, event_id FROM notifications")
+            .fetch_all(&pool)
+            .await
+            .expect("notif");
+    assert_eq!(notif_rows, vec![(u2, 10, Some(ev_id))]);
+
+    // u2 の投稿のいいね数・共有数、u2 のフォロー数・フォロワー数が 0 に減っている
+    let (u2_likes, u2_shares): (i32, i32) =
+        sqlx::query_as("SELECT like_count, share_count FROM posts WHERE post_id = $1")
+            .bind(u2_post)
+            .fetch_one(&pool)
+            .await
+            .expect("u2_post");
+    assert_eq!((u2_likes, u2_shares), (0, 0));
+
+    let (u2_following, u2_follower): (i32, i32) =
+        sqlx::query_as("SELECT following_count, follower_count FROM profiles WHERE user_id = $1")
+            .bind(u2)
+            .fetch_one(&pool)
+            .await
+            .expect("u2_profile");
+    assert_eq!((u2_following, u2_follower), (0, 0));
+
+    let (u1_deleted,): (bool,) = sqlx::query_as("SELECT is_deleted FROM users WHERE user_id = $1")
+        .bind(u1)
+        .fetch_one(&pool)
+        .await
+        .expect("u1");
+    assert!(u1_deleted);
+
+    // 2. 30 日以内の復活を実行(sd02-34〜81)
+    let res_summary = repo.restore_user_data(UserId(u1), delete_time).await.expect("restore");
+    assert_eq!(res_summary.restored_posts, 1);
+
+    // 復活後: u1 の公開投稿は戻るが、以前に自分で消していた投稿は削除済みのまま
+    let (u1_post_del,): (bool,) = sqlx::query_as("SELECT is_deleted FROM posts WHERE post_id = $1")
+        .bind(u1_post)
+        .fetch_one(&pool)
+        .await
+        .expect("u1_post");
+    let (old_post_del,): (bool,) =
+        sqlx::query_as("SELECT is_deleted FROM posts WHERE post_id = $1")
+            .bind(u1_old_deleted_post)
+            .fetch_one(&pool)
+            .await
+            .expect("old_post");
+    assert!(!u1_post_del);
+    assert!(old_post_del);
+
+    // u2 の投稿のいいね数・共有数、u2 のフォロー数・フォロワー数が 1 に戻っている
+    let (u2_likes, u2_shares): (i32, i32) =
+        sqlx::query_as("SELECT like_count, share_count FROM posts WHERE post_id = $1")
+            .bind(u2_post)
+            .fetch_one(&pool)
+            .await
+            .expect("u2_post");
+    assert_eq!((u2_likes, u2_shares), (1, 1));
+
+    let (u2_following, u2_follower): (i32, i32) =
+        sqlx::query_as("SELECT following_count, follower_count FROM profiles WHERE user_id = $1")
+            .bind(u2)
+            .fetch_one(&pool)
+            .await
+            .expect("u2_profile");
+    assert_eq!((u2_following, u2_follower), (1, 1));
+
+    let (u1_deleted,): (bool,) = sqlx::query_as("SELECT is_deleted FROM users WHERE user_id = $1")
+        .bind(u1)
+        .fetch_one(&pool)
+        .await
+        .expect("u1");
+    assert!(!u1_deleted);
+}
+
+/// 削除・復活のテスト用に、Googleアカウント・世代 1 のユーザー・プロフィールを作る。
+async fn insert_user_with_profile(pool: &PgPool, ga: &str, created_at: DateTime<Utc>) -> i64 {
+    sqlx::query("INSERT INTO google_accounts (google_account_id, google_email) VALUES ($1, $2)")
+        .bind(ga)
+        .bind(format!("{ga}@g.neec.ac.jp"))
+        .execute(pool)
+        .await
+        .expect("ga");
+    let (uid,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at)
+         VALUES ($1, 1, 2, true, $2) RETURNING user_id",
+    )
+    .bind(ga)
+    .bind(created_at)
+    .fetch_one(pool)
+    .await
+    .expect("user");
+    sqlx::query("INSERT INTO profiles (user_id, display_name) VALUES ($1, $2)")
+        .bind(uid)
+        .bind(ga)
+        .execute(pool)
+        .await
+        .expect("profile");
+    uid
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 登録はユーザーとプロフィールを1つのトランザクションで作りプロフィールが失敗したらユーザーも残さない()
+ {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::domain::department::DepartmentId;
+    use kamatta_backend::domain::error::DomainError;
+    use kamatta_backend::domain::user::{NewUser, UserType};
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email)
+         VALUES ('g-ok', 'a024c0001@g.neec.ac.jp'), ('g-ng', 'a024c0002@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+    let new_user = |ga: &str, num: &str| NewUser {
+        google_account_id: ga.into(),
+        generation: 1,
+        user_type: UserType::Student,
+        student_number: Some(num.into()),
+        notify_on: true,
+        created_at: now,
+    };
+
+    // 1. 失敗: 存在しない学科 ID でプロフィールの INSERT が外部キー違反になる → ユーザーの行も残らない
+    let res = repo
+        .create_user_with_profile(
+            &new_user("g-ng", "a024c0002"),
+            "失敗する人",
+            Some(DepartmentId(999_999)),
+        )
+        .await;
+    assert!(matches!(res, Err(DomainError::Internal(_))), "外部キー違反はエラー: {res:?}");
+    let (users_ng,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM users WHERE google_account_id = 'g-ng'")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+    let (profiles_all,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM profiles").fetch_one(&pool).await.expect("count");
+    assert_eq!((users_ng, profiles_all), (0, 0), "ユーザーだけが残ってはいけない");
+
+    // 2. 成功: ユーザーとプロフィールが両方できる
+    let uid = repo
+        .create_user_with_profile(&new_user("g-ok", "a024c0001"), "山田 花子", None)
+        .await
+        .expect("create");
+    let (name,): (String,) = sqlx::query_as("SELECT display_name FROM profiles WHERE user_id = $1")
+        .bind(uid.0)
+        .fetch_one(&pool)
+        .await
+        .expect("profile");
+    assert_eq!(name, "山田 花子");
+
+    // 3. 同じ Googleアカウント・世代の 2 回目は Conflict(409)で、プロフィールも増えない
+    let dup = repo.create_user_with_profile(&new_user("g-ok", "a024c0001"), "二重", None).await;
+    assert!(matches!(dup, Err(DomainError::Conflict(_))), "重複は Conflict: {dup:?}");
+    let (profiles_all,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM profiles").fetch_one(&pool).await.expect("count");
+    assert_eq!(profiles_all, 1);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 復活は後から削除された相手とのフォローと参加を戻さず相手の件数も増やさない() {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let base = fixed_time();
+    let a_deleted_at = base;
+    let b_deleted_at = base + TimeDelta::hours(1);
+    let a = insert_user_with_profile(&pool, "ga", base - TimeDelta::days(10)).await;
+    let b = insert_user_with_profile(&pool, "gb", base - TimeDelta::days(10)).await;
+
+    // A と B は相互フォロー(件数もそろえる)
+    sqlx::query(
+        "INSERT INTO follows (followee_id, follower_id, followed_at) VALUES ($1, $2, $3), ($2, $1, $3)",
+    )
+    .bind(a)
+    .bind(b)
+    .bind(base - TimeDelta::days(5))
+    .execute(&pool)
+    .await
+    .expect("follows");
+    sqlx::query(
+        "UPDATE profiles SET following_count = 1, follower_count = 1 WHERE user_id IN ($1, $2)",
+    )
+    .bind(a)
+    .bind(b)
+    .execute(&pool)
+    .await
+    .expect("counts");
+
+    // A 主催のイベントに B が参加
+    let (ev,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at, visibility, has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '交流会', 'A', $2, $3, 1, false, 1, $4, 3, 'https://example.com')
+         RETURNING event_id",
+    )
+    .bind(a)
+    .bind(base + TimeDelta::days(5))
+    .bind(base + TimeDelta::days(5) + TimeDelta::hours(2))
+    .bind(base - TimeDelta::days(1))
+    .fetch_one(&pool)
+    .await
+    .expect("event");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 1, $3)",
+    )
+    .bind(b)
+    .bind(ev)
+    .bind(base - TimeDelta::hours(5))
+    .execute(&pool)
+    .await
+    .expect("participation");
+
+    // A が削除 → B が削除 → A が復活
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    repo.soft_delete_user_data(UserId(a), a_deleted_at).await.expect("delete a");
+    repo.soft_delete_user_data(UserId(b), b_deleted_at).await.expect("delete b");
+    let counts_before: (i32, i32) =
+        sqlx::query_as("SELECT following_count, follower_count FROM profiles WHERE user_id = $1")
+            .bind(b)
+            .fetch_one(&pool)
+            .await
+            .expect("b counts");
+    repo.restore_user_data(UserId(a), a_deleted_at).await.expect("restore a");
+
+    // フォローはどちら向きも削除のまま、B の件数は復活の前と同じ
+    let follows: Vec<(bool,)> =
+        sqlx::query_as("SELECT is_deleted FROM follows").fetch_all(&pool).await.expect("follows");
+    assert_eq!(follows, vec![(true,), (true,)], "削除中の B とのフォローは戻さない");
+    let counts_after: (i32, i32) =
+        sqlx::query_as("SELECT following_count, follower_count FROM profiles WHERE user_id = $1")
+            .bind(b)
+            .fetch_one(&pool)
+            .await
+            .expect("b counts");
+    assert_eq!(counts_after, counts_before);
+    assert_eq!(counts_after, (0, 0));
+    // 復活した A の件数も、戻さなかったフォローの分を数えない(前は 1/1 のまま残っていた)
+    let a_counts: (i32, i32) =
+        sqlx::query_as("SELECT following_count, follower_count FROM profiles WHERE user_id = $1")
+            .bind(a)
+            .fetch_one(&pool)
+            .await
+            .expect("a counts");
+    assert_eq!(a_counts, (0, 0), "戻さなかったフォローは本人の件数にも数えない");
+
+    // A のイベントは戻るが、削除中の B の参加は戻らない
+    let (ev_deleted,): (bool,) =
+        sqlx::query_as("SELECT is_deleted FROM events WHERE event_id = $1")
+            .bind(ev)
+            .fetch_one(&pool)
+            .await
+            .expect("event");
+    assert!(!ev_deleted);
+    let (part_deleted,): (bool,) = sqlx::query_as(
+        "SELECT is_deleted FROM event_participations WHERE user_id = $1 AND event_id = $2",
+    )
+    .bind(b)
+    .bind(ev)
+    .fetch_one(&pool)
+    .await
+    .expect("participation");
+    assert!(part_deleted, "削除中の B の参加は戻さない");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 復活は削除された投稿へのいいねを戻さずいいね数も増やさない() {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let base = fixed_time();
+    let a = insert_user_with_profile(&pool, "ga", base - TimeDelta::days(10)).await;
+    let c = insert_user_with_profile(&pool, "gc", base - TimeDelta::days(10)).await;
+
+    // C の投稿 P(後で削除される)と Q(残る)に、A がいいねしている
+    let mut posts = Vec::new();
+    for body in ["P", "Q"] {
+        let (pid,): (i64,) = sqlx::query_as(
+            "INSERT INTO posts (author_id, post_body, posted_at, like_count, visibility, is_draft, is_pinned)
+             VALUES ($1, $2, $3, 1, 1, false, false) RETURNING post_id",
+        )
+        .bind(c)
+        .bind(body)
+        .bind(base - TimeDelta::days(2))
+        .fetch_one(&pool)
+        .await
+        .expect("post");
+        sqlx::query("INSERT INTO post_likes (user_id, post_id, liked_at) VALUES ($1, $2, $3)")
+            .bind(a)
+            .bind(pid)
+            .bind(base - TimeDelta::days(1))
+            .execute(&pool)
+            .await
+            .expect("like");
+        posts.push(pid);
+    }
+    let (p, q) = (posts[0], posts[1]);
+
+    // A が削除 → P が(C によって)削除 → A が復活
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    repo.soft_delete_user_data(UserId(a), base).await.expect("delete a");
+    sqlx::query("UPDATE posts SET is_deleted = true, deleted_at = $2 WHERE post_id = $1")
+        .bind(p)
+        .bind(base + TimeDelta::hours(1))
+        .execute(&pool)
+        .await
+        .expect("delete p");
+    repo.restore_user_data(UserId(a), base).await.expect("restore a");
+
+    let like_state = |pid: i64| {
+        let pool = pool.clone();
+        async move {
+            let (deleted,): (bool,) = sqlx::query_as(
+                "SELECT is_deleted FROM post_likes WHERE user_id = $1 AND post_id = $2",
+            )
+            .bind(a)
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .expect("like");
+            let (count,): (i32,) =
+                sqlx::query_as("SELECT like_count FROM posts WHERE post_id = $1")
+                    .bind(pid)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("count");
+            (deleted, count)
+        }
+    };
+    // 削除された P へのいいねは削除のまま、P のいいね数は削除で減った 0 のまま
+    assert_eq!(like_state(p).await, (true, 0));
+    // 残っている Q へのいいねは戻り、いいね数も 1 に戻る(絞り込みが全部を止めていないこと)
+    assert_eq!(like_state(q).await, (false, 1));
 }
 
 #[tokio::test]
@@ -594,7 +1295,6 @@ async fn pg_permission_requests_は行ロックとトランザクションで二
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn 本物のdbでユーザー側停止中の管理者がログインからプロフィール編集とログ閲覧とログアウトまで動く()
  {
-    use kamatta_backend::entry::{app_router, build_app_state};
     use kamatta_backend::infra::dev_auth::DevIdTokenVerifier;
 
     let pool = connect_test_db().await;

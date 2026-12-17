@@ -185,7 +185,7 @@ mod tests {
     use crate::domain::auto_login_token::{AdminId, RawToken};
     use crate::domain::error::DomainError;
     use crate::domain::google_account::{GoogleAccount, UserStatus};
-    use crate::domain::user::{SuspendedUserAccount, UserAccount, UserId};
+    use crate::domain::user::{NewUser, SuspendedUserAccount, UserAccount, UserId, UserRecord};
     use crate::domain::user_operation_log::UserOperationLogEntry;
 
     struct FixedClock(Mutex<DateTime<Utc>>);
@@ -270,6 +270,18 @@ mod tests {
             Ok(self.0.lock().expect("google accounts lock").get(google_account_id).cloned())
         }
 
+        async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()> {
+            self.0.lock().expect("google accounts lock").insert(
+                google_account_id.to_string(),
+                GoogleAccount {
+                    google_account_id: google_account_id.to_string(),
+                    google_email: google_email.to_string(),
+                    user_status: UserStatus::Active,
+                },
+            );
+            Ok(())
+        }
+
         async fn insert_if_absent(
             &self,
             google_account_id: &str,
@@ -327,6 +339,18 @@ mod tests {
                 .expect("users by_google")
                 .get(google_account_id)
                 .cloned())
+        }
+
+        async fn find_by_id(&self, _user_id: UserId) -> DomainResult<Option<UserRecord>> {
+            Ok(None)
+        }
+
+        async fn insert(&self, _new_user: &NewUser) -> DomainResult<UserId> {
+            Ok(UserId(1))
+        }
+
+        async fn update_notify_on(&self, _user_id: UserId, _notify_on: bool) -> DomainResult<()> {
+            Ok(())
         }
 
         async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
@@ -411,6 +435,11 @@ mod tests {
 
         async fn delete_by_hash(&self, token_hash: &TokenHash) -> DomainResult<()> {
             self.0.lock().expect("tokens lock").remove(token_hash);
+            Ok(())
+        }
+
+        async fn delete_all_by_user(&self, user_id: UserId) -> DomainResult<()> {
+            self.0.lock().expect("tokens lock").retain(|_, t| t.owner != Principal::User(user_id));
             Ok(())
         }
     }
@@ -502,6 +531,7 @@ mod tests {
                     user_id: UserId(user_id),
                     generation: 1,
                     state: UserAccountState::Active,
+                    deleted_at: None,
                 },
             );
         }
@@ -513,6 +543,7 @@ mod tests {
             email: format!("{sub}@g.neec.ac.jp"),
             email_verified: true,
             hd: Some("g.neec.ac.jp".into()),
+            name: None,
         }
     }
 
@@ -534,6 +565,7 @@ mod tests {
             email: "user@gmail.com".into(),
             email_verified: true,
             hd: Some("gmail.com".into()),
+            name: None,
         }));
         assert_eq!(login(&h.deps(), "t").await.expect("ok"), LoginOutcome::NotSchoolAccount);
         assert_eq!(h.tokens.len(), 0);
@@ -548,6 +580,7 @@ mod tests {
             email: "a024c0001@g.neec.ac.jp".into(),
             email_verified: false,
             hd: Some("g.neec.ac.jp".into()),
+            name: None,
         }));
         assert_eq!(login(&h.deps(), "t").await.expect("ok"), LoginOutcome::NotSchoolAccount);
         assert_eq!(h.tokens.len(), 0);
@@ -570,7 +603,12 @@ mod tests {
         });
         h.users.put(
             "sub-1",
-            UserAccount { user_id: UserId(10), generation: 2, state: UserAccountState::Deleted },
+            UserAccount {
+                user_id: UserId(10),
+                generation: 2,
+                state: UserAccountState::Deleted,
+                deleted_at: None,
+            },
         );
         assert_eq!(login(&h.deps(), "t").await.expect("ok"), LoginOutcome::NotRegistered);
         assert_eq!(h.tokens.len(), 0);

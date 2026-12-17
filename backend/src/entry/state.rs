@@ -9,11 +9,17 @@ use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::register::RegisterDeps;
+use crate::app::settings::SettingsDeps;
 
 #[derive(Clone)]
 pub struct AppState {
     /// 認証(sd01。`Authenticated`・`AuthenticatedAdmin` もこれを使う)
     pub auth: AuthDeps,
+    /// アカウント新規登録(sd02)
+    pub register: RegisterDeps,
+    /// 設定(sd23)
+    pub settings: SettingsDeps,
     /// 管理者ログイン(sd24)
     pub admin_auth: AdminAuthDeps,
     /// ログ閲覧(sd29)
@@ -31,6 +37,18 @@ pub struct AppState {
 impl FromRef<AppState> for AuthDeps {
     fn from_ref(state: &AppState) -> Self {
         state.auth.clone()
+    }
+}
+
+impl FromRef<AppState> for RegisterDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.register.clone()
+    }
+}
+
+impl FromRef<AppState> for SettingsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.settings.clone()
     }
 }
 

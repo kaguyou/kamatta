@@ -101,6 +101,7 @@ mod tests {
     use crate::domain::auto_login_token::{AdminId, RawToken, TokenHash};
     use crate::domain::error::DomainError;
     use crate::domain::google_account::{GoogleAccount, UserStatus};
+    use crate::domain::user::UserId;
 
     struct FixedClock(DateTime<Utc>);
     impl Clock for FixedClock {
@@ -145,6 +146,9 @@ mod tests {
     impl GoogleAccountRepo for FakeGoogleAccounts {
         async fn find_by_id(&self, id: &str) -> DomainResult<Option<GoogleAccount>> {
             Ok(self.0.lock().expect("lock").get(id).cloned())
+        }
+        async fn insert(&self, id: &str, email: &str) -> DomainResult<()> {
+            self.insert_if_absent(id, email).await
         }
         async fn insert_if_absent(&self, id: &str, email: &str) -> DomainResult<()> {
             self.0.lock().expect("lock").entry(id.to_string()).or_insert_with(|| GoogleAccount {
@@ -229,6 +233,10 @@ mod tests {
         }
         async fn delete_by_hash(&self, h: &TokenHash) -> DomainResult<()> {
             self.0.lock().expect("lock").remove(h);
+            Ok(())
+        }
+        async fn delete_all_by_user(&self, user_id: UserId) -> DomainResult<()> {
+            self.0.lock().expect("lock").retain(|_, t| t.owner != Principal::User(user_id));
             Ok(())
         }
     }
@@ -318,6 +326,7 @@ mod tests {
             email: email.into(),
             email_verified: true,
             hd: Some("g.neec.ac.jp".into()),
+            name: None,
         }
     }
 
@@ -336,6 +345,7 @@ mod tests {
             email: "admin@gmail.com".into(),
             email_verified: true,
             hd: Some("gmail.com".into()),
+            name: None,
         }));
         assert_eq!(login(&h.deps(), "jwt").await.expect("ok"), AdminLoginOutcome::NotSchoolAccount);
     }

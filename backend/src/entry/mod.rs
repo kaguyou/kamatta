@@ -18,6 +18,8 @@ use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::register::RegisterDeps;
+use crate::app::settings::SettingsDeps;
 use crate::domain::auth::IdTokenVerifier;
 use crate::domain::clock::Clock;
 use crate::infra;
@@ -102,7 +104,7 @@ pub fn build_auth_deps(
     }
 }
 
-/// DB 接続プールと本番用の暗号・時刻実装から `AppState` 全体を組み立てる。
+/// DB 接続プールと本番用の暗号・時刻実装からルータ全体の `AppState` を組み立てる。
 pub fn build_app_state(
     pool: PgPool,
     verifier: Arc<dyn IdTokenVerifier>,
@@ -113,6 +115,13 @@ pub fn build_app_state(
         Arc::new(infra::pg_google_accounts::PgGoogleAccountRepo::new(pool.clone()));
     let users = Arc::new(infra::pg_users::PgUserRepo::new(pool.clone()));
     let admins = Arc::new(infra::pg_admins::PgAdminRepo::new(pool.clone()));
+    let departments = Arc::new(infra::pg_departments::PgDepartmentRepo::new());
+    let profiles = Arc::new(infra::pg_profiles::PgProfileRepo::new(pool.clone()));
+    let account_lifecycle =
+        Arc::new(infra::pg_account_lifecycle::PgAccountLifecycleRepo::new(pool.clone()));
+    let notification_type_settings = Arc::new(
+        infra::pg_notification_type_settings::PgNotificationTypeSettingRepo::new(pool.clone()),
+    );
     let auto_login_tokens =
         Arc::new(infra::pg_auto_login_tokens::PgAutoLoginTokenRepo::new(pool.clone()));
     let user_operation_logs =
@@ -135,6 +144,30 @@ pub fn build_app_state(
         token_generator: token_generator.clone(),
         token_hasher: token_hasher.clone(),
         allowed_hd: allowed_hd.to_string(),
+    };
+    let register = RegisterDeps {
+        verifier: verifier.clone(),
+        google_accounts: google_accounts.clone(),
+        users: users.clone(),
+        departments,
+        account_lifecycle: account_lifecycle.clone(),
+        auto_login_tokens: auto_login_tokens.clone(),
+        user_operation_logs: user_operation_logs.clone(),
+        clock: clock.clone(),
+        token_generator: token_generator.clone(),
+        token_hasher: token_hasher.clone(),
+        allowed_hd: allowed_hd.to_string(),
+    };
+    let settings = SettingsDeps {
+        users: users.clone(),
+        profiles,
+        google_accounts: google_accounts.clone(),
+        notification_type_settings,
+        account_lifecycle,
+        auto_login_tokens: auto_login_tokens.clone(),
+        user_operation_logs: user_operation_logs.clone(),
+        clock: clock.clone(),
+        token_hasher: token_hasher.clone(),
     };
     let admin_auth = AdminAuthDeps {
         verifier,
@@ -168,6 +201,8 @@ pub fn build_app_state(
 
     AppState {
         auth,
+        register,
+        settings,
         admin_auth,
         admin_logs,
         admin_accounts,

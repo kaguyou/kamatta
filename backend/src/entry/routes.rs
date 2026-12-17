@@ -1,7 +1,7 @@
 //! ルータ一覧。入力 JSON → domain の型、app の結果 → JSON だけを書く(業務ルールは置かない)。
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -15,19 +15,26 @@ use crate::app::admin_permission_requests::{
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::register::RegisterDeps;
+use crate::app::settings::SettingsDeps;
 use crate::domain::admin::{AdminListItem, AdminLoginOutcome, AdminProfile};
 use crate::domain::admin_operation_log::AdminOperationLogEntry;
-use crate::domain::auth::{LoginOutcome, SessionCheckOutcome};
-use crate::domain::auto_login_token::AdminId;
+use crate::domain::auth::{
+    LoginOutcome, RegisterCheckOutcome, RegisterChoice, RegisterOutcome, SessionCheckOutcome,
+};
+use crate::domain::auto_login_token::{AdminId, Principal};
 use crate::domain::error::DomainError;
 use crate::domain::health::Health;
 use crate::domain::permission_request::{
     ApproveOutcome, PermissionRequestId, PermissionRequestItem, PermissionRequestStatus,
 };
+use crate::domain::settings::{
+    DeleteAccountOutcome, LogoutOutcome, NotificationKindUpdated, NotifyOnUpdated, UserSettings,
+};
 use crate::domain::user::{SuspendedUserAccount, UserId};
 use crate::domain::user_operation_log::UserOperationLogEntry;
-use crate::entry::auth::{AuthenticatedAdmin, extract_bearer};
-use crate::entry::error::ApiResult;
+use crate::entry::auth::{Authenticated, AuthenticatedAdmin, extract_bearer};
+use crate::entry::error::{ApiError, ApiResult};
 use crate::entry::state::AppState;
 
 /// 依存を持たない最小ルータ(`/health` のみ)。
@@ -41,6 +48,15 @@ pub fn app_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/auth/login", post(login))
         .route("/auth/session", get(session))
+        // --- 利用者アカウント・設定関連(sd02・sd23) ---
+        .route("/auth/register/check", post(register_check))
+        .route("/auth/register", post(register))
+        .route("/auth/register/choice", post(register_choice))
+        .route("/settings", get(get_settings))
+        .route("/settings/notifications", patch(update_global_notifications))
+        .route("/settings/notifications/kinds/{kind}", put(update_notification_kind))
+        .route("/auth/logout", post(logout))
+        .route("/account", delete(delete_account))
         // --- 管理者アカウント関連(sd24・sd29〜sd35) ---
         .route("/admin/auth/login", post(admin_login))
         .route("/admin/auth/logout", post(admin_logout))
@@ -93,6 +109,103 @@ async fn session(
     headers: HeaderMap,
 ) -> ApiResult<Json<SessionCheckOutcome>> {
     Ok(Json(app::auth::check_session(&deps, extract_bearer(&headers)).await?))
+}
+
+fn require_user(auth: Authenticated) -> Result<UserId, ApiError> {
+    match auth.principal() {
+        Principal::User(id) => Ok(id),
+        Principal::Admin(_) => Err(DomainError::Forbidden.into()),
+    }
+}
+
+/// sd02-5〜13: Google の ID トークンで登録できるか確認する。
+async fn register_check(
+    State(deps): State<RegisterDeps>,
+    Json(body): Json<LoginRequest>,
+) -> ApiResult<Json<RegisterCheckOutcome>> {
+    Ok(Json(app::register::check_registration(&deps, &body.id_token).await?))
+}
+
+/// sd02-14〜30: アカウントを新規登録する(未登録・削除後 30 日超)。
+async fn register(
+    State(deps): State<RegisterDeps>,
+    Json(body): Json<LoginRequest>,
+) -> ApiResult<Json<RegisterOutcome>> {
+    Ok(Json(app::register::register(&deps, &body.id_token).await?))
+}
+
+#[derive(Deserialize)]
+struct RegisterChoiceRequest {
+    id_token: String,
+    choice: RegisterChoice,
+}
+
+/// sd02-33〜94: 削除後 30 日以内のアカウントを復活するか新しく登録する。
+async fn register_choice(
+    State(deps): State<RegisterDeps>,
+    Json(body): Json<RegisterChoiceRequest>,
+) -> ApiResult<Json<RegisterOutcome>> {
+    Ok(Json(app::register::register_with_choice(&deps, &body.id_token, body.choice).await?))
+}
+
+/// sd23-2〜18: 設定を取得する。
+async fn get_settings(
+    State(deps): State<SettingsDeps>,
+    auth: Authenticated,
+) -> ApiResult<Json<UserSettings>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::settings::get_settings(&deps, user_id).await?))
+}
+
+#[derive(Deserialize)]
+struct UpdateNotifyOnRequest {
+    notify_on: bool,
+}
+
+/// sd23-20〜24: 全体の通知オン・オフを更新する。
+async fn update_global_notifications(
+    State(deps): State<SettingsDeps>,
+    auth: Authenticated,
+    Json(body): Json<UpdateNotifyOnRequest>,
+) -> ApiResult<Json<NotifyOnUpdated>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::settings::update_global_notifications(&deps, user_id, body.notify_on).await?))
+}
+
+#[derive(Deserialize)]
+struct UpdateNotificationKindRequest {
+    enabled: bool,
+}
+
+/// sd23-26〜32: 通知種別(1〜9)のオン・オフを更新する。
+async fn update_notification_kind(
+    State(deps): State<SettingsDeps>,
+    auth: Authenticated,
+    Path(kind): Path<i32>,
+    Json(body): Json<UpdateNotificationKindRequest>,
+) -> ApiResult<Json<NotificationKindUpdated>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::settings::update_notification_kind(&deps, user_id, kind, body.enabled).await?))
+}
+
+/// sd23-38〜44: ログアウトする(今回のトークンを削除)。
+async fn logout(
+    State(deps): State<SettingsDeps>,
+    auth: Authenticated,
+    headers: HeaderMap,
+) -> ApiResult<Json<LogoutOutcome>> {
+    let user_id = require_user(auth)?;
+    let raw_token = extract_bearer(&headers).ok_or(DomainError::Unauthorized)?;
+    Ok(Json(app::settings::logout(&deps, user_id, raw_token).await?))
+}
+
+/// sd23-50〜111: アカウントを論理削除する。
+async fn delete_account(
+    State(deps): State<SettingsDeps>,
+    auth: Authenticated,
+) -> ApiResult<Json<DeleteAccountOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::settings::delete_account(&deps, user_id).await?))
 }
 
 // === 管理者アカウント関連(sd24・sd29〜sd35) ========================================

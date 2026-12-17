@@ -15,6 +15,11 @@ use kamatta_backend::app::admin_permission_requests::AdminPermissionRequestsDeps
 use kamatta_backend::app::admin_profile::AdminProfileDeps;
 use kamatta_backend::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use kamatta_backend::app::auth::AuthDeps;
+use kamatta_backend::app::register::RegisterDeps;
+use kamatta_backend::app::settings::SettingsDeps;
+use kamatta_backend::domain::account_lifecycle::{
+    AccountDeletionSummary, AccountLifecycleRepo, AccountRestoreSummary,
+};
 use kamatta_backend::domain::admin::{Admin, AdminRepo, AdminStatus};
 use kamatta_backend::domain::admin_operation_log::{
     AdminOperation, AdminOperationLogEntry, AdminOperationLogRepo,
@@ -25,14 +30,19 @@ use kamatta_backend::domain::auto_login_token::{
     TokenHasher,
 };
 use kamatta_backend::domain::clock::Clock;
+use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
+use kamatta_backend::domain::notification_setting::{
+    NotificationKind, NotificationTypeSettingRepo,
+};
 use kamatta_backend::domain::permission_request::{
     ApprovalTx, LockedPermissionRequest, NewPermissionRequest, PermissionRequestId,
     PermissionRequestItem, PermissionRequestRepo, PermissionRequestStatus, PermissionRequestTarget,
 };
+use kamatta_backend::domain::profile::{ProfileRepo, ProfileSummary};
 use kamatta_backend::domain::user::{
-    SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRepo,
+    NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
 };
 use kamatta_backend::domain::user_operation_log::{
     UserOperation, UserOperationLogEntry, UserOperationLogRepo,
@@ -69,7 +79,13 @@ impl IdTokenVerifier for DevStyleVerifier {
             return Err(DomainError::Unauthorized);
         };
         let hd = email.rsplit_once('@').map(|(_, d)| d.to_string());
-        Ok(IdentityClaims { sub: sub.into(), email: email.into(), email_verified: true, hd })
+        Ok(IdentityClaims {
+            sub: sub.into(),
+            email: email.into(),
+            email_verified: true,
+            hd,
+            name: None,
+        })
     }
 }
 
@@ -105,6 +121,9 @@ impl GoogleAccountRepo for MemRepos {
     async fn find_by_id(&self, id: &str) -> DomainResult<Option<GoogleAccount>> {
         Ok(self.0.lock().expect("lock").google_accounts.get(id).cloned())
     }
+    async fn insert(&self, id: &str, email: &str) -> DomainResult<()> {
+        self.insert_if_absent(id, email).await
+    }
     async fn insert_if_absent(&self, id: &str, email: &str) -> DomainResult<()> {
         self.0.lock().expect("lock").google_accounts.entry(id.into()).or_insert(GoogleAccount {
             google_account_id: id.into(),
@@ -122,6 +141,15 @@ impl UserRepo for MemRepos {
     }
     async fn find_latest_by_google_account(&self, _sub: &str) -> DomainResult<Option<UserAccount>> {
         Ok(None)
+    }
+    async fn find_by_id(&self, _user_id: UserId) -> DomainResult<Option<UserRecord>> {
+        Ok(None)
+    }
+    async fn insert(&self, _new_user: &NewUser) -> DomainResult<UserId> {
+        Ok(UserId(1))
+    }
+    async fn update_notify_on(&self, _user_id: UserId, _notify_on: bool) -> DomainResult<()> {
+        Ok(())
     }
     async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
         Ok(self.0.lock().expect("lock").suspended_users.clone())
@@ -218,6 +246,77 @@ impl AutoLoginTokenRepo for MemRepos {
     async fn delete_by_hash(&self, h: &TokenHash) -> DomainResult<()> {
         self.0.lock().expect("lock").tokens.remove(h);
         Ok(())
+    }
+    async fn delete_all_by_user(&self, user_id: UserId) -> DomainResult<()> {
+        self.0.lock().expect("lock").tokens.retain(|_, t| t.owner != Principal::User(user_id));
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DepartmentRepo for MemRepos {
+    async fn find_by_student_number(
+        &self,
+        _student_number: &str,
+    ) -> DomainResult<Option<DepartmentId>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl ProfileRepo for MemRepos {
+    async fn create(
+        &self,
+        _user_id: UserId,
+        _display_name: &str,
+        _department_id: Option<DepartmentId>,
+    ) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn find_summary_by_user_id(
+        &self,
+        _user_id: UserId,
+    ) -> DomainResult<Option<ProfileSummary>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl NotificationTypeSettingRepo for MemRepos {
+    async fn find_disabled_kinds(&self, _user_id: UserId) -> DomainResult<Vec<NotificationKind>> {
+        Ok(vec![])
+    }
+    async fn disable_kind(&self, _user_id: UserId, _kind: NotificationKind) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn enable_kind(&self, _user_id: UserId, _kind: NotificationKind) -> DomainResult<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl AccountLifecycleRepo for MemRepos {
+    async fn create_user_with_profile(
+        &self,
+        _new_user: &NewUser,
+        _display_name: &str,
+        _department_id: Option<DepartmentId>,
+    ) -> DomainResult<UserId> {
+        Ok(UserId(1))
+    }
+    async fn soft_delete_user_data(
+        &self,
+        _user_id: UserId,
+        _deleted_at: DateTime<Utc>,
+    ) -> DomainResult<AccountDeletionSummary> {
+        Ok(AccountDeletionSummary::default())
+    }
+    async fn restore_user_data(
+        &self,
+        _user_id: UserId,
+        _deleted_at: DateTime<Utc>,
+    ) -> DomainResult<AccountRestoreSummary> {
+        Ok(AccountRestoreSummary::default())
     }
 }
 
@@ -622,6 +721,30 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             token_generator: token_generator.clone(),
             token_hasher: token_hasher.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
+        },
+        register: RegisterDeps {
+            verifier: verifier.clone(),
+            google_accounts: repos.clone(),
+            users: repos.clone(),
+            departments: repos.clone(),
+            account_lifecycle: repos.clone(),
+            auto_login_tokens: repos.clone(),
+            user_operation_logs: repos.clone(),
+            clock: clock.clone(),
+            token_generator: token_generator.clone(),
+            token_hasher: token_hasher.clone(),
+            allowed_hd: "g.neec.ac.jp".into(),
+        },
+        settings: SettingsDeps {
+            users: repos.clone(),
+            profiles: repos.clone(),
+            google_accounts: repos.clone(),
+            notification_type_settings: repos.clone(),
+            account_lifecycle: repos.clone(),
+            auto_login_tokens: repos.clone(),
+            user_operation_logs: repos.clone(),
+            clock: clock.clone(),
+            token_hasher: token_hasher.clone(),
         },
         admin_auth: AdminAuthDeps {
             verifier,

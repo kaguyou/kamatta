@@ -16,6 +16,14 @@ pub enum UserOperation {
     Login = 1,
     /// 2: 自動ログイン(sd01-9)
     AutoLogin = 2,
+    /// 3: アカウント新規登録(sd02-27・sd02-91 の新規作成)
+    Register = 3,
+    /// 4: アカウント復活(sd02-91 の復活)
+    RestoreAccount = 4,
+    /// 5: ログアウト(sd23-41)
+    Logout = 5,
+    /// 6: アカウント削除(sd23-105)
+    DeleteAccount = 6,
 }
 
 impl UserOperation {
@@ -28,6 +36,10 @@ impl UserOperation {
         match code {
             1 => "ログイン",
             2 => "自動ログイン",
+            3 => "アカウント新規登録",
+            4 => "アカウント復活",
+            5 => "ログアウト",
+            6 => "アカウント削除",
             _ => "その他",
         }
     }
@@ -49,7 +61,7 @@ pub struct UserOperationLogEntry {
 /// ユーザー操作ログDM。
 #[async_trait]
 pub trait UserOperationLogRepo: Send + Sync {
-    /// ユーザーの操作を 1 行記録する(sd01-9・sd01-31)。
+    /// ユーザーの操作を 1 行記録する(sd01-9・sd01-31・sd02-27・sd02-91・sd23-41・sd23-105)。
     async fn record(
         &self,
         user_id: UserId,
@@ -74,5 +86,17 @@ mod tests {
     fn 操作種別の番号が仕様と一致する() {
         assert_eq!(UserOperation::Login.code(), 1);
         assert_eq!(UserOperation::AutoLogin.code(), 2);
+        assert_eq!(UserOperation::Register.code(), 3);
+        assert_eq!(UserOperation::RestoreAccount.code(), 4);
+        assert_eq!(UserOperation::Logout.code(), 5);
+        assert_eq!(UserOperation::DeleteAccount.code(), 6);
+
+        assert_eq!(UserOperation::label_for(1), "ログイン");
+        assert_eq!(UserOperation::label_for(2), "自動ログイン");
+        assert_eq!(UserOperation::label_for(3), "アカウント新規登録");
+        assert_eq!(UserOperation::label_for(4), "アカウント復活");
+        assert_eq!(UserOperation::label_for(5), "ログアウト");
+        assert_eq!(UserOperation::label_for(6), "アカウント削除");
+        assert_eq!(UserOperation::label_for(99), "その他");
     }
 }

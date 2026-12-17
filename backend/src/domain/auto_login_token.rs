@@ -125,8 +125,11 @@ pub trait AutoLoginTokenRepo: Send + Sync {
     /// sd01-28: 自動ログイントークンを登録する。
     async fn insert(&self, token: &AutoLoginToken) -> DomainResult<()>;
 
-    /// sd01-12: 自動ログイントークンを削除する(トークンのハッシュ)。
+    /// sd01-12・sd23-39: 自動ログイントークンを削除する(トークンのハッシュ)。
     async fn delete_by_hash(&self, token_hash: &TokenHash) -> DomainResult<()>;
+
+    /// sd23-109: 指定ユーザーの自動ログイントークンをすべて削除する。
+    async fn delete_all_by_user(&self, user_id: UserId) -> DomainResult<()>;
 }
 
 #[cfg(test)]

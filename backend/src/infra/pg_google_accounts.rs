@@ -46,6 +46,10 @@ impl GoogleAccountRepo for PgGoogleAccountRepo {
         .transpose()
     }
 
+    async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()> {
+        self.insert_if_absent(google_account_id, google_email).await
+    }
+
     async fn insert_if_absent(
         &self,
         google_account_id: &str,

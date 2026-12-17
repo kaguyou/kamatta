@@ -79,6 +79,7 @@ mod tests {
     use crate::domain::admin::{Admin, AdminStatus};
     use crate::domain::admin_operation_log::AdminOperationLogEntry;
     use crate::domain::auto_login_token::{AutoLoginToken, Principal, TokenHash};
+    use crate::domain::user::UserId;
 
     struct FixedClock(DateTime<Utc>);
     impl Clock for FixedClock {
@@ -153,6 +154,10 @@ mod tests {
         }
         async fn delete_by_hash(&self, h: &TokenHash) -> DomainResult<()> {
             self.0.lock().expect("lock").remove(h);
+            Ok(())
+        }
+        async fn delete_all_by_user(&self, user_id: UserId) -> DomainResult<()> {
+            self.0.lock().expect("lock").retain(|_, t| t.owner != Principal::User(user_id));
             Ok(())
         }
     }

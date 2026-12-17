@@ -24,6 +24,12 @@ android {
             "API_BASE_URL",
             "\"${project.findProperty("kamattaApiUrl") ?: "http://10.0.2.2:8080"}\""
         )
+        // Google OAuth サーバークライアント ID。-PkamattaGoogleClientId=... で渡す
+        buildConfigField(
+            "String",
+            "GOOGLE_CLIENT_ID",
+            "\"${project.findProperty("kamattaGoogleClientId") ?: ""}\""
+        )
     }
 
     buildTypes {

@@ -20,7 +20,7 @@ use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
 use kamatta_backend::domain::user::{
-    SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRepo,
+    NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
 };
 use kamatta_backend::domain::user_operation_log::{
     UserOperation, UserOperationLogEntry, UserOperationLogRepo,
@@ -85,6 +85,18 @@ impl GoogleAccountRepo for InMemoryGoogleAccounts {
         Ok(self.0.lock().expect("google_accounts").get(google_account_id).cloned())
     }
 
+    async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()> {
+        self.0.lock().expect("google_accounts").insert(
+            google_account_id.to_string(),
+            GoogleAccount {
+                google_account_id: google_account_id.to_string(),
+                google_email: google_email.to_string(),
+                user_status: UserStatus::Active,
+            },
+        );
+        Ok(())
+    }
+
     async fn insert_if_absent(
         &self,
         google_account_id: &str,
@@ -118,6 +130,18 @@ impl UserRepo for InMemoryUsers {
         google_account_id: &str,
     ) -> DomainResult<Option<UserAccount>> {
         Ok(self.latest.lock().expect("latest").get(google_account_id).cloned())
+    }
+
+    async fn find_by_id(&self, _user_id: UserId) -> DomainResult<Option<UserRecord>> {
+        Ok(None)
+    }
+
+    async fn insert(&self, _new_user: &NewUser) -> DomainResult<UserId> {
+        Ok(UserId(1))
+    }
+
+    async fn update_notify_on(&self, _user_id: UserId, _notify_on: bool) -> DomainResult<()> {
+        Ok(())
     }
 
     async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
@@ -185,6 +209,11 @@ impl AutoLoginTokenRepo for InMemoryTokens {
         self.0.lock().expect("tokens").remove(token_hash);
         Ok(())
     }
+
+    async fn delete_all_by_user(&self, user_id: UserId) -> DomainResult<()> {
+        self.0.lock().expect("tokens").retain(|_, t| t.owner != Principal::User(user_id));
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -231,6 +260,7 @@ impl TestEnv {
             email: "a024c0001@g.neec.ac.jp".into(),
             email_verified: true,
             hd: Some("g.neec.ac.jp".into()),
+            name: None,
         }))));
         let google_accounts = Arc::new(InMemoryGoogleAccounts::default());
         google_accounts.0.lock().expect("lock").insert(
@@ -245,7 +275,12 @@ impl TestEnv {
         users.states.lock().expect("lock").insert(UserId(1), UserAccountState::Active);
         users.latest.lock().expect("lock").insert(
             "sub-1".into(),
-            UserAccount { user_id: UserId(1), generation: 1, state: UserAccountState::Active },
+            UserAccount {
+                user_id: UserId(1),
+                generation: 1,
+                state: UserAccountState::Active,
+                deleted_at: None,
+            },
         );
         let admins = Arc::new(InMemoryAdmins::default());
         Self {
