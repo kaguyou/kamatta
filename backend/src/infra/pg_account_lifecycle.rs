@@ -407,7 +407,7 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .map_err(db_err)?;
 
         // ここから下は、相手(投稿・イベント・ほかのユーザー)が削除中の行を戻さない(#152 台帳 23)。
-        // 戻した行の数だけ件数を増やすので、件数と行は食い違わない。
+        // 相手の件数は戻した行の数だけ増やす。本人のフォロー数・フォロワー数は、戻さなかった関係の分を減らす(下のフォローの段)。
 
         // sd02-37〜39・43〜45: 投稿いいねを元に戻し、対象投稿のいいね数を増やす(削除中の投稿へのいいねは戻さない)
         sqlx::query(
@@ -619,6 +619,24 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
                 SET following_count = p.following_count + 1
                FROM restored_followers r
               WHERE p.user_id = r.follower_id",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // 本人の件数は削除のときに減らしていないので、戻さなかった関係(相手が削除中で、本人の削除日時のまま
+        // 削除中に残った行)の分だけ本人のフォロー数・フォロワー数を減らし、行と件数をそろえる(ADR-0011)
+        sqlx::query(
+            "UPDATE profiles p
+                SET following_count = GREATEST(p.following_count - (
+                        SELECT count(*) FROM follows f
+                         WHERE f.follower_id = $1 AND f.is_deleted = true AND f.deleted_at = $2), 0),
+                    follower_count = GREATEST(p.follower_count - (
+                        SELECT count(*) FROM follows f
+                         WHERE f.followee_id = $1 AND f.is_deleted = true AND f.deleted_at = $2), 0)
+              WHERE p.user_id = $1",
         )
         .bind(uid)
         .bind(deleted_at)
