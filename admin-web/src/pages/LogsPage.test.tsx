@@ -1,0 +1,56 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { LogsPage } from "./LogsPage";
+
+describe("LogsPage (sd29)", () => {
+  it("初期表示でユーザーログを取得し、タブ切り替えで管理者ログを取得する", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/admin/logs/users")) {
+        return new Response(
+          JSON.stringify({
+            logs: [
+              {
+                log_id: 1,
+                user_id: 10,
+                user_display_name: "学生太郎",
+                user_email: "a024c0001@g.neec.ac.jp",
+                logged_at: "2026-12-17T10:00:00Z",
+                operation: 1,
+                operation_label: "ログイン",
+                operation_detail: null,
+              },
+            ],
+          }),
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          logs: [
+            {
+              log_id: 2,
+              admin_id: 1,
+              admin_name: "管理者太郎",
+              admin_email: "dev-admin@g.neec.ac.jp",
+              logged_at: "2026-12-17T11:00:00Z",
+              operation: 8,
+              operation_label: "アカウントの停止解除",
+              target_type: "user",
+              target_id: 10,
+              operation_detail: null,
+            },
+          ],
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<LogsPage />);
+
+    expect(await screen.findByText(/学生太郎/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "管理者ログ" }));
+
+    expect(await screen.findByText("アカウントの停止解除")).toBeInTheDocument();
+    expect(screen.getByText("user #10")).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+});

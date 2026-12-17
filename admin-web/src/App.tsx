@@ -1,24 +1,125 @@
-import { useEffect, useState } from "react";
-import { fetchHealth, type Health } from "./api/health";
+import { useCallback, useEffect, useState } from "react";
+import { clearStoredToken, getStoredToken } from "./api/client";
+import { fetchAdminProfile, type AdminProfile } from "./api/profile";
+import { Layout } from "./components/Layout";
+import { AdminAddPage } from "./pages/AdminAddPage";
+import { AdminListPage } from "./pages/AdminListPage";
+import { AdminLoginPage } from "./pages/AdminLoginPage";
+import { AdminProfileEditPage } from "./pages/AdminProfileEditPage";
+import { AdminProfilePage } from "./pages/AdminProfilePage";
+import { LogsPage } from "./pages/LogsPage";
+import { PermissionRequestsPage } from "./pages/PermissionRequestsPage";
+import { SuspendedUsersPage } from "./pages/SuspendedUsersPage";
+import { parseHashRoute, ROUTE_HASH, type AdminRoute } from "./routes";
 
-// 最初の 1 画面: API の生存確認を表示する。管理者ログイン(sd24)はここを置き換える。
 export function App() {
-  const [health, setHealth] = useState<Health | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [authenticated, setAuthenticated] = useState<boolean>(() => Boolean(getStoredToken()));
+  const [profile, setProfile] = useState<AdminProfile | null>(null);
+  const [route, setRoute] = useState<AdminRoute>(() => parseHashRoute(window.location.hash));
+  const [adminListFlash, setAdminListFlash] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchHealth().then(setHealth, (e: unknown) => setError(String(e)));
+  const navigate = useCallback((next: AdminRoute) => {
+    setRoute(next);
+    const targetHash = ROUTE_HASH[next];
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
   }, []);
 
+  const handleUnauthorized = useCallback(() => {
+    clearStoredToken();
+    setProfile(null);
+    setAuthenticated(false);
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => setRoute(parseHashRoute(window.location.hash));
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    fetchAdminProfile().then(
+      (data) => {
+        if (!active) return;
+        setProfile(data);
+      },
+      () => {
+        if (!active) return;
+        handleUnauthorized();
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [authenticated, handleUnauthorized]);
+
+  if (!authenticated) {
+    return (
+      <AdminLoginPage
+        onLoginSuccess={() => {
+          setProfile(null);
+          setAuthenticated(true);
+          navigate("logs");
+        }}
+      />
+    );
+  }
+
+  if (!profile) {
+    return (
+      <main className="login-container">
+        <p>セッションを確認しています...</p>
+      </main>
+    );
+  }
+
   return (
-    <main>
-      <h1>kamatta 管理</h1>
-      {error && <p role="alert">API に接続できない: {error}</p>}
-      {health && (
-        <p>
-          API: {health.service} ({health.status})
-        </p>
+    <Layout currentRoute={route} profile={profile} onNavigate={navigate}>
+      {route === "logs" && <LogsPage onUnauthorized={handleUnauthorized} />}
+      {route === "admins" && (
+        <AdminListPage
+          flashMessage={adminListFlash}
+          onNavigateAdd={() => {
+            setAdminListFlash(null);
+            navigate("admins-new");
+          }}
+          onUnauthorized={handleUnauthorized}
+        />
       )}
-    </main>
+      {route === "admins-new" && (
+        <AdminAddPage
+          onSuccess={(message) => {
+            setAdminListFlash(message);
+            navigate("admins");
+          }}
+          onCancel={() => navigate("admins")}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
+      {route === "suspended-users" && <SuspendedUsersPage onUnauthorized={handleUnauthorized} />}
+      {route === "permission-requests" && (
+        <PermissionRequestsPage onUnauthorized={handleUnauthorized} />
+      )}
+      {route === "profile" && (
+        <AdminProfilePage
+          onNavigateEdit={() => navigate("profile-edit")}
+          onLoggedOut={handleUnauthorized}
+          onProfileLoaded={setProfile}
+        />
+      )}
+      {route === "profile-edit" && (
+        <AdminProfileEditPage
+          onSaved={(updated) => {
+            setProfile(updated);
+            navigate("profile");
+          }}
+          onCancel={() => navigate("profile")}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
+    </Layout>
   );
 }
