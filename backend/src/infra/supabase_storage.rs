@@ -22,7 +22,9 @@ impl SupabaseMediaStorage {
         service_role_key: String,
         bucket: String,
     ) -> DomainResult<Self> {
+        // Supabase が固まっても要求を止め続けない(infra/google.rs と同じ 10 秒)
         let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
             .build()
             .map_err(|e| DomainError::Internal(format!("HTTP クライアント初期化失敗: {e}")))?;
         Ok(Self {
@@ -166,32 +168,15 @@ impl MediaStorage for SupabaseMediaStorage {
         if storage_paths.is_empty() {
             return Ok(Vec::new());
         }
-        let paths: Vec<&str> = storage_paths.iter().map(|p| p.trim_start_matches('/')).collect();
-        // 1 ページ分をまとめて 1 回で署名する(パスごとに成否が返る)
-        let endpoint = format!("{}/storage/v1/object/sign/{}", self.supabase_url, self.bucket);
-        let res = self
-            .client
-            .post(&endpoint)
-            .header("Authorization", format!("Bearer {}", self.service_role_key))
-            .header("apikey", &self.service_role_key)
-            .json(&json!({ "expiresIn": DOWNLOAD_URL_TTL_SECS, "paths": paths }))
-            .send()
-            .await
-            .map_err(|e| DomainError::Internal(format!("Supabase download sign 失敗: {e}")))?;
-
-        if !res.status().is_success() {
-            let status = res.status();
-            let text = res.text().await.unwrap_or_default();
-            return Err(DomainError::Internal(format!(
-                "Supabase download sign が {status} を返した: {text}"
-            )));
+        // 一括の署名そのものが失敗しても(Supabase が落ちている・時間切れ)、一覧全体を 500 にせず
+        // 添付をすべて外して返す。理由はログに残す(#148 のレビュー: 1 件の失敗で一覧を落とさない、の延長)
+        match self.batch_sign(storage_paths).await {
+            Ok(urls) => Ok(urls),
+            Err(e) => {
+                tracing::error!(error = %e, count = storage_paths.len(), "添付の一括署名に失敗したので、添付を外して返す");
+                Ok(vec![None; storage_paths.len()])
+            }
         }
-
-        let entries: Vec<BatchSignedEntry> = res
-            .json()
-            .await
-            .map_err(|e| DomainError::Internal(format!("Supabase download sign JSON 不正: {e}")))?;
-        Ok(self.match_batch_entries(&paths, entries))
     }
 
     async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>> {
@@ -231,6 +216,36 @@ impl MediaStorage for SupabaseMediaStorage {
 }
 
 impl SupabaseMediaStorage {
+    /// `POST /storage/v1/object/sign/{bucket}` で 1 ページ分をまとめて署名する(パスごとに成否が返る)。
+    async fn batch_sign(&self, storage_paths: &[String]) -> DomainResult<Vec<Option<String>>> {
+        let paths: Vec<&str> = storage_paths.iter().map(|p| p.trim_start_matches('/')).collect();
+        // 1 ページ分をまとめて 1 回で署名する(パスごとに成否が返る)
+        let endpoint = format!("{}/storage/v1/object/sign/{}", self.supabase_url, self.bucket);
+        let res = self
+            .client
+            .post(&endpoint)
+            .header("Authorization", format!("Bearer {}", self.service_role_key))
+            .header("apikey", &self.service_role_key)
+            .json(&json!({ "expiresIn": DOWNLOAD_URL_TTL_SECS, "paths": paths }))
+            .send()
+            .await
+            .map_err(|e| DomainError::Internal(format!("Supabase download sign 失敗: {e}")))?;
+
+        if !res.status().is_success() {
+            let status = res.status();
+            let text = res.text().await.unwrap_or_default();
+            return Err(DomainError::Internal(format!(
+                "Supabase download sign が {status} を返した: {text}"
+            )));
+        }
+
+        let entries: Vec<BatchSignedEntry> = res
+            .json()
+            .await
+            .map_err(|e| DomainError::Internal(format!("Supabase download sign JSON 不正: {e}")))?;
+        Ok(self.match_batch_entries(&paths, entries))
+    }
+
     /// 一括署名の応答を、渡したパスの順に並べ直す。発行できなかったパスはログに残して `None` にする。
     fn match_batch_entries(
         &self,
@@ -300,6 +315,22 @@ mod tests {
             "kamatta-media".into(),
         )
         .expect("init")
+    }
+
+    #[tokio::test]
+    async fn 一括署名の要求そのものが失敗したら添付を外して返し500にしない() {
+        // つながらない宛先(ポート 9)。要求が失敗しても、件数分の None を返す
+        let s = SupabaseMediaStorage::new(
+            "http://127.0.0.1:9".into(),
+            "secret-key".into(),
+            "kamatta-media".into(),
+        )
+        .expect("init");
+        let urls = s
+            .issue_download_urls(&["posts/1/a.jpg".to_string(), "posts/1/b.mp4".to_string()])
+            .await
+            .expect("一覧を落とさない");
+        assert_eq!(urls, vec![None, None]);
     }
 
     #[test]
