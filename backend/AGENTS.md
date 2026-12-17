@@ -31,7 +31,7 @@ kamatta の API サーバ(Rust、axum + tokio)。業務ルールはすべてこ�
 - テスト名は日本語でよい(`fn get_health_は_200_と_ok_を返す`)。読む人は未来の自分
 
 ## よくある作業
-- 画面 sdNN を実装する: 1) `docs/references/seqdiag/sdNN-*.md` を開く 2) 「ctl → DM」の呼び出しを `app` の 1 関数にする 3) DM の trait を `domain` に、実装を `infra` に 4) `entry` にルートを足す(依存は `app::<機能>::<機能>Deps` にまとめ、`entry/state.rs` の `AppState` に 1 フィールドと `FromRef` を足す(ADR-0085)。認証が要るハンドラは引数に `Authenticated`) 5) `make check`
+- 画面 sdNN を実装する: 1) `docs/references/seqdiag/sdNN-*.md` を開く 2) 「ctl → DM」の呼び出しを `app` の 1 関数にする 3) DM の trait を `domain` に、実装を `infra` に 4) `entry` にルートを足す(依存は `app::<機能>::<機能>Deps` にまとめ、`entry/state.rs` の `AppState` に 1 フィールドと `FromRef` を足す(ADR-0085)。認証が要るハンドラは引数に `Authenticated`。2 つ以上の表を変えるユースケースは 1 つのトランザクションにまとめる: ADR-0086) 5) `make check`
 - 起動して叩く: `make run-backend` → `curl localhost:8080/health`
 - 手元でログインが要る画面を動かす: `KAMATTA_DEV_AUTH=1 make run-backend`。ID トークンの代わりに `dev:<sub>:<email>`(例 `dev:u1:a024c0001@g.neec.ac.jp`、管理者なら `dev:admin1:dev-admin@g.neec.ac.jp`)を送る。Cloud Run では起動しない(ADR-0060)
 - 手元 DB に開発用の初期管理者を入れる: `make db-up` → backend 起動(マイグレーション適用) → `make db-seed`(`backend/seed/dev.sql` を流し込む。何度流しても安全)

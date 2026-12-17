@@ -150,7 +150,9 @@ pub fn validate_request_reason(raw: &str) -> DomainResult<String> {
     Ok(trimmed.to_string())
 }
 
-/// sd33: 権限申請の承認と自動実行を 1 トランザクション・行ロックで実行するための操作境界。
+/// sd33: 権限申請の承認と自動実行を 1 トランザクション・行ロックで実行するための操作境界(ADR-0086 の形 2)。
+/// 図(`classdiag/dm.puml`)では、申請の行ロック・実行済みは管理操作権限申請DM、承認の登録・承認数は申請承認記録DM、
+/// 管理者の登録・停止は管理者DM、ログは管理者操作ログDM の仕事。承認数で実行するかを app が決めるので 1 つの trait にした。
 /// 業務判断は `app` に置き、SQL のみ `infra` が実装する(ARCHITECTURE.md §2)。
 #[async_trait]
 pub trait ApprovalTx: Send {
