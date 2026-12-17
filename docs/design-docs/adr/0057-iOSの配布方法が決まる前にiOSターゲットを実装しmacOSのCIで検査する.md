@@ -11,7 +11,7 @@ ADR-0032 でスマホアプリを Kotlin Multiplatform + Compose Multiplatform �
 Issue #59 で、配布についてオーナーは「なんとかする」と答えて閉じた。2026-12-17 にオーナーが、配布が決まる前に移行を進めると決めた。今の `android/` はまだ API 生存確認の 1 画面だけの骨組みであり、業務画面を積み上げる前に KMP + Compose Multiplatform の土台(`shared/`・`androidApp/`・`iosApp/`)と iOS ビルドの検査を整えておく方が手戻りが小さい。
 
 ## 決めたこと
-- **配布方法の決定を待たず、iOS ターゲットと共有 UI の土台を先に実装する**(ADR-0032 の「決まるまで iOS ターゲットの実装には進まない」を上書きする)。配布方法は未決定のまま(Issue #59 は閉じている。【検討】の Issue を作るときに入れる)
+- **配布方法の決定を待たず、iOS ターゲットと共有 UI の土台を先に実装する**(ADR-0032 の「決まるまで iOS ターゲットの実装には進まない」を上書きする)。配布方法は未決定のまま(Issue #59 は閉じている。【検討】#150 で決める)
 - `android/` 配下を `shared/`(KMP 共通モジュール: `commonMain` / `androidMain` / `iosMain` / `commonTest`)、`androidApp/`(Android アプリ)、`iosApp/`(Xcode プロジェクト)の 3 つに分ける。トップフォルダ名 `android/` とパッケージ `jp.kamatta.app` は維持する
 - Linux 上の `make check` は iOS ターゲットのビルドができないため、`kotlin.native.ignoreDisabledTargets=true` で iOS ターゲットを無視し、Android 側の lint・テストと共通テストを回す
 - **iOS ビルドの検査は GitHub Actions の macOS ランナーで行う**。専用のワークフロー `.github/workflows/ios.yml` を作り、`iosSimulatorArm64` のフレームワーク生成と `xcodebuild`(シミュレータ向け・`CODE_SIGNING_ALLOWED=NO`)を回す
@@ -26,5 +26,5 @@ Issue #59 で、配布についてオーナーは「なんとかする」と答�
 
 ## 結果・影響
 - 良くなること: これから実装する 23 画面を最初から `shared/src/commonMain` に書ける。iOS ビルドの破綻を PR の CI で検知できる
-- 悪くなること・注意点: プライベートリポジトリでは macOS ランナーの実行時間が 10 倍消費される(paths フィルターで `android/**` 変更時のみ実行して抑える)。実機配布の手段は未決定のまま(【検討】の Issue に入れる)
+- 悪くなること・注意点: プライベートリポジトリでは macOS ランナーの実行時間が 10 倍消費される(paths フィルターで `android/**` 変更時のみ実行して抑える)。実機配布の手段は未決定のまま(【検討】#150)
 - 変わるファイル・文書: `docs/design-docs/adr/0032-*.md`(状態のみ)、`docs/design-docs/index.md`、`docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md`、`android/`(`shared/`・`androidApp/`・`iosApp/` への再構成、`android/AGENTS.md`・`android/CLAUDE.md`)、`.github/workflows/ios.yml`、`Makefile`、`AGENTS.md`、`ARCHITECTURE.md`、`README.md`
