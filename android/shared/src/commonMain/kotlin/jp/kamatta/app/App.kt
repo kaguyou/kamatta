@@ -21,6 +21,7 @@ import jp.kamatta.app.data.PostFilter
 import jp.kamatta.app.data.HttpFacilityApi
 import jp.kamatta.app.data.HttpDmApi
 import jp.kamatta.app.data.HttpSearchApi
+import jp.kamatta.app.data.HttpCalendarApi
 import jp.kamatta.app.platform.PlatformContext
 import jp.kamatta.app.platform.createGoogleSignInProvider
 import jp.kamatta.app.platform.createMediaPicker
@@ -54,6 +55,10 @@ import jp.kamatta.app.ui.DmListPresenter
 import jp.kamatta.app.ui.DmListScreen
 import jp.kamatta.app.ui.SearchPresenter
 import jp.kamatta.app.ui.SearchScreen
+import jp.kamatta.app.ui.CalendarPresenter
+import jp.kamatta.app.ui.CalendarScreen
+import jp.kamatta.app.ui.ScheduleEditorPresenter
+import jp.kamatta.app.ui.ScheduleEditorScreen
 import kotlinx.coroutines.launch
 
 private sealed interface AppScreen {
@@ -75,6 +80,10 @@ private sealed interface AppScreen {
         val roomId: Long? = null,
         val partnerUserId: Long? = null,
         val returnTab: HomeTab = HomeTab.DM,
+    ) : AppScreen
+    data class ScheduleEditor(
+        val scheduleId: Long? = null,
+        val initialDate: String,
     ) : AppScreen
 }
 
@@ -99,6 +108,10 @@ fun App(
     // ホームのタブを行き来しても選択を保つため App 直下に置く。ログイン・新規登録・ログアウトで reset() する(timelinePresenter も同じ)。
     val campusMapPresenter = remember(facilityApi, tokenStorage) {
         CampusMapPresenter(facilityApi, tokenStorage)
+    }
+    val calendarApi = remember(apiBaseUrl) { HttpCalendarApi(apiBaseUrl) }
+    val calendarPresenter = remember(calendarApi, tokenStorage) {
+        CalendarPresenter(calendarApi, tokenStorage)
     }
     val searchApi = remember(apiBaseUrl) { HttpSearchApi(apiBaseUrl) }
     val dmApi = remember(apiBaseUrl) { HttpDmApi(apiBaseUrl) }
@@ -143,6 +156,7 @@ fun App(
                             timelinePresenter.reset()
                             searchPresenter.reset()
                             dmListPresenter.reset()
+                            calendarPresenter.reset()
                             screen = AppScreen.Home()
                         },
                         onNavigateToRegister = { screen = AppScreen.Register },
@@ -162,6 +176,7 @@ fun App(
                             timelinePresenter.reset()
                             searchPresenter.reset()
                             dmListPresenter.reset()
+                            calendarPresenter.reset()
                             screen = AppScreen.Home()
                         },
                         onBackToLogin = { screen = AppScreen.Login() },
@@ -185,6 +200,24 @@ fun App(
                                         initialOutdoor = outdoor,
                                         initialBuildingId = buildingId,
                                         initialFloorNumber = floorNumber,
+                                    )
+                                },
+                                onSessionExpired = { screen = AppScreen.Login() },
+                            )
+                        },
+                        calendarTabContent = {
+                            CalendarScreen(
+                                presenter = calendarPresenter,
+                                onAddSchedule = { initialDate ->
+                                    screen = AppScreen.ScheduleEditor(
+                                        scheduleId = null,
+                                        initialDate = initialDate,
+                                    )
+                                },
+                                onEditSchedule = { scheduleId ->
+                                    screen = AppScreen.ScheduleEditor(
+                                        scheduleId = scheduleId,
+                                        initialDate = calendarPresenter.state.value.selectedDate.toIsoDate(),
                                     )
                                 },
                                 onSessionExpired = { screen = AppScreen.Login() },
@@ -278,6 +311,7 @@ fun App(
                             timelinePresenter.reset()
                             searchPresenter.reset()
                             dmListPresenter.reset()
+                            calendarPresenter.reset()
                             screen = AppScreen.Login()
                         },
                     )
@@ -331,6 +365,25 @@ fun App(
                         onBack = {
                             dmRefreshSignal++
                             screen = AppScreen.Home(current.returnTab)
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
+                    )
+                }
+                is AppScreen.ScheduleEditor -> {
+                    val presenter = remember(current) {
+                        ScheduleEditorPresenter(
+                            api = calendarApi,
+                            tokenStorage = tokenStorage,
+                            scheduleId = current.scheduleId,
+                            initialDate = current.initialDate,
+                        )
+                    }
+                    ScheduleEditorScreen(
+                        presenter = presenter,
+                        onClose = { screen = AppScreen.Home(HomeTab.CALENDAR) },
+                        onSavedOrDeleted = {
+                            screen = AppScreen.Home(HomeTab.CALENDAR)
+                            scope.launch { calendarPresenter.refresh() }
                         },
                         onSessionExpired = { screen = AppScreen.Login() },
                     )

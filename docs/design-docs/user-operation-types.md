@@ -21,9 +21,13 @@
 | 12 | 投稿の共有・取り消し | sd39 | 投稿・コメントの共有/取り消し時に記録(sd39-31、`operation_detail = "share:post_id=<ID>"` / `"unshare:post_id=<ID>"`) |
 | 13 | アンケートへの投票 | sd39 | アンケート投票の登録成功時に記録(sd39-40、`operation_detail = "post_id=<ID>,sort_order=<順>"`) |
 | 14 | 投稿の削除 | sd41 | 本人による投稿・コメントの論理削除時に記録(sd41-20、`operation_detail = "post_id=<ID>"`) |
+| 35 | 予定の追加 | sd12 | 個人予定を新規追加したときに記録(sd12-23、`operation_detail = "schedule_id=<ID>"`) |
+| 36 | 予定の編集 | sd12 | 個人予定を更新したときに記録(sd12-23、`operation_detail = "schedule_id=<ID>"`) |
+| 37 | 予定の削除 | sd11 | 個人予定を削除したときに記録(sd11-46、`operation_detail = "schedule_id=<ID>"`) |
 | 45 | ダイレクトメッセージの送信 | sd18 | DM のメッセージ送信成功時に記録(sd18-27、`operation_detail = "room_id=<ルームID>,message_id=<メッセージID>"`) |
 
 以降の番号(新規登録・投稿作成・コメント・通報など)は、各画面を実装するときに追記する。
+- 2026-12-17 に並行して実装した回には、番号を範囲で割り当てた(15〜24 ソーシャル S3、25〜34 イベント S4、35〜44 カレンダー S5、45〜54 検索・DM S6)。表の 14 の次が 35 なのはこのため。各回は自分の範囲の先頭から使う
 
 ## 決めごと
 
