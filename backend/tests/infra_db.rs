@@ -2644,7 +2644,7 @@ async fn pg_search_公開範囲と退会者の除外と履歴上書きと次の�
 
     // ユーザー 5 名: 学生1(dept1)・学生2(dept2)・教職員・退会済み・停止済み
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status, suspend_reason, suspended_at)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
          VALUES
            ('ga-s1', 'a024c0101@g.neec.ac.jp', 1, NULL, NULL),
            ('ga-s2', 'a024c0102@g.neec.ac.jp', 1, NULL, NULL),
@@ -2662,7 +2662,7 @@ async fn pg_search_公開範囲と退会者の除外と履歴上書きと次の�
         async move {
             let (uid,): (i64,) = sqlx::query_as(
                 "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
-                 VALUES ($1, 1, $2, $3, true, $4, $5, $6) RETURNING user_id",
+                 VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, $2, $3, true, $4, $5, $6) RETURNING user_id",
             )
             .bind(ga)
             .bind(utype)
@@ -3015,7 +3015,7 @@ async fn pg_dm_ルーム作成とメンバー外404と既読未読と添付送�
     let now = Utc.with_ymd_and_hms(2026, 12, 17, 4, 0, 0).single().expect("now");
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status, suspend_reason, suspended_at)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
          VALUES
            ('ga-d1', 'a024c0201@g.neec.ac.jp', 1, NULL, NULL),
            ('ga-d2', 'a024c0202@g.neec.ac.jp', 1, NULL, NULL),
@@ -3036,7 +3036,7 @@ async fn pg_dm_ルーム作成とメンバー外404と既読未読と添付送�
     ] {
         let (uid,): (i64,) = sqlx::query_as(
             "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-             VALUES ($1, 1, 1, $2, true, $3) RETURNING user_id",
+             VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 1, $2, true, $3) RETURNING user_id",
         )
         .bind(ga)
         .bind(num)
@@ -3230,7 +3230,7 @@ async fn pg_dm_ルーム作成とメンバー外404と既読未読と添付送�
     // 7. u2 が停止された後、u1 は過去履歴は読める(200)が新規送信は断られる(400)
     sqlx::query(
         "UPDATE google_accounts SET user_status = 2, suspend_reason = '停止', suspended_at = $1
-          WHERE google_account_id = 'ga-d2'",
+          WHERE google_sub = 'ga-d2'",
     )
     .bind(now)
     .execute(&pool)

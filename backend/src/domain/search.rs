@@ -400,7 +400,7 @@ pub trait SearchFacilityQueryRepo: Send + Sync {
     ) -> DomainResult<Vec<SearchFacilityItem>>;
 }
 
-/// sd15 のユーザー検索 DM(`profiles`・`users`・`google_accounts`)。
+/// sd15 のユーザー検索 DM(`profiles`・`users`)。
 #[async_trait]
 pub trait SearchUserQueryRepo: Send + Sync {
     /// sd15-37〜39: 退会済みを除くユーザーを氏名・自己紹介で検索する。
