@@ -94,6 +94,14 @@ describe("ReportsPage (sd25)", () => {
 });
 
 describe("ReportDetailPage (sd26)", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const postReportDetail = {
     report_id: 10,
     target_type: "post",
@@ -447,8 +455,35 @@ describe("ReportDetailPage (sd26)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "イベントを削除" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("内部エラーが発生しました");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 内部エラーが発生しました",
+    );
     expect(calls).toEqual(["GET /api/admin/reports/20", "DELETE /api/events/100"]);
+  });
+
+  it("イベント削除の確認でキャンセルすると DELETE も resolve も送らない", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        return new Response(JSON.stringify(eventReportDetail));
+      }),
+    );
+
+    render(<ReportDetailPage reportId={20} onBack={vi.fn()} />);
+    expect(await screen.findByText("問題のイベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "イベントを削除" }));
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0]).toContain("問題のイベント");
+    expect(confirmSpy.mock.calls[0][0]).toContain("中止のお知らせ");
+    expect(confirmSpy.mock.calls[0][0]).toContain("元に戻せません");
+    expect(calls).toEqual(["GET /api/admin/reports/20"]);
   });
 
   it("イベント削除が 404(既に削除済み)のときは resolve を呼ばずエラー表示して詳細を再取得する", async () => {
@@ -485,7 +520,9 @@ describe("ReportDetailPage (sd26)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "イベントを削除" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("見つからない");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 見つからない",
+    );
     expect(
       await screen.findByRole("button", { name: "対応済みにする（イベントは削除済み）" }),
     ).toBeInTheDocument();

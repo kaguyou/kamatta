@@ -79,8 +79,12 @@ export function AdminEventsPage({ onUnauthorized }: AdminEventsPageProps) {
     }
   }
 
-  // sd36-54〜56 ref イベントの削除: sd40(DELETE /events/{event_id}) を再利用して削除する
+  // sd36 ref イベントの削除(sd40): DELETE /events/{event_id} を再利用して削除する
   async function handleDelete(event: { event_id: number; event_title: string }) {
+    const confirmed = window.confirm(
+      `イベント「${event.event_title}」を削除しますか？\n参加者には中止のお知らせが届きます。元に戻せません。`,
+    );
+    if (!confirmed) return;
     setDeletingId(event.event_id);
     setActionError(null);
     setNotice(null);
@@ -94,7 +98,9 @@ export function AdminEventsPage({ onUnauthorized }: AdminEventsPageProps) {
         onUnauthorized?.();
         return;
       }
-      setActionError(e instanceof Error ? e.message : "イベントの削除に失敗しました。");
+      const message =
+        e instanceof Error && e.message ? e.message : "時間をおいて再度お試しください。";
+      setActionError(`イベントを削除できませんでした: ${message}`);
       if (e instanceof ApiClientError && e.status === 404) {
         setSelectedDetail((prev) => (prev?.event_id === event.event_id ? null : prev));
         setReloadTick((t) => t + 1);

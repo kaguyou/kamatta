@@ -60,12 +60,13 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
     };
   }, [reportId, onUnauthorized, reloadTick]);
 
-  function handleActionError(e: unknown, fallback: string) {
+  function handleActionError(e: unknown, fallback: string, prefix = "") {
     if (e instanceof ApiClientError && e.status === 401) {
       onUnauthorized?.();
       return;
     }
-    setActionError(e instanceof Error ? e.message : fallback);
+    const message = e instanceof Error && e.message ? e.message : fallback;
+    setActionError(`${prefix}${message}`);
     if (e instanceof ApiClientError && (e.status === 409 || e.status === 404)) {
       setReloadTick((t) => t + 1);
     }
@@ -123,17 +124,26 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
     }
   }
 
-  // sd26 ref イベントの削除 → 21〜25: sd40(イベントの削除)を再利用し、削除できたら通報を対応済みにする。
+  // sd26 ref イベントの削除(sd40) → 21〜25: sd40(イベントの削除)を再利用し、削除できたら通報を対応済みにする。
   // 開いた時点で主催者が消していたイベントは消さず、「イベントは削除済み」として対応済みにする(product-specs/通報.md)
   async function handleDeleteEvent() {
     if (!detail || detail.target.kind !== "event") return;
     const alreadyDeleted = detail.target.is_deleted && !deletedByAdmin;
+    if (!detail.target.is_deleted) {
+      const confirmed = window.confirm(
+        `イベント「${detail.target.event_title}」を削除しますか？\n参加者には中止のお知らせが届きます。元に戻せません。`,
+      );
+      if (!confirmed) return;
+    }
     setBusyAction("delete-event");
     setActionError(null);
     setNotice(null);
+    let deletingEvent = false;
     try {
       if (!detail.target.is_deleted) {
+        deletingEvent = true;
         await deleteEventByAdmin(detail.target.event_id);
+        deletingEvent = false;
         setDeletedByAdminReportId(reportId);
         setDetail((prev) =>
           prev && prev.target.kind === "event"
@@ -154,7 +164,15 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
           : "イベントを削除し、通報を対応済みにしました。",
       );
     } catch (e: unknown) {
-      handleActionError(e, "イベントの削除または対応済み更新に失敗しました。");
+      if (deletingEvent) {
+        handleActionError(
+          e,
+          "時間をおいて再度お試しください。",
+          "イベントを削除できませんでした: ",
+        );
+      } else {
+        handleActionError(e, "通報の対応済み更新に失敗しました。");
+      }
     } finally {
       setBusyAction(null);
     }

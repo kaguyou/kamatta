@@ -35,6 +35,14 @@ const sampleEventDetail = {
 };
 
 describe("AdminEventsPage (sd36)", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("イベント一覧・通報バッジ・詳細表示と、sd40 による削除が動く", async () => {
     const calls: string[] = [];
     vi.stubGlobal(
@@ -122,7 +130,9 @@ describe("AdminEventsPage (sd36)", () => {
     expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "削除" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("見つからない");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 見つからない",
+    );
     await waitFor(() => expect(listCalls).toBe(2));
   });
 
@@ -144,13 +154,68 @@ describe("AdminEventsPage (sd36)", () => {
     expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "削除" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("削除に失敗しました");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 削除に失敗しました",
+    );
     expect(screen.getByText("12月LT大会")).toBeInTheDocument();
     expect(listCalls).toBe(1);
+  });
+
+  it("削除確認でキャンセルすると DELETE を送らない", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        return new Response(JSON.stringify({ events: [sampleEventListItem] }));
+      }),
+    );
+
+    render(<AdminEventsPage />);
+    expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "削除" }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0]).toContain("12月LT大会");
+    expect(confirmSpy.mock.calls[0][0]).toContain("中止のお知らせ");
+    expect(confirmSpy.mock.calls[0][0]).toContain("元に戻せません");
+    expect(calls.some((c) => c.startsWith("DELETE "))).toBe(false);
+    expect(screen.getByText("12月LT大会")).toBeInTheDocument();
+  });
+
+  it("削除中に 401 が返ったら onUnauthorized を呼ぶ", async () => {
+    const onUnauthorized = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "認証が必要です" }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ events: [sampleEventListItem] }));
+      }),
+    );
+
+    render(<AdminEventsPage onUnauthorized={onUnauthorized} />);
+    expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "削除" }));
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
 describe("AdminEventCalendarPage (sd38)", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   const calendarEvents = [
     {
       event_id: 100,
@@ -310,7 +375,9 @@ describe("AdminEventCalendarPage (sd38)", () => {
     fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
     fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("見つからない");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 見つからない",
+    );
     await waitFor(() => expect(calendarCalls).toBe(2));
   });
 
@@ -334,8 +401,66 @@ describe("AdminEventCalendarPage (sd38)", () => {
     fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
     fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("サーバーエラー");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: サーバーエラー",
+    );
     expect(screen.getAllByText("通報イベント").length).toBeGreaterThanOrEqual(1);
     expect(calendarCalls).toBe(1);
+  });
+
+  it("削除確認でキャンセルすると DELETE を送らない", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        return new Response(JSON.stringify({ year: 2026, month: 12, events: calendarEvents }));
+      }),
+    );
+
+    render(<AdminEventCalendarPage initialYear={2026} initialMonth={12} />);
+    expect(await screen.findByText("通報イベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0]).toContain("通報イベント");
+    expect(confirmSpy.mock.calls[0][0]).toContain("中止のお知らせ");
+    expect(confirmSpy.mock.calls[0][0]).toContain("元に戻せません");
+    expect(calls.some((c) => c.startsWith("DELETE "))).toBe(false);
+    expect(screen.getAllByText("通報イベント").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("削除中に 401 が返ったら onUnauthorized を呼ぶ", async () => {
+    const onUnauthorized = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "認証が必要です" }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ year: 2026, month: 12, events: calendarEvents }));
+      }),
+    );
+
+    render(
+      <AdminEventCalendarPage
+        initialYear={2026}
+        initialMonth={12}
+        onUnauthorized={onUnauthorized}
+      />,
+    );
+    expect(await screen.findByText("通報イベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
+
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
