@@ -2646,7 +2646,7 @@ async fn pg_user_schedules_の作成更新削除と期間境界と終日予定�
     let now = Utc.with_ymd_and_hms(2026, 12, 17, 1, 0, 0).single().expect("valid");
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
          VALUES ('cal-u1', 'a024c1001@g.neec.ac.jp', 1),
                 ('cal-u2', 'a024c1002@g.neec.ac.jp', 1)",
     )
@@ -2655,7 +2655,7 @@ async fn pg_user_schedules_の作成更新削除と期間境界と終日予定�
     .expect("insert accounts");
     let (u1,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('cal-u1', 1, 1, 'a024c1001', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'cal-u1'), 1, 1, 'a024c1001', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2663,7 +2663,7 @@ async fn pg_user_schedules_の作成更新削除と期間境界と終日予定�
     .expect("u1");
     let (u2,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('cal-u2', 1, 1, 'a024c1002', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'cal-u2'), 1, 1, 'a024c1002', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2786,7 +2786,7 @@ async fn pg_user_schedules_は操作ログの記録に失敗したら予定の�
     reset_calendar_tables(&pool).await;
     let now = Utc.with_ymd_and_hms(2026, 12, 17, 1, 0, 0).single().expect("valid");
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
          VALUES ('cal-tx', 'a024c1101@g.neec.ac.jp', 1)",
     )
     .execute(&pool)
@@ -2794,7 +2794,7 @@ async fn pg_user_schedules_は操作ログの記録に失敗したら予定の�
     .expect("account");
     let (uid,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('cal-tx', 1, 1, 'a024c1101', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'cal-tx'), 1, 1, 'a024c1101', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2892,7 +2892,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
 
     // ユーザー 4 名: 主催者(dept_b)・学生A(dept_a)・学生B(dept_b)・教職員(user_type=2, dept NULL)
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
          VALUES ('ev-org', 'a024c2001@g.neec.ac.jp', 1),
                 ('ev-sa',  'a024c2002@g.neec.ac.jp', 1),
                 ('ev-sb',  'a024c2003@g.neec.ac.jp', 1),
@@ -2903,7 +2903,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .expect("accounts");
     let (u_org,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ev-org', 1, 1, 'a024c2001', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-org'), 1, 1, 'a024c2001', true, $1) RETURNING user_id",
     )
     .bind(jst_today_end)
     .fetch_one(&pool)
@@ -2911,7 +2911,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .expect("org");
     let (u_a,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ev-sa', 1, 1, 'a024c2002', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-sa'), 1, 1, 'a024c2002', true, $1) RETURNING user_id",
     )
     .bind(jst_today_end)
     .fetch_one(&pool)
@@ -2919,7 +2919,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .expect("sa");
     let (u_b,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ev-sb', 1, 1, 'a024c2003', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-sb'), 1, 1, 'a024c2003', true, $1) RETURNING user_id",
     )
     .bind(jst_today_end)
     .fetch_one(&pool)
@@ -2927,7 +2927,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .expect("sb");
     let (u_staff,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ev-stf', 1, 2, NULL, true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-stf'), 1, 2, NULL, true, $1) RETURNING user_id",
     )
     .bind(jst_today_end)
     .fetch_one(&pool)
@@ -3125,7 +3125,7 @@ async fn カレンダーのエンドポイントが実dbで作成更新削除と
     let now = Utc.with_ymd_and_hms(2026, 12, 17, 2, 0, 0).single().expect("t");
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
          VALUES ('cal-e2e', 'a024c3001@g.neec.ac.jp', 1)",
     )
     .execute(&pool)
@@ -3133,7 +3133,7 @@ async fn カレンダーのエンドポイントが実dbで作成更新削除と
     .expect("acc");
     let (uid,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('cal-e2e', 1, 1, 'a024c3001', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'cal-e2e'), 1, 1, 'a024c3001', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
