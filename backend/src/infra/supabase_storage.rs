@@ -256,16 +256,26 @@ impl SupabaseMediaStorage {
         let mut reasons: Vec<Option<String>> = vec![None; paths.len()];
         for entry in entries {
             // 順番は保証されていないので `path` だけで対応づける(`path` の無い応答は使わない。
-            // 別のファイルの URL を付けるより、その添付を外す方がよい)
-            let Some(slot) = entry.path.as_deref().and_then(|p| paths.iter().position(|q| *q == p))
-            else {
+            // 別のファイルの URL を付けるより、その添付を外す方がよい)。同じパスが 1 ページに
+            // 2 回あっても(別の投稿が同じファイルを指す)、一致した位置を全部埋める
+            let Some(p) = entry.path.as_deref() else {
                 continue;
             };
+            let slots: Vec<usize> =
+                paths.iter().enumerate().filter(|(_, q)| **q == p).map(|(i, _)| i).collect();
             match entry.signed_url {
                 Some(url) if entry.error.is_none() => {
-                    out[slot] = Some(self.resolve_storage_url(&url))
+                    let resolved = self.resolve_storage_url(&url);
+                    for i in slots {
+                        out[i] = Some(resolved.clone());
+                    }
                 }
-                _ => reasons[slot] = entry.error.or_else(|| Some("signedURL が無い".into())),
+                _ => {
+                    let reason = entry.error.or_else(|| Some("signedURL が無い".into()));
+                    for i in slots {
+                        reasons[i] = reason.clone();
+                    }
+                }
             }
         }
         for (i, path) in paths.iter().enumerate() {
@@ -357,6 +367,23 @@ mod tests {
                 Some("https://proj.supabase.co/storage/v1/object/sign/kamatta-media/posts/1/c.jpg?token=t3".into()),
             ]
         );
+    }
+
+    #[test]
+    fn 同じパスが一括署名に2回あっても両方の位置に署名付きのアドレスを付ける() {
+        // 別の投稿が同じファイルを指していても、手元のディスクの代わりと同じく両方に付ける
+        let s = storage();
+        let entries: Vec<BatchSignedEntry> = serde_json::from_str(
+            r#"[
+              {"error": null, "path": "posts/1/a.jpg", "signedURL": "/object/sign/kamatta-media/posts/1/a.jpg?token=t1"}
+            ]"#,
+        )
+        .expect("json");
+        let out =
+            s.match_batch_entries(&["posts/1/a.jpg", "posts/2/b.jpg", "posts/1/a.jpg"], entries);
+        let url =
+            "https://proj.supabase.co/storage/v1/object/sign/kamatta-media/posts/1/a.jpg?token=t1";
+        assert_eq!(out, vec![Some(url.into()), None, Some(url.into())]);
     }
 
     #[test]
