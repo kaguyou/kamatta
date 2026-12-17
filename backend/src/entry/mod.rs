@@ -4,8 +4,8 @@ mod error;
 mod routes;
 pub mod state;
 
-pub use routes::{app_router, router, router_with_deps};
-pub use state::AppState;
+pub use routes::{app_router, posts_router, router, router_with_deps};
+pub use state::{AppState, DevMediaStorage};
 
 use std::sync::Arc;
 
@@ -21,13 +21,23 @@ use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::campus_map::CampusMapDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
+use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
 use crate::domain::auth::IdTokenVerifier;
 use crate::domain::clock::Clock;
+use crate::domain::media::MediaStorage;
 use crate::infra;
 
 const DEFAULT_ALLOWED_HD: &str = "g.neec.ac.jp";
+const DEFAULT_SUPABASE_BUCKET: &str = "kamatta-media";
+
+/// 写真・動画ストレージの設定(ADR-0016・ADR-0069)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorageConfig {
+    Supabase { url: String, service_role_key: String, bucket: String },
+    LocalDisk,
+}
 
 /// 起動時に環境変数から 1 回だけ読む設定(`.env.example` が一覧)。
 #[derive(Debug, Clone)]
@@ -38,6 +48,8 @@ pub struct Config {
     pub allowed_hd: String,
     /// 開発用の ID トークン(`dev:<sub>:<email>`)を受け付けるか(ADR-0060)
     pub dev_auth: bool,
+    /// 写真・動画の保存先設定(ADR-0069)
+    pub storage: StorageConfig,
 }
 
 impl Config {
@@ -57,11 +69,65 @@ impl Config {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| DEFAULT_ALLOWED_HD.to_string());
+        let k_service = std::env::var("K_SERVICE").ok();
         let dev_auth = dev_auth_enabled(
             std::env::var("KAMATTA_DEV_AUTH").ok().as_deref(),
-            std::env::var("K_SERVICE").ok().as_deref(),
+            k_service.as_deref(),
         )?;
-        Ok(Self { port, database_url, google_client_ids, allowed_hd, dev_auth })
+        let storage = resolve_storage_config(
+            std::env::var("SUPABASE_URL").ok().as_deref(),
+            std::env::var("SUPABASE_SERVICE_ROLE_KEY").ok().as_deref(),
+            std::env::var("SUPABASE_BUCKET").ok().as_deref(),
+            dev_auth,
+            k_service.as_deref(),
+        )?;
+        Ok(Self { port, database_url, google_client_ids, allowed_hd, dev_auth, storage })
+    }
+}
+
+/// 写真・動画ストレージ設定を解決する(ADR-0069)。
+/// Supabase 未設定時にローカル保存を許すのは `KAMATTA_DEV_AUTH=1` かつ Cloud Run(`K_SERVICE`)でないときだけ。
+fn resolve_storage_config(
+    supabase_url: Option<&str>,
+    service_role_key: Option<&str>,
+    bucket: Option<&str>,
+    dev_auth: bool,
+    k_service: Option<&str>,
+) -> Result<StorageConfig, String> {
+    let url = supabase_url.map(str::trim).filter(|s| !s.is_empty());
+    let key = service_role_key.map(str::trim).filter(|s| !s.is_empty());
+    let bucket_name = bucket
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_SUPABASE_BUCKET)
+        .to_string();
+
+    match (url, key) {
+        (Some(u), Some(k)) => Ok(StorageConfig::Supabase {
+            url: u.to_string(),
+            service_role_key: k.to_string(),
+            bucket: bucket_name,
+        }),
+        (Some(_), None) | (None, Some(_)) => {
+            Err("SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY は両方設定する必要がある(ADR-0069)"
+                .to_string())
+        }
+        (None, None) => {
+            if k_service.is_some_and(|v| !v.is_empty()) {
+                return Err(
+                    "Cloud Run では SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が必須(ADR-0069)"
+                        .to_string(),
+                );
+            }
+            if dev_auth {
+                Ok(StorageConfig::LocalDisk)
+            } else {
+                Err(
+                    "SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が未設定(ローカル開発は KAMATTA_DEV_AUTH=1 が必要: ADR-0069)"
+                        .to_string(),
+                )
+            }
+        }
     }
 }
 
@@ -107,18 +173,43 @@ pub fn build_auth_deps(
     }
 }
 
-/// DB 接続プールと本番用の暗号・時刻実装からルータ全体の `AppState` を組み立てる。
+/// DB 接続プールと本番用の暗号・時刻実装からルータ全体の `AppState` を組み立てる(統合テスト用の既定ローカルストレージ付き)。
 pub fn build_app_state(
     pool: PgPool,
     verifier: Arc<dyn IdTokenVerifier>,
     clock: Arc<dyn Clock>,
     allowed_hd: &str,
 ) -> AppState {
+    let local_storage = Arc::new(infra::local_storage::LocalDiskMediaStorage::new(
+        infra::local_storage::LocalDiskMediaStorage::default_temp_dir(),
+        Arc::new(infra::crypto::CsprngTokenGenerator),
+        clock.clone(),
+    ));
+    let media_storage: Arc<dyn MediaStorage> = local_storage.clone();
+    build_app_state_with_storage(
+        pool,
+        verifier,
+        clock,
+        allowed_hd,
+        media_storage,
+        DevMediaStorage(Some(local_storage)),
+    )
+}
+
+/// ストレージ実装を明示指定してルータ全体の `AppState` を組み立てる(ADR-0069)。
+pub fn build_app_state_with_storage(
+    pool: PgPool,
+    verifier: Arc<dyn IdTokenVerifier>,
+    clock: Arc<dyn Clock>,
+    allowed_hd: &str,
+    media_storage: Arc<dyn MediaStorage>,
+    dev_media_storage: DevMediaStorage,
+) -> AppState {
     let google_accounts =
         Arc::new(infra::pg_google_accounts::PgGoogleAccountRepo::new(pool.clone()));
     let users = Arc::new(infra::pg_users::PgUserRepo::new(pool.clone()));
     let admins = Arc::new(infra::pg_admins::PgAdminRepo::new(pool.clone()));
-    let departments = Arc::new(infra::pg_departments::PgDepartmentRepo::new());
+    let departments = Arc::new(infra::pg_departments::PgDepartmentRepo::new(pool.clone()));
     let profiles = Arc::new(infra::pg_profiles::PgProfileRepo::new(pool.clone()));
     let account_lifecycle =
         Arc::new(infra::pg_account_lifecycle::PgAccountLifecycleRepo::new(pool.clone()));
@@ -133,6 +224,7 @@ pub fn build_app_state(
         Arc::new(infra::pg_admin_operation_logs::PgAdminOperationLogRepo::new(pool.clone()));
     let permission_requests =
         Arc::new(infra::pg_permission_requests::PgPermissionRequestRepo::new(pool.clone()));
+    let pg_posts = Arc::new(infra::pg_posts::PgPostRepo::new(pool.clone()));
     let facilities = Arc::new(infra::pg_facilities::PgFacilityRepo::new(pool.clone()));
     let congestion = Arc::new(infra::pg_facilities::PgCongestionStatusRepo::new(pool.clone()));
     let facility_use_plans =
@@ -157,7 +249,7 @@ pub fn build_app_state(
         verifier: verifier.clone(),
         google_accounts: google_accounts.clone(),
         users: users.clone(),
-        departments,
+        departments: departments.clone(),
         account_lifecycle: account_lifecycle.clone(),
         auto_login_tokens: auto_login_tokens.clone(),
         user_operation_logs: user_operation_logs.clone(),
@@ -184,7 +276,7 @@ pub fn build_app_state(
         auto_login_tokens: auto_login_tokens.clone(),
         admin_operation_logs: admin_operation_logs.clone(),
         clock: clock.clone(),
-        token_generator,
+        token_generator: token_generator.clone(),
         token_hasher: token_hasher.clone(),
         allowed_hd: allowed_hd.to_string(),
     };
@@ -211,6 +303,18 @@ pub fn build_app_state(
         auto_login_tokens,
         admin_operation_logs: admin_operation_logs.clone(),
         token_hasher,
+        clock: clock.clone(),
+    };
+    let posts = PostsDeps {
+        posts: pg_posts.clone(),
+        departments,
+        follows: pg_posts.clone(),
+        direct_messages: pg_posts.clone(),
+        notifications: pg_posts,
+        media_storage,
+        token_generator,
+        user_operation_logs: user_operation_logs.clone(),
+        admin_operation_logs: admin_operation_logs.clone(),
         clock: clock.clone(),
     };
     let campus_map = CampusMapDeps {
@@ -245,6 +349,8 @@ pub fn build_app_state(
         admin_suspended_users,
         admin_permission_requests,
         admin_profile,
+        posts,
+        dev_media_storage,
         campus_map,
         facility_posts,
         admin_facilities,
@@ -273,7 +379,39 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             clock.clone(),
         )?)
     };
-    let state = build_app_state(pool, verifier, clock, &config.allowed_hd);
+    let (media_storage, dev_media_storage): (Arc<dyn MediaStorage>, DevMediaStorage) = match &config
+        .storage
+    {
+        StorageConfig::Supabase { url, service_role_key, bucket } => (
+            Arc::new(infra::supabase_storage::SupabaseMediaStorage::new(
+                url.clone(),
+                service_role_key.clone(),
+                bucket.clone(),
+            )?),
+            DevMediaStorage(None),
+        ),
+        StorageConfig::LocalDisk => {
+            let dir = infra::local_storage::LocalDiskMediaStorage::default_temp_dir();
+            tracing::warn!(
+                dir = %dir.display(),
+                "Supabase 未設定かつ KAMATTA_DEV_AUTH=1 のためローカルディスクストレージを使う(ADR-0069)"
+            );
+            let local = Arc::new(infra::local_storage::LocalDiskMediaStorage::new(
+                dir,
+                Arc::new(infra::crypto::CsprngTokenGenerator),
+                clock.clone(),
+            ));
+            (local.clone(), DevMediaStorage(Some(local)))
+        }
+    };
+    let state = build_app_state_with_storage(
+        pool,
+        verifier,
+        clock,
+        &config.allowed_hd,
+        media_storage,
+        dev_media_storage,
+    );
     // 開発用のログインが有効なら、同じネットワークの他人がなりすませないよう自分の機械からだけ受ける
     // (エミュレータからは 10.0.2.2 で届く。ADR-0060)
     let host = if config.dev_auth { "127.0.0.1" } else { "0.0.0.0" };
@@ -318,5 +456,38 @@ mod tests {
         // 1・0・空 以外は黙って無効にせず、起動を止める
         assert!(dev_auth_enabled(Some("true"), None).is_err());
         assert!(dev_auth_enabled(Some("yes"), None).is_err());
+    }
+
+    #[test]
+    fn ストレージ設定はcloud_runでsupabase未設定なら起動を止め開発時のみローカル保存を許す() {
+        // Supabase 両方あり → Supabase
+        assert_eq!(
+            resolve_storage_config(
+                Some("https://p.supabase.co"),
+                Some("key"),
+                None,
+                false,
+                Some("kamatta-backend"),
+            ),
+            Ok(StorageConfig::Supabase {
+                url: "https://p.supabase.co".into(),
+                service_role_key: "key".into(),
+                bucket: "kamatta-media".into(),
+            })
+        );
+        // 片方だけ → エラー
+        assert!(
+            resolve_storage_config(Some("https://p.supabase.co"), None, None, true, None).is_err()
+        );
+        assert!(resolve_storage_config(None, Some("key"), None, true, None).is_err());
+        // Cloud Run で未設定 → エラー
+        assert!(resolve_storage_config(None, None, None, false, Some("kamatta-backend")).is_err());
+        // 本番相当(dev_auth=false)で未設定 → エラー
+        assert!(resolve_storage_config(None, None, None, false, None).is_err());
+        // ローカル開発(dev_auth=true かつ非 Cloud Run)で未設定 → LocalDisk
+        assert_eq!(
+            resolve_storage_config(None, None, None, true, None),
+            Ok(StorageConfig::LocalDisk)
+        );
     }
 }

@@ -41,6 +41,8 @@ actual fun createTokenStorage(context: PlatformContext): TokenStorage = IosKeych
 actual fun createGoogleSignInProvider(context: PlatformContext): GoogleSignInProvider =
     IosGoogleSignInProvider()
 
+actual fun createMediaPicker(context: PlatformContext): MediaPicker = IosMediaPicker()
+
 /**
  * iOS Keychain(`platform.Security`)に自動ログイントークンを保存する(ADR-0061)。
  */
@@ -126,4 +128,13 @@ private class IosKeychainTokenStorage : TokenStorage {
 private class IosGoogleSignInProvider : GoogleSignInProvider {
     override suspend fun signIn(): GoogleSignInResult =
         GoogleSignInResult.Error("未対応")
+}
+
+/** iOS の写真・動画ピッカーは未対応(スタブ)。 */
+private class IosMediaPicker : MediaPicker {
+    override suspend fun pickPhotos(maxCount: Int): MediaPickResult =
+        MediaPickResult.Error("未対応")
+
+    override suspend fun pickVideo(): MediaPickResult =
+        MediaPickResult.Error("未対応")
 }

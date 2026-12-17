@@ -15,6 +15,12 @@
 | 6 | アカウント削除 | sd23 | アカウント論理削除時に記録(sd23-105) |
 | 7 | 混雑状況の選択 | sd13 | 共有施設の混雑状況を選択・上書きしたときに記録(sd13-21、`operation_detail = "facility_id=<ID>,level=<1..3>"`) |
 | 8 | 施設利用予定の投稿 | sd14 | 施設利用予定を登録したときに記録(sd14-22、`operation_detail = "use_plan_id=<ID>,facility_id=<ID>"`) |
+| 9 | 投稿の作成 | sd04 | 投稿の公開(新規作成・下書き公開)時に記録(sd04-47、`operation_detail = "post_id=<ID>"`) |
+| 10 | コメントの作成 | sd05 | 投稿へのコメント作成時に記録(sd05-19、`operation_detail = "post_id=<ID>,reply_to_id=<親ID>"`) |
+| 11 | 投稿のいいね・取り消し | sd39 | 投稿・コメントへのいいね/取り消し時に記録(sd39-14、`operation_detail = "like:post_id=<ID>"` / `"unlike:post_id=<ID>"`) |
+| 12 | 投稿の共有・取り消し | sd39 | 投稿・コメントの共有/取り消し時に記録(sd39-31、`operation_detail = "share:post_id=<ID>"` / `"unshare:post_id=<ID>"`) |
+| 13 | アンケートへの投票 | sd39 | アンケート投票の登録成功時に記録(sd39-40、`operation_detail = "post_id=<ID>,sort_order=<順>"`) |
+| 14 | 投稿の削除 | sd41 | 本人による投稿・コメントの論理削除時に記録(sd41-20、`operation_detail = "post_id=<ID>"`) |
 
 以降の番号(新規登録・投稿作成・コメント・通報など)は、各画面を実装するときに追記する。
 

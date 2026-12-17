@@ -28,6 +28,18 @@ pub enum UserOperation {
     SelectCongestion = 7,
     /// 8: 施設利用予定の投稿(sd14-22)
     CreateFacilityUsePlan = 8,
+    /// 9: 投稿の作成(sd04-47)
+    CreatePost = 9,
+    /// 10: コメントの作成(sd05-19)
+    CreateComment = 10,
+    /// 11: 投稿のいいね・取り消し(sd39-14)
+    TogglePostLike = 11,
+    /// 12: 投稿の共有・取り消し(sd39-31)
+    TogglePostShare = 12,
+    /// 13: アンケートへの投票(sd39-40)
+    VotePoll = 13,
+    /// 14: 投稿の削除(sd41-20)
+    DeletePost = 14,
 }
 
 impl UserOperation {
@@ -46,6 +58,12 @@ impl UserOperation {
             6 => "アカウント削除",
             7 => "混雑状況の選択",
             8 => "施設利用予定の投稿",
+            9 => "投稿の作成",
+            10 => "コメントの作成",
+            11 => "投稿のいいね・取り消し",
+            12 => "投稿の共有・取り消し",
+            13 => "アンケートへの投票",
+            14 => "投稿の削除",
             _ => "その他",
         }
     }
@@ -98,6 +116,12 @@ mod tests {
         assert_eq!(UserOperation::DeleteAccount.code(), 6);
         assert_eq!(UserOperation::SelectCongestion.code(), 7);
         assert_eq!(UserOperation::CreateFacilityUsePlan.code(), 8);
+        assert_eq!(UserOperation::CreatePost.code(), 9);
+        assert_eq!(UserOperation::CreateComment.code(), 10);
+        assert_eq!(UserOperation::TogglePostLike.code(), 11);
+        assert_eq!(UserOperation::TogglePostShare.code(), 12);
+        assert_eq!(UserOperation::VotePoll.code(), 13);
+        assert_eq!(UserOperation::DeletePost.code(), 14);
 
         assert_eq!(UserOperation::label_for(1), "ログイン");
         assert_eq!(UserOperation::label_for(2), "自動ログイン");
@@ -107,6 +131,12 @@ mod tests {
         assert_eq!(UserOperation::label_for(6), "アカウント削除");
         assert_eq!(UserOperation::label_for(7), "混雑状況の選択");
         assert_eq!(UserOperation::label_for(8), "施設利用予定の投稿");
+        assert_eq!(UserOperation::label_for(9), "投稿の作成");
+        assert_eq!(UserOperation::label_for(10), "コメントの作成");
+        assert_eq!(UserOperation::label_for(11), "投稿のいいね・取り消し");
+        assert_eq!(UserOperation::label_for(12), "投稿の共有・取り消し");
+        assert_eq!(UserOperation::label_for(13), "アンケートへの投票");
+        assert_eq!(UserOperation::label_for(14), "投稿の削除");
         assert_eq!(UserOperation::label_for(99), "その他");
     }
 }

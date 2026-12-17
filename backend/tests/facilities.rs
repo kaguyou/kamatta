@@ -1,4 +1,6 @@
 //! 入口から通す施設・学内マップ関連(sd13・sd14・sd37)の全エンドポイント統合テスト。
+mod common;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -819,7 +821,7 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             auto_login_tokens: repos.clone(),
             admin_operation_logs: repos.clone(),
             clock: clock.clone(),
-            token_generator: token_gen,
+            token_generator: token_gen.clone(),
             token_hasher: hasher.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
         },
@@ -868,9 +870,17 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             facilities: repos.clone(),
             congestion: repos.clone(),
             use_plans: repos.clone(),
-            admin_operation_logs: repos,
-            clock,
+            admin_operation_logs: repos.clone(),
+            clock: clock.clone(),
         },
+        posts: common::noop_posts_deps(
+            repos.clone(),
+            token_gen.clone(),
+            repos.clone(),
+            repos.clone(),
+            clock.clone(),
+        ),
+        dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
     };
     (app_router(state), store, user_token, admin_token)
 }

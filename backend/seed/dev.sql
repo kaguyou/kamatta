@@ -31,6 +31,17 @@ SELECT u.user_id, '停止テスト学生'
    AND u.generation = 1
 ON CONFLICT (user_id) DO NOTHING;
 
+-- 公開先選択(sd04)・絞り込み(sd10)の動作確認用サンプル学科
+INSERT INTO departments (college, department_name)
+VALUES
+    ('ITカレッジ', 'ITスペシャリスト科'),
+    ('ITカレッジ', 'AIシステム科'),
+    ('ITカレッジ', '情報処理科'),
+    ('デザインカレッジ', 'グラフィックデザイン科'),
+    ('クリエイターズカレッジ', 'ゲームクリエイター科'),
+    ('テクノロジーカレッジ', '電子・電気科')
+ON CONFLICT (college, department_name) DO NOTHING;
+
 -- 施設・学内マップ(sd13・sd14・sd37)の開発用サンプルデータ(本番の施設マスタは Issue #84 で未決)
 INSERT INTO buildings (building_name, map_position)
 VALUES

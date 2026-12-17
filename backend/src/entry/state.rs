@@ -1,5 +1,7 @@
 //! ルータ全体の状態。機能ごとの依存(`app::<機能>::<機能>Deps`)をフィールドに足し、
 //! `FromRef` でハンドラ・extractor が必要な分だけ取り出す。機能を足すときは、ここに 1 フィールドと 1 つの `FromRef` を足す。
+use std::sync::Arc;
+
 use axum::extract::FromRef;
 
 use crate::app::admin_accounts::AdminAccountsDeps;
@@ -12,8 +14,14 @@ use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::campus_map::CampusMapDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
+use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
+use crate::infra::local_storage::LocalDiskMediaStorage;
+
+/// ローカル開発時(`KAMATTA_DEV_AUTH=1` かつ Supabase 未設定)だけ有効になるメディア保存先(ADR-0069)。
+#[derive(Clone, Default)]
+pub struct DevMediaStorage(pub Option<Arc<LocalDiskMediaStorage>>);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -35,6 +43,10 @@ pub struct AppState {
     pub admin_permission_requests: AdminPermissionRequestsDeps,
     /// 管理者プロフィール・編集・ログアウト(sd34・sd35)
     pub admin_profile: AdminProfileDeps,
+    /// 投稿機能(sd03・sd04・sd05・sd10・sd39・sd41)
+    pub posts: PostsDeps,
+    /// 開発専用ローカルメディア保存先(本番では常に None: ADR-0069)
+    pub dev_media_storage: DevMediaStorage,
     /// 学内マップ(sd13)
     pub campus_map: CampusMapDeps,
     /// 施設の投稿(sd14)
@@ -94,6 +106,18 @@ impl FromRef<AppState> for AdminPermissionRequestsDeps {
 impl FromRef<AppState> for AdminProfileDeps {
     fn from_ref(state: &AppState) -> Self {
         state.admin_profile.clone()
+    }
+}
+
+impl FromRef<AppState> for PostsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.posts.clone()
+    }
+}
+
+impl FromRef<AppState> for DevMediaStorage {
+    fn from_ref(state: &AppState) -> Self {
+        state.dev_media_storage.clone()
     }
 }
 

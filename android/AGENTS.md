@@ -10,12 +10,12 @@
 ## 中身
 | ファイル/フォルダ | 役割 |
 |---|---|
-| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / ホーム(マップタブ sd13) / sd14 施設の投稿 / sd23 設定) |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd13 `CampusMap*`・sd14 `FacilityPost*`・sd23 `Settings*`) |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`FacilityApi.kt`・`FacilityModels.kt`、`HttpClientFactory.kt` |
-| `shared/src/commonMain/kotlin/jp/kamatta/app/platform/` | OS 固有機能の `expect` 宣言(`TokenStorage`・`GoogleSignInProvider`・`PlatformContext`、ADR-0061) |
-| `shared/src/androidMain/kotlin/jp/kamatta/app/` | Android 固有の `actual` 実装(OkHttp エンジン、Keystore AES-GCM トークン保存、Credential Manager による Google ログイン) |
-| `shared/src/iosMain/kotlin/jp/kamatta/app/` | iOS 固有の `actual` 実装(Darwin エンジン、Keychain トークン保存、Google ログイン未対応フック、`MainViewController.kt` で Info.plist の `KamattaApiUrl` を読む) |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/App.kt` | 共有 UI の起点と画面遷移(起動時の `/auth/session` 確認 → sd01 ログイン / sd02 新規登録 / ホーム(sd03 タイムライン) / sd04 投稿作成 / sd05 投稿詳細 / sd10 絞り込み / sd23 設定)。ホームのマップタブ(sd13)/ sd14 施設の投稿 |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/ui/` | 共有の画面・Presenter・テーマ(`Theme.kt`・`SessionPresenter.kt`・sd01 `Login*`・sd02 `Register*`・`HomePlaceholderScreen.kt`・sd03 `Timeline*`・sd04 `PostComposer*`・sd05 `PostDetail*`・sd10 `Filter*`・sd39/41 `PostCard.kt`・sd23 `Settings*`)・sd13 `CampusMap*`・sd14 `FacilityPost*` |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/data/` | API 呼び出し(Ktor + kotlinx.serialization)。`HealthApi.kt`、`AccountApi.kt`・`AccountModels.kt`、`PostApi.kt`・`PostModels.kt`、`HttpClientFactory.kt`・`FacilityApi.kt`・`FacilityModels.kt` |
+| `shared/src/commonMain/kotlin/jp/kamatta/app/platform/` | OS 固有機能の `expect` 宣言(`TokenStorage`・`GoogleSignInProvider`・`MediaPicker`・`PlatformContext`、ADR-0061) |
+| `shared/src/androidMain/kotlin/jp/kamatta/app/` | Android 固有の `actual` 実装(OkHttp エンジン、Keystore AES-GCM トークン保存、Credential Manager による Google ログイン、Photo Picker による写真・動画選択) |
+| `shared/src/iosMain/kotlin/jp/kamatta/app/` | iOS 固有の `actual` 実装(Darwin エンジン、Keychain トークン保存、Google ログイン・メディアピッカー未対応スタブ、`MainViewController.kt` で Info.plist の `KamattaApiUrl` を読む) |
 | `shared/src/commonTest/kotlin/jp/kamatta/app/` | 共通単体テスト(`kotlin.test` + `kotlinx-coroutines-test`。JSON の読み書き、各 Presenter の全分岐) |
 | `androidApp/` | Android アプリの器(`MainActivity` が `App(BuildConfig.API_BASE_URL, PlatformContext, BuildConfig.DEBUG)` を呼ぶ)。URL は既定 `http://10.0.2.2:8080`(`-PkamattaApiUrl=`)、Google クライアント ID は `-PkamattaGoogleClientId=` |
 | `iosApp/` | 最小の Xcode プロジェクト(SwiftUI の `ContentView` が `MainViewController(isDebug:)` を表示。`Info.plist` の `KamattaApiUrl` はビルド設定 `KAMATTA_API_URL` 既定 `http://localhost:8080`) |
@@ -34,4 +34,4 @@
 
 ## 過去の失敗(android だけのもの。書き方は AGENTS.md §9)
 - API が UTC(Z)で返す日時を、画面で文字列を切り出して表示し、テストの値は +09:00 で書いていた(2026-12-17 #147)→ 日時は JST に直す共通の関数(`util/JstDate.kt`)を通して表示する。テストの JSON は backend が実際に返す形で作る
-- ログイン中だけ使う Presenter を App 直下で remember し、401・ログアウトの後も状態が残った(2026-12-17 #147)→ 画面をまたいで持つ Presenter は、ログイン時・ログアウト時に reset する
+- ログイン中だけ使う Presenter を App 直下で remember し、401・ログアウトの後も状態が残った(2026-12-17 #147、2026-12-17 #148 のタイムライン)→ 画面をまたいで持つ Presenter は、ログイン時・ログアウト時に reset する(機械では見られない。確かめ方: `App.kt` で `remember` している Presenter を並べ、どれもログイン・新規登録・ログアウトで `reset()` を呼んでいるかを見る)

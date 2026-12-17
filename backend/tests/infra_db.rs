@@ -1425,6 +1425,666 @@ async fn 本物のdbでユーザー側停止中の管理者がログインから
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
 
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 本物のdbで公開範囲の強制とコメント引き継ぎと共有とベル通知が仕様どおり動く() {
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+
+    // 学科 2 つ
+    let (dept_it,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('ITカレッジ', 'ITスペシャリスト科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept_it");
+    let (dept_des,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('デザインカレッジ', 'グラフィックデザイン科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept_des");
+
+    // ユーザー 5 人:
+    //  a: 学科 IT の学生(投稿者。学科 Design 限定で投稿する)
+    //  b: 学科 Design の学生(範囲内。bell ON + 通知 ON → 通知を受ける、共有・コメントする)
+    //  c: 学科 IT の学生(範囲外。b をフォローし a のベルも ON だが範囲外なのでどこにも出ない・通知も来ない)
+    //  d: 教職員(すべて見られる、bell ON だが種別 5 をオフにしているので通知は来ない)
+    //  e: 学科 Design の学生だが削除済み(bell ON でも通知は来ない)
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email)
+         VALUES ('ga-a', 'a024c0001@g.neec.ac.jp'),
+                ('ga-b', 'a024c0002@g.neec.ac.jp'),
+                ('ga-c', 'a024c0003@g.neec.ac.jp'),
+                ('ga-d', 'staff1@g.neec.ac.jp'),
+                ('ga-e', 'a024c0005@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+
+    let insert_user = |ga: &'static str, utype: i32, sn: Option<&'static str>, deleted: bool| {
+        let pool = pool.clone();
+        async move {
+            let deleted_at = deleted.then_some(now);
+            let (uid,): (i64,) = sqlx::query_as(
+                "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
+                 VALUES ($1, 1, $2, $3, true, $4, $5, $6) RETURNING user_id",
+            )
+            .bind(ga)
+            .bind(utype)
+            .bind(sn)
+            .bind(now)
+            .bind(deleted)
+            .bind(deleted_at)
+            .fetch_one(&pool)
+            .await
+            .expect("user");
+            uid
+        }
+    };
+    let ua = insert_user("ga-a", 1, Some("a024c0001"), false).await;
+    let ub = insert_user("ga-b", 1, Some("a024c0002"), false).await;
+    let uc = insert_user("ga-c", 1, Some("a024c0003"), false).await;
+    let ud = insert_user("ga-d", 2, None, false).await;
+    let ue = insert_user("ga-e", 1, Some("a024c0005"), true).await;
+
+    sqlx::query(
+        "INSERT INTO profiles (user_id, department_id, grade, display_name)
+         VALUES ($1, $6, 2, '学生A'), ($2, $7, 1, '学生B'), ($3, $6, 2, '学生C'), ($4, NULL, NULL, '教職員D'), ($5, $7, 1, '削除済E')",
+    )
+    .bind(ua)
+    .bind(ub)
+    .bind(uc)
+    .bind(ud)
+    .bind(ue)
+    .bind(dept_it)
+    .bind(dept_des)
+    .execute(&pool)
+    .await
+    .expect("profiles");
+
+    // c は b をフォロー。b・c・d・e は a のベルをオン。d は種別 5(新しい投稿)だけオフ
+    sqlx::query("INSERT INTO follows (followee_id, follower_id, followed_at) VALUES ($1, $2, $3)")
+        .bind(ub)
+        .bind(uc)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("follow");
+    sqlx::query(
+        "INSERT INTO user_notification_settings (target_user_id, setter_id, created_at)
+         VALUES ($1, $2, $6), ($1, $3, $6), ($1, $4, $6), ($1, $5, $6)",
+    )
+    .bind(ua)
+    .bind(ub)
+    .bind(uc)
+    .bind(ud)
+    .bind(ue)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("bell");
+    sqlx::query(
+        "INSERT INTO notification_type_settings (user_id, notification_kind) VALUES ($1, 5)",
+    )
+    .bind(ud)
+    .execute(&pool)
+    .await
+    .expect("disable kind 5");
+
+    // トークン発行
+    let token_repo = PgAutoLoginTokenRepo::new(pool.clone());
+    let hasher = Sha256TokenHasher;
+    let make_token = |ch: &str, uid: i64| {
+        let raw = ch.repeat(64);
+        let h = hasher.hash(&raw);
+        let tok = AutoLoginToken::issue(h, Principal::User(UserId(uid)), now);
+        (raw, tok)
+    };
+    let (tok_a, t_a) = make_token("a", ua);
+    let (tok_b, t_b) = make_token("b", ub);
+    let (tok_c, t_c) = make_token("c", uc);
+    let (tok_d, t_d) = make_token("d", ud);
+    for t in [t_a, t_b, t_c, t_d] {
+        token_repo.insert(&t).await.expect("insert tok");
+    }
+
+    let verifier = Arc::new(StubVerifier(IdentityClaims {
+        sub: "unused".into(),
+        email: "unused@g.neec.ac.jp".into(),
+        email_verified: true,
+        hd: Some("g.neec.ac.jp".into()),
+        name: None,
+    }));
+    let state = build_app_state(pool.clone(), verifier, Arc::new(FixedClock(now)), "g.neec.ac.jp");
+    let app = app_router(state);
+
+    let req_json = |app: axum::Router, m: Method, uri: String, tok: String, body: Option<Value>| async move {
+        let mut b = Request::builder()
+            .method(m)
+            .uri(&uri)
+            .header(header::AUTHORIZATION, format!("Bearer {tok}"));
+        let req = if let Some(v) = body {
+            b = b.header(header::CONTENT_TYPE, "application/json");
+            b.body(Body::from(v.to_string())).expect("req")
+        } else {
+            b.body(Body::empty()).expect("req")
+        };
+        let res = app.oneshot(req).await.expect("res");
+        let status = res.status();
+        let bytes = res.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+        (status, json)
+    };
+
+    // 1. 学生A(IT科)がデザイン科限定で投稿作成 → 本人(IT科)でも見られる
+    let (st, created) = req_json(
+        app.clone(),
+        Method::POST,
+        "/posts".into(),
+        tok_a.clone(),
+        Some(json!({
+            "body": "デザイン科の皆さんへ",
+            "visibility": "selected_departments",
+            "department_ids": [dept_des]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let post_id = created["post_id"].as_i64().expect("post_id");
+
+    // ベル通知(種別 5): 範囲内かつ利用中かつオンの学生B だけに届く(範囲外 C・種別5オフ D・削除済 E には作られない)
+    let bell_notifs: Vec<(i64, i32)> = sqlx::query_as(
+        "SELECT to_user_id, notification_kind FROM notifications WHERE post_id = $1 ORDER BY to_user_id",
+    )
+    .bind(post_id)
+    .fetch_all(&pool)
+    .await
+    .expect("notifs");
+    assert_eq!(bell_notifs, vec![(ub, 5)]);
+
+    // 2. 学生B(デザイン科)が投稿を共有し、コメントを付ける
+    let (st, _) =
+        req_json(app.clone(), Method::POST, format!("/posts/{post_id}/share"), tok_b.clone(), None)
+            .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, comment) = req_json(
+        app.clone(),
+        Method::POST,
+        format!("/posts/{post_id}/comments"),
+        tok_b.clone(),
+        Some(json!({ "body": "見ました!" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let comment_id = comment["post_id"].as_i64().expect("comment_id");
+    assert_eq!(comment["visibility"], "selected_departments");
+    assert_eq!(comment["visibility_department_ids"], json!([dept_des]));
+
+    // 3. 学生A(IT科・親投稿者)は、デザイン科に属していなくても自分の投稿へのコメントを見られ、返信通知(種別 3)も届く
+    let (st, detail_a) =
+        req_json(app.clone(), Method::GET, format!("/posts/{post_id}"), tok_a.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail_a["comments"].as_array().expect("comments").len(), 1);
+    assert_eq!(detail_a["comments"][0]["post_id"], comment_id);
+
+    let reply_notifs: Vec<(i64, i32)> = sqlx::query_as(
+        "SELECT to_user_id, notification_kind FROM notifications WHERE post_id = $1",
+    )
+    .bind(comment_id)
+    .fetch_all(&pool)
+    .await
+    .expect("reply notifs");
+    assert_eq!(reply_notifs, vec![(ua, 3)]);
+
+    // 4. 学生C(IT科・範囲外)は B をフォローしていて B が共有していても、全体・フォロー中・件数すべて 0、詳細・コメント・リアクションは 404
+    let (st, tl_c) = req_json(app.clone(), Method::GET, "/posts".into(), tok_c.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(tl_c["posts"], json!([]));
+
+    let (st, ftl_c) =
+        req_json(app.clone(), Method::GET, "/posts/following".into(), tok_c.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ftl_c["posts"], json!([]));
+
+    let (st, cnt_c) = req_json(
+        app.clone(),
+        Method::GET,
+        "/posts/count?tab=following".into(),
+        tok_c.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cnt_c["count"], 0);
+
+    for uri in [format!("/posts/{post_id}"), format!("/posts/{comment_id}")] {
+        let (st, _) = req_json(app.clone(), Method::GET, uri, tok_c.clone(), None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+    let (st, _) =
+        req_json(app.clone(), Method::POST, format!("/posts/{post_id}/like"), tok_c.clone(), None)
+            .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // 5. 教職員Dはすべて見られる
+    let (st, detail_d) =
+        req_json(app.clone(), Method::GET, format!("/posts/{post_id}"), tok_d.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail_d["comments"].as_array().expect("comments").len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 本物のdbで下書き公開と編集済み表示とリアクション件数増減と論理削除が動く() {
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+
+    let (dept1,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('ITカレッジ', 'AIシステム科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept1");
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email)
+         VALUES ('ga-p1', 'a024c0010@g.neec.ac.jp'), ('ga-p2', 'a024c0011@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+    let (u1,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('ga-p1', 1, 1, 'a024c0010', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u1");
+    let (u2,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('ga-p2', 1, 1, 'a024c0011', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u2");
+    let (admin_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO admins (admin_email, admin_name, admin_status, created_at)
+         VALUES ('dev-admin@g.neec.ac.jp', '管理者', 1, $1) RETURNING admin_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("admin");
+
+    sqlx::query(
+        "INSERT INTO profiles (user_id, department_id, grade, display_name)
+         VALUES ($1, $3, 3, '投稿者1'), ($2, $3, 1, '閲覧者2')",
+    )
+    .bind(u1)
+    .bind(u2)
+    .bind(dept1)
+    .execute(&pool)
+    .await
+    .expect("profiles");
+
+    // u2 → u1 の未読 DM を 1 通用意(sd03-6〜9 の has_unread_dm 確認用)
+    let (room_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_message_rooms (member1_id, member2_id, created_at)
+         VALUES ($1, $2, $3) RETURNING direct_message_room_id",
+    )
+    .bind(u1.min(u2))
+    .bind(u1.max(u2))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("room");
+    sqlx::query(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at, is_read)
+         VALUES ($1, $2, '未読メッセージ', $3, false)",
+    )
+    .bind(room_id)
+    .bind(u2)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("dm");
+
+    let token_repo = PgAutoLoginTokenRepo::new(pool.clone());
+    let hasher = Sha256TokenHasher;
+    let tok1 = "1".repeat(64);
+    let tok2 = "2".repeat(64);
+    let tok_adm = "f".repeat(64);
+    for (raw, principal) in [
+        (&tok1, Principal::User(UserId(u1))),
+        (&tok2, Principal::User(UserId(u2))),
+        (&tok_adm, Principal::Admin(AdminId(admin_id))),
+    ] {
+        let h = hasher.hash(raw);
+        token_repo.insert(&AutoLoginToken::issue(h, principal, now)).await.expect("tok");
+    }
+
+    let verifier = Arc::new(StubVerifier(IdentityClaims {
+        sub: "unused".into(),
+        email: "unused@g.neec.ac.jp".into(),
+        email_verified: true,
+        hd: Some("g.neec.ac.jp".into()),
+        name: None,
+    }));
+    let app = app_router(build_app_state(
+        pool.clone(),
+        verifier,
+        Arc::new(FixedClock(now)),
+        "g.neec.ac.jp",
+    ));
+
+    let call = |m: Method, uri: String, tok: String, body: Option<Value>| {
+        let app = app.clone();
+        async move {
+            let mut b = Request::builder()
+                .method(m)
+                .uri(&uri)
+                .header(header::AUTHORIZATION, format!("Bearer {tok}"));
+            let req = if let Some(v) = body {
+                b = b.header(header::CONTENT_TYPE, "application/json");
+                b.body(Body::from(v.to_string())).expect("req")
+            } else {
+                b.body(Body::empty()).expect("req")
+            };
+            let res = app.oneshot(req).await.expect("res");
+            let status = res.status();
+            let bytes = res.into_body().collect().await.expect("body").to_bytes();
+            let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+            (status, json)
+        }
+    };
+
+    // 1. 下書き保存(公開範囲・学科・アンケート付き) → 一覧確認 → 公開(updated_at は NULL のまま)
+    let (st, draft) = call(
+        Method::POST,
+        "/posts/drafts".into(),
+        tok1.clone(),
+        Some(json!({
+            "body": "下書き本文",
+            "visibility": "selected_departments",
+            "department_ids": [dept1],
+            "place": "中庭",
+            "poll_options": ["はい", "いいえ"]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let post_id = draft["post_id"].as_i64().expect("post_id");
+
+    let (st, drafts) = call(Method::GET, "/posts/drafts".into(), tok1.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(drafts["drafts"][0]["visibility_department_ids"], json!([dept1]));
+    assert_eq!(drafts["drafts"][0]["poll_options"], json!(["はい", "いいえ"]));
+
+    let (st, published) = call(
+        Method::POST,
+        "/posts".into(),
+        tok1.clone(),
+        Some(json!({
+            "draft_id": post_id,
+            "body": "公開した本文",
+            "visibility": "whole_campus",
+            "department_ids": [],
+            "place": "中庭",
+            "poll_options": ["賛成", "反対", "どちらでも"]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(published["is_edited"], false);
+    assert!(published["updated_at"].is_null());
+
+    // 2. タイムラインの未読 DM フラグと学年絞り込み(sd03・sd10)
+    let (st, tl1) =
+        call(Method::GET, format!("/posts?department_id={dept1}&grade=3"), tok1.clone(), None)
+            .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(tl1["has_unread_dm"], true);
+    assert_eq!(tl1["posts"].as_array().expect("posts").len(), 1);
+
+    let (st, cnt_g1) = call(Method::GET, "/posts/count?grade=1".into(), tok1.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cnt_g1["count"], 0);
+
+    // 3. いいね・取り消し(物理削除 + like_count ± 1)・共有・投票(1 人 1 票)
+    let (st, l1) = call(Method::POST, format!("/posts/{post_id}/like"), tok2.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(l1, json!({ "post_id": post_id, "liked": true, "like_count": 1 }));
+
+    let (st, l2) = call(Method::POST, format!("/posts/{post_id}/like"), tok2.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(l2, json!({ "post_id": post_id, "liked": false, "like_count": 0 }));
+    let (like_rows,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM post_likes WHERE post_id = $1")
+        .bind(post_id)
+        .fetch_one(&pool)
+        .await
+        .expect("like rows");
+    assert_eq!(like_rows, 0, "いいね取り消しは物理削除(ADR-0009)");
+
+    // 再度いいねと共有を付けておき、削除時の論理削除を確認する
+    let _ = call(Method::POST, format!("/posts/{post_id}/like"), tok2.clone(), None).await;
+    let _ = call(Method::POST, format!("/posts/{post_id}/share"), tok2.clone(), None).await;
+    let (st, v1) = call(
+        Method::POST,
+        format!("/posts/{post_id}/poll/vote"),
+        tok2.clone(),
+        Some(json!({ "sort_order": 2 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v1["already_voted"], false);
+    assert_eq!(v1["poll"]["my_vote"], 2);
+    assert_eq!(v1["poll"]["total_votes"], 1);
+
+    let (st, v2) = call(
+        Method::POST,
+        format!("/posts/{post_id}/poll/vote"),
+        tok2.clone(),
+        Some(json!({ "sort_order": 1 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v2["already_voted"], true);
+    assert_eq!(v2["poll"]["my_vote"], 2);
+
+    // 4. 更新日時が入ると「編集済み」(is_edited = true)として返る(product-specs/投稿とDM.md)
+    sqlx::query("UPDATE posts SET updated_at = $2 WHERE post_id = $1")
+        .bind(post_id)
+        .bind(now + TimeDelta::minutes(10))
+        .execute(&pool)
+        .await
+        .expect("mark edited");
+    let (st, detail) = call(Method::GET, format!("/posts/{post_id}"), tok2.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail["post"]["is_edited"], true);
+
+    // 5. コメントを 1 件追加してから管理者による論理削除(sd41)を実行
+    let (st, _) = call(
+        Method::POST,
+        format!("/posts/{post_id}/comments"),
+        tok2.clone(),
+        Some(json!({ "body": "コメント" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, del) = call(Method::DELETE, format!("/posts/{post_id}"), tok_adm.clone(), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(del["status"], "deleted");
+
+    // 投稿・コメント・いいね・共有が論理削除され、件数は 0 になり、管理者操作ログ(種別 10)が残る
+    let (p_del, p_likes, p_shares): (bool, i32, i32) =
+        sqlx::query_as("SELECT is_deleted, like_count, share_count FROM posts WHERE post_id = $1")
+            .bind(post_id)
+            .fetch_one(&pool)
+            .await
+            .expect("post row");
+    assert_eq!((p_del, p_likes, p_shares), (true, 0, 0));
+
+    let (active_comments,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM posts WHERE reply_to_id = $1 AND is_deleted = false")
+            .bind(post_id)
+            .fetch_one(&pool)
+            .await
+            .expect("cmt");
+    assert_eq!(active_comments, 0);
+
+    let (active_likes,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM post_likes WHERE post_id = $1 AND is_deleted = false")
+            .bind(post_id)
+            .fetch_one(&pool)
+            .await
+            .expect("likes");
+    assert_eq!(active_likes, 0);
+
+    let (active_shares,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM post_shares WHERE post_id = $1 AND is_deleted = false",
+    )
+    .bind(post_id)
+    .fetch_one(&pool)
+    .await
+    .expect("shares");
+    assert_eq!(active_shares, 0);
+
+    let admin_log: (i32, i64) = sqlx::query_as(
+        "SELECT operation, target_id FROM admin_operation_logs ORDER BY log_id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("admin log");
+    assert_eq!(admin_log, (10, post_id));
+}
+
+/// 自分以外で行ロック待ちになっている接続が `n` 本になるまで待つ(同時実行の順番をテストで固定するため)。
+async fn wait_for_lock_waiters(pool: &PgPool, n: i64) {
+    for _ in 0..500 {
+        let (waiting,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("pg_stat_activity");
+        if waiting >= n {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("ロック待ちが {n} 本にならなかった");
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_posts_同じ人のいいねと共有が同時に2回来ても件数は1だけ増える() {
+    use kamatta_backend::domain::post::{PostId, PostRepo};
+    use kamatta_backend::infra::pg_posts::PgPostRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email)
+         VALUES ('ga-r1', 'a024c0020@g.neec.ac.jp'), ('ga-r2', 'a024c0021@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+    let (author,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('ga-r1', 1, 1, 'a024c0020', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("author");
+    let (reactor,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ('ga-r2', 1, 1, 'a024c0021', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("reactor");
+    let (post_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, '連打される投稿', $2, 1, false, false) RETURNING post_id",
+    )
+    .bind(author)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("post");
+
+    let repo = Arc::new(PgPostRepo::new(pool.clone()));
+    for kind in ["like", "share"] {
+        // 投稿の行をロックしておき、1 本目を「行を入れた後・件数を足す前」で止める。
+        // 2 本目はまだ見えない 1 本目の行を DELETE できず(0 行)、INSERT の衝突で 1 本目を待つ
+        let mut blocker = pool.begin().await.expect("begin");
+        sqlx::query("SELECT 1 FROM posts WHERE post_id = $1 FOR UPDATE")
+            .bind(post_id)
+            .execute(&mut *blocker)
+            .await
+            .expect("lock post");
+
+        let spawn_toggle = |repo: Arc<PgPostRepo>| {
+            tokio::spawn(async move {
+                if kind == "like" {
+                    repo.toggle_like(UserId(reactor), PostId(post_id), now)
+                        .await
+                        .map(|o| (o.liked, o.like_count))
+                } else {
+                    repo.toggle_share(UserId(reactor), PostId(post_id), now)
+                        .await
+                        .map(|o| (o.shared, o.share_count))
+                }
+            })
+        };
+        let first = spawn_toggle(repo.clone());
+        wait_for_lock_waiters(&pool, 1).await;
+        let second = spawn_toggle(repo.clone());
+        wait_for_lock_waiters(&pool, 2).await;
+        blocker.rollback().await.expect("unlock");
+
+        let r1 = first.await.expect("join 1").expect("toggle 1");
+        let r2 = second.await.expect("join 2").expect("toggle 2");
+        assert_eq!((r1, r2), ((true, 1), (true, 1)), "{kind}: 2 回目は件数を足さない");
+
+        let (like_count, share_count): (i32, i32) =
+            sqlx::query_as("SELECT like_count, share_count FROM posts WHERE post_id = $1")
+                .bind(post_id)
+                .fetch_one(&pool)
+                .await
+                .expect("counts");
+        let rows: (i64,) = sqlx::query_as(if kind == "like" {
+            "SELECT count(*) FROM post_likes WHERE post_id = $1 AND is_deleted = false"
+        } else {
+            "SELECT count(*) FROM post_shares WHERE post_id = $1 AND is_deleted = false"
+        })
+        .bind(post_id)
+        .fetch_one(&pool)
+        .await
+        .expect("rows");
+        assert_eq!(rows.0, 1);
+        if kind == "like" {
+            assert_eq!((like_count, share_count), (1, 0));
+        } else {
+            assert_eq!((like_count, share_count), (1, 1));
+        }
+    }
+}
+
 async fn reset_facility_tables(pool: &PgPool) {
     sqlx::query(
         "TRUNCATE TABLE congestion_statuses, facility_use_plans, event_visibility_targets, events,
