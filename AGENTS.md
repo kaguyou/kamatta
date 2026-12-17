@@ -98,3 +98,4 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 - domain に外部 crate を足したのに、層ごとの「依存してよい」一覧を直さなかった(2026-12-17 #141)→ domain で新しい crate を use したら、ARCHITECTURE.md §2・domain/AGENTS.md と ADR を同じ PR で直す
 - ARCHITECTURE.md・AGENTS.md に設計の決まり(配線の形など)を足したのに、ADR を書かなかった(2026-12-17 #144)→ ARCHITECTURE.md §2・§5 に決まりの文を足したら、同じ PR で ADR を足し、その文に ADR 番号を書く(機械では見られない。確かめ方: `git diff origin/<宛先>...HEAD -- ARCHITECTURE.md` に足した文があれば、`docs/design-docs/adr/` に新しいファイルがあるかを見る)
 - 表を消すテストが、本番と同じ名前の `DATABASE_URL` を読んでいた(2026-12-17 #141)→ 破壊的なテストは専用の環境変数(`KAMATTA_TEST_*`)だけを読み、つないだ先の DB 名を確かめてから消す
+- 図に無い断り方を app に足したのに、product-specs に書かなかった(2026-12-17 #145)→ app に図に無い Err を足したら、同じ PR で product-specs に 1 行書く(仮なら #149 に足す。機械では見られない。確かめ方: 差分の `DomainError::` の新しい行ごとに、product-specs か #149 に同じ断り方があるかを見る)
