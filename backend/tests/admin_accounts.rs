@@ -1,4 +1,6 @@
 //! 入口から通す管理者アカウント関連(sd24・sd29〜sd35)の全エンドポイント統合テスト。
+mod common;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -749,7 +751,7 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             auto_login_tokens: repos.clone(),
             admin_operation_logs: repos.clone(),
             clock: clock.clone(),
-            token_generator,
+            token_generator: token_generator.clone(),
             token_hasher: token_hasher.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
         },
@@ -776,10 +778,12 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
         admin_profile: AdminProfileDeps {
             admins: repos.clone(),
             auto_login_tokens: repos.clone(),
-            admin_operation_logs: repos,
+            admin_operation_logs: repos.clone(),
             token_hasher,
-            clock,
+            clock: clock.clone(),
         },
+        posts: common::noop_posts_deps(repos.clone(), token_generator, repos.clone(), repos, clock),
+        dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
     };
     (app_router(state), store, user_token)
 }

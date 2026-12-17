@@ -1,6 +1,8 @@
 //! ルータ一覧。入力 JSON → domain の型、app の結果 → JSON だけを書く(業務ルールは置かない)。
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,7 @@ use crate::app::admin_permission_requests::{
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::posts::{CreatePostCommand, PostsDeps, SaveDraftCommand};
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
 use crate::domain::admin::{AdminListItem, AdminLoginOutcome, AdminProfile};
@@ -23,10 +26,17 @@ use crate::domain::auth::{
     LoginOutcome, RegisterCheckOutcome, RegisterChoice, RegisterOutcome, SessionCheckOutcome,
 };
 use crate::domain::auto_login_token::{AdminId, Principal};
+use crate::domain::department::{DepartmentId, DepartmentOptions};
 use crate::domain::error::DomainError;
 use crate::domain::health::Health;
+use crate::domain::media::{IssuedUploadUrl, MAX_VIDEO_BYTES, MediaKind, UploadFileSpec};
 use crate::domain::permission_request::{
     ApproveOutcome, PermissionRequestId, PermissionRequestItem, PermissionRequestStatus,
+};
+use crate::domain::post::{
+    DeletePostOutcome, DraftItem, FollowingTimelineOutcome, LikeToggleOutcome, NewPostMedia,
+    PollVoteOutcome, PostCountOutcome, PostDetailOutcome, PostFilter, PostId, PostItem,
+    PostVisibility, ShareToggleOutcome, TimelineOutcome, TimelineTab,
 };
 use crate::domain::settings::{
     DeleteAccountOutcome, LogoutOutcome, NotificationKindUpdated, NotifyOnUpdated, UserSettings,
@@ -35,7 +45,7 @@ use crate::domain::user::{SuspendedUserAccount, UserId};
 use crate::domain::user_operation_log::UserOperationLogEntry;
 use crate::entry::auth::{Authenticated, AuthenticatedAdmin, extract_bearer};
 use crate::entry::error::{ApiError, ApiResult};
-use crate::entry::state::AppState;
+use crate::entry::state::{AppState, DevMediaStorage};
 
 /// 依存を持たない最小ルータ(`/health` のみ)。
 pub fn router() -> Router {
@@ -74,7 +84,72 @@ pub fn app_router(state: AppState) -> Router {
             post(admin_approve_permission_request),
         )
         .route("/admin/profile", get(admin_get_profile).patch(admin_update_profile))
+        // --- 投稿機能(sd03・sd04・sd05・sd10・sd39・sd41) ---
+        .route("/departments", get(list_department_options))
+        .route("/posts", get(list_timeline).post(create_post))
+        .route("/posts/following", get(list_following_timeline))
+        .route("/posts/count", get(count_posts))
+        .route("/posts/drafts", get(list_drafts).post(save_draft))
+        .route("/posts/media/upload-urls", post(issue_upload_urls))
+        .route("/posts/{post_id}", get(get_post_detail).delete(delete_post))
+        .route("/posts/{post_id}/comments", post(create_comment))
+        .route("/posts/{post_id}/like", post(toggle_like))
+        .route("/posts/{post_id}/share", post(toggle_share))
+        .route("/posts/{post_id}/poll/vote", post(vote_poll))
+        // --- 開発専用ローカルメディア保存ルート(本番では 404: ADR-0069) ---
+        .route(
+            "/dev/media/upload/{token}",
+            put(dev_media_upload).layer(DefaultBodyLimit::max(MAX_VIDEO_BYTES as usize + 1024)),
+        )
+        .route("/dev/media/files/{token}", get(dev_media_download))
         .with_state(state)
+}
+
+/// 投稿機能と認証だけで組み立てるルータ(投稿の統合テスト用)。
+pub fn posts_router(
+    auth: AuthDeps,
+    posts: PostsDeps,
+    dev_media_storage: DevMediaStorage,
+) -> Router {
+    #[derive(Clone)]
+    struct PostsTestState {
+        auth: AuthDeps,
+        posts: PostsDeps,
+        dev_media_storage: DevMediaStorage,
+    }
+    impl axum::extract::FromRef<PostsTestState> for AuthDeps {
+        fn from_ref(s: &PostsTestState) -> Self {
+            s.auth.clone()
+        }
+    }
+    impl axum::extract::FromRef<PostsTestState> for PostsDeps {
+        fn from_ref(s: &PostsTestState) -> Self {
+            s.posts.clone()
+        }
+    }
+    impl axum::extract::FromRef<PostsTestState> for DevMediaStorage {
+        fn from_ref(s: &PostsTestState) -> Self {
+            s.dev_media_storage.clone()
+        }
+    }
+    Router::new()
+        .route("/departments", get(list_department_options))
+        .route("/posts", get(list_timeline).post(create_post))
+        .route("/posts/following", get(list_following_timeline))
+        .route("/posts/count", get(count_posts))
+        .route("/posts/drafts", get(list_drafts).post(save_draft))
+        .route("/posts/media/upload-urls", post(issue_upload_urls))
+        .route("/posts/{post_id}", get(get_post_detail).delete(delete_post))
+        .route("/posts/{post_id}/comments", post(create_comment))
+        .route("/posts/{post_id}/like", post(toggle_like))
+        .route("/posts/{post_id}/share", post(toggle_share))
+        .route("/posts/{post_id}/poll/vote", post(vote_poll))
+        .route(
+            "/dev/media/upload/{token}",
+            put(dev_media_upload).layer(DefaultBodyLimit::max(MAX_VIDEO_BYTES as usize + 1024)),
+        )
+        .route("/dev/media/files/{token}", get(dev_media_download))
+        .with_state(PostsTestState { auth, posts, dev_media_storage })
 }
 
 /// 認証の依存だけで組み立てるルータ(sd01 の統合テスト用)。
@@ -467,4 +542,286 @@ async fn admin_update_profile(
         app::admin_profile::update_profile_image(&deps, auth.admin_id(), body.image_url.as_deref())
             .await?;
     Ok(Json(profile))
+}
+
+// === 投稿機能(sd03・sd04・sd05・sd10・sd39・sd41) ========================================
+
+/// sd04・sd10: 公開先・絞り込み用のカレッジ・学科・学年一覧を取得する。
+async fn list_department_options(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+) -> ApiResult<Json<DepartmentOptions>> {
+    let _user_id = require_user(auth)?;
+    Ok(Json(app::posts::list_department_options(&deps).await?))
+}
+
+#[derive(Deserialize)]
+struct TimelineQuery {
+    college: Option<String>,
+    department_id: Option<i64>,
+    grade: Option<i32>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd03-2〜9: 全体タイムラインを取得する。
+async fn list_timeline(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Query(q): Query<TimelineQuery>,
+) -> ApiResult<Json<TimelineOutcome>> {
+    let user_id = require_user(auth)?;
+    let filter = PostFilter::normalized(q.college.as_deref(), q.department_id, q.grade)?;
+    Ok(Json(app::posts::list_timeline(&deps, user_id, filter, q.limit, q.offset).await?))
+}
+
+/// sd03-13〜20: フォロー中タイムラインを取得する。
+async fn list_following_timeline(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Query(q): Query<TimelineQuery>,
+) -> ApiResult<Json<FollowingTimelineOutcome>> {
+    let user_id = require_user(auth)?;
+    let filter = PostFilter::normalized(q.college.as_deref(), q.department_id, q.grade)?;
+    Ok(Json(app::posts::list_following_timeline(&deps, user_id, filter, q.limit, q.offset).await?))
+}
+
+#[derive(Deserialize)]
+struct PostCountQuery {
+    tab: Option<String>,
+    college: Option<String>,
+    department_id: Option<i64>,
+    grade: Option<i32>,
+}
+
+/// sd10-8〜11: 絞り込み条件に該当する投稿件数を取得する。
+async fn count_posts(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Query(q): Query<PostCountQuery>,
+) -> ApiResult<Json<PostCountOutcome>> {
+    let user_id = require_user(auth)?;
+    let tab = match q.tab.as_deref().unwrap_or("all") {
+        "all" => TimelineTab::All,
+        "following" => TimelineTab::Following,
+        other => return Err(DomainError::Invalid(format!("tab が不正: {other}")).into()),
+    };
+    let filter = PostFilter::normalized(q.college.as_deref(), q.department_id, q.grade)?;
+    Ok(Json(app::posts::count_posts(&deps, user_id, tab, filter).await?))
+}
+
+#[derive(Serialize)]
+struct DraftListResponse {
+    drafts: Vec<DraftItem>,
+}
+
+/// sd04-8〜14: 自分の下書き一覧を取得する。
+async fn list_drafts(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+) -> ApiResult<Json<DraftListResponse>> {
+    let user_id = require_user(auth)?;
+    let drafts = app::posts::list_drafts(&deps, user_id).await?;
+    Ok(Json(DraftListResponse { drafts }))
+}
+
+#[derive(Deserialize)]
+struct SaveDraftRequest {
+    draft_id: Option<PostId>,
+    #[serde(default)]
+    body: String,
+    visibility: PostVisibility,
+    #[serde(default)]
+    department_ids: Vec<DepartmentId>,
+    place: Option<String>,
+    #[serde(default)]
+    poll_options: Vec<String>,
+}
+
+/// sd04-56〜62: 下書きを保存する。
+async fn save_draft(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Json(req): Json<SaveDraftRequest>,
+) -> ApiResult<(StatusCode, Json<DraftItem>)> {
+    let user_id = require_user(auth)?;
+    let saved = app::posts::save_draft(
+        &deps,
+        user_id,
+        SaveDraftCommand {
+            draft_id: req.draft_id,
+            body: req.body,
+            visibility: req.visibility,
+            department_ids: req.department_ids,
+            place: req.place,
+            poll_options: req.poll_options,
+        },
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+#[derive(Deserialize)]
+struct UploadUrlsRequest {
+    file_kind: MediaKind,
+    files: Vec<UploadFileSpec>,
+}
+
+#[derive(Serialize)]
+struct UploadUrlsResponse {
+    uploads: Vec<IssuedUploadUrl>,
+}
+
+/// sd04-20〜22: 写真・動画の一時アップロード URL を発行する(ADR-0016)。
+async fn issue_upload_urls(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Json(req): Json<UploadUrlsRequest>,
+) -> ApiResult<Json<UploadUrlsResponse>> {
+    let user_id = require_user(auth)?;
+    let uploads = app::posts::issue_upload_urls(&deps, user_id, req.file_kind, &req.files).await?;
+    Ok(Json(UploadUrlsResponse { uploads }))
+}
+
+#[derive(Deserialize)]
+struct PostMediaRequest {
+    file_kind: MediaKind,
+    storage_paths: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CreatePostRequest {
+    draft_id: Option<PostId>,
+    body: String,
+    visibility: PostVisibility,
+    #[serde(default)]
+    department_ids: Vec<DepartmentId>,
+    place: Option<String>,
+    media: Option<PostMediaRequest>,
+    #[serde(default)]
+    poll_options: Vec<String>,
+}
+
+/// sd04-24〜49: 投稿を公開する(新規投稿・下書き公開)。
+async fn create_post(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Json(req): Json<CreatePostRequest>,
+) -> ApiResult<(StatusCode, Json<PostItem>)> {
+    let user_id = require_user(auth)?;
+    let post = app::posts::create_post(
+        &deps,
+        user_id,
+        CreatePostCommand {
+            draft_id: req.draft_id,
+            body: req.body,
+            visibility: req.visibility,
+            department_ids: req.department_ids,
+            place: req.place,
+            media: req
+                .media
+                .map(|m| NewPostMedia { file_kind: m.file_kind, storage_paths: m.storage_paths }),
+            poll_options: req.poll_options,
+        },
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(post)))
+}
+
+/// sd05-2〜10: 投稿詳細とコメント一覧を取得する。
+async fn get_post_detail(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Path(post_id): Path<i64>,
+) -> ApiResult<Json<PostDetailOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::posts::get_post_detail(&deps, user_id, PostId(post_id)).await?))
+}
+
+#[derive(Deserialize)]
+struct CreateCommentRequest {
+    body: String,
+}
+
+/// sd05-12〜22: コメントを登録する。
+async fn create_comment(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Path(post_id): Path<i64>,
+    Json(req): Json<CreateCommentRequest>,
+) -> ApiResult<(StatusCode, Json<PostItem>)> {
+    let user_id = require_user(auth)?;
+    let comment = app::posts::create_comment(&deps, user_id, PostId(post_id), &req.body).await?;
+    Ok((StatusCode::CREATED, Json(comment)))
+}
+
+/// sd39-2〜17: いいねを切り替える。
+async fn toggle_like(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Path(post_id): Path<i64>,
+) -> ApiResult<Json<LikeToggleOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::posts::toggle_like(&deps, user_id, PostId(post_id)).await?))
+}
+
+/// sd39-19〜34: 共有を切り替える。
+async fn toggle_share(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Path(post_id): Path<i64>,
+) -> ApiResult<Json<ShareToggleOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::posts::toggle_share(&deps, user_id, PostId(post_id)).await?))
+}
+
+#[derive(Deserialize)]
+struct PollVoteRequest {
+    sort_order: i32,
+}
+
+/// sd39-36〜46: アンケートに投票する。
+async fn vote_poll(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Path(post_id): Path<i64>,
+    Json(req): Json<PollVoteRequest>,
+) -> ApiResult<Json<PollVoteOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::posts::vote_poll(&deps, user_id, PostId(post_id), req.sort_order).await?))
+}
+
+/// sd41-4〜25: 投稿を論理削除する(本人または管理者)。
+async fn delete_post(
+    auth: Authenticated,
+    State(deps): State<PostsDeps>,
+    Path(post_id): Path<i64>,
+) -> ApiResult<Json<DeletePostOutcome>> {
+    Ok(Json(app::posts::delete_post(&deps, auth.principal(), PostId(post_id)).await?))
+}
+
+#[derive(Serialize)]
+struct DevMediaUploadedResponse {
+    status: &'static str,
+}
+
+/// 開発時(`KAMATTA_DEV_AUTH=1` かつ Supabase 未設定)専用の署名トークン付きアップロード先(ADR-0069)。
+async fn dev_media_upload(
+    State(dev_storage): State<DevMediaStorage>,
+    Path(token): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<DevMediaUploadedResponse>> {
+    let storage = dev_storage.0.ok_or(DomainError::NotFound)?;
+    storage.accept_upload(&token, &body).await?;
+    Ok(Json(DevMediaUploadedResponse { status: "uploaded" }))
+}
+
+/// 開発時専用の署名トークン付き閲覧先(ADR-0069)。
+async fn dev_media_download(
+    State(dev_storage): State<DevMediaStorage>,
+    Path(token): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let storage = dev_storage.0.ok_or(DomainError::NotFound)?;
+    let (content_type, bytes) = storage.read_download(&token).await?;
+    Ok(([(header::CONTENT_TYPE, content_type)], bytes))
 }

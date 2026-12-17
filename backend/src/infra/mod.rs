@@ -4,6 +4,7 @@ pub mod crypto;
 pub mod db;
 pub mod dev_auth;
 pub mod google;
+pub mod local_storage;
 pub mod pg_account_lifecycle;
 pub mod pg_admin_operation_logs;
 pub mod pg_admins;
@@ -12,9 +13,11 @@ pub mod pg_departments;
 pub mod pg_google_accounts;
 pub mod pg_notification_type_settings;
 pub mod pg_permission_requests;
+pub mod pg_posts;
 pub mod pg_profiles;
 pub mod pg_user_operation_logs;
 pub mod pg_users;
+pub mod supabase_storage;
 
 use crate::domain::error::DomainError;
 

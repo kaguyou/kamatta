@@ -1,0 +1,252 @@
+//! 写真・動画ストレージのドメイン規則と trait(ADR-0016・ADR-0069・product-specs/投稿とDM.md)。
+use std::collections::HashSet;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::user::UserId;
+
+/// 写真の最大添付枚数(product-specs/投稿とDM.md)。
+pub const MAX_PHOTO_COUNT: usize = 4;
+/// 動画の最大添付数(product-specs/投稿とDM.md)。
+pub const MAX_VIDEO_COUNT: usize = 1;
+/// 写真 1 枚あたりの保守的仮上限(10 MB。容量上限は ADR-0016 で未決定のため仮上限を置く: ADR-0069)。
+pub const MAX_PHOTO_BYTES: u64 = 10 * 1024 * 1024;
+/// 動画 1 本あたりの保守的仮上限(50 MB。Supabase 無料枠の目安に合わせる: ADR-0016・ADR-0069)。
+pub const MAX_VIDEO_BYTES: u64 = 50 * 1024 * 1024;
+/// `post_media_files.file_url` の最大文字数(`VARCHAR(500)`)。
+pub const MAX_STORAGE_PATH_CHARS: usize = 500;
+/// 署名付きアップロード URL の有効秒数。
+pub const UPLOAD_URL_TTL_SECS: u64 = 300;
+/// 署名付き閲覧 URL の有効秒数。
+pub const DOWNLOAD_URL_TTL_SECS: u64 = 3600;
+
+/// 写真・動画の種類(`post_media_files.file_kind`: 1=写真、2=動画)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(i32)]
+pub enum MediaKind {
+    Photo = 1,
+    Video = 2,
+}
+
+impl MediaKind {
+    pub fn code(self) -> i32 {
+        self as i32
+    }
+
+    pub fn max_count(self) -> usize {
+        match self {
+            Self::Photo => MAX_PHOTO_COUNT,
+            Self::Video => MAX_VIDEO_COUNT,
+        }
+    }
+
+    pub fn max_bytes(self) -> u64 {
+        match self {
+            Self::Photo => MAX_PHOTO_BYTES,
+            Self::Video => MAX_VIDEO_BYTES,
+        }
+    }
+}
+
+impl TryFrom<i32> for MediaKind {
+    type Error = DomainError;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::Photo),
+            2 => Ok(Self::Video),
+            other => Err(DomainError::Internal(format!("file_kind が想定外: {other}"))),
+        }
+    }
+}
+
+/// sd04-20: 一時アップロード URL 発行要求の 1 ファイル分。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UploadFileSpec {
+    pub content_type: String,
+    pub size_bytes: u64,
+}
+
+/// sd04-22: 発行した一時アップロード URL 1 件分。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IssuedUploadUrl {
+    pub upload_url: String,
+    pub storage_path: String,
+    pub method: String,
+    pub content_type: String,
+    pub expires_in_secs: u64,
+}
+
+/// sd04-21: 種類・件数・容量を検証し、拡張子一覧を返す。
+pub fn validate_upload_request(
+    kind: MediaKind,
+    files: &[UploadFileSpec],
+) -> DomainResult<Vec<&'static str>> {
+    if files.is_empty() {
+        return Err(DomainError::Invalid("添付ファイルが 1 件も指定されていない".into()));
+    }
+    if files.len() > kind.max_count() {
+        return Err(DomainError::Invalid(match kind {
+            MediaKind::Photo => format!("写真は {MAX_PHOTO_COUNT} 枚まで添付できる"),
+            MediaKind::Video => format!("動画は {MAX_VIDEO_COUNT} 本まで添付できる"),
+        }));
+    }
+    let max_bytes = kind.max_bytes();
+    let mut extensions = Vec::with_capacity(files.len());
+    for file in files {
+        if file.size_bytes == 0 {
+            return Err(DomainError::Invalid("ファイル容量は 1 バイト以上にする".into()));
+        }
+        if file.size_bytes > max_bytes {
+            return Err(DomainError::Invalid(format!(
+                "ファイル容量が上限({max_bytes} バイト)を超えている"
+            )));
+        }
+        let mime = file.content_type.trim().to_ascii_lowercase();
+        let ext = match (kind, mime.as_str()) {
+            (MediaKind::Photo, "image/jpeg") => "jpg",
+            (MediaKind::Photo, "image/png") => "png",
+            (MediaKind::Photo, "image/webp") => "webp",
+            (MediaKind::Photo, "image/gif") => "gif",
+            (MediaKind::Video, "video/mp4") => "mp4",
+            (MediaKind::Video, "video/quicktime") => "mov",
+            (MediaKind::Video, "video/webm") => "webm",
+            _ => {
+                return Err(DomainError::Invalid(format!(
+                    "対応していないファイル形式: {}",
+                    file.content_type
+                )));
+            }
+        };
+        extensions.push(ext);
+    }
+    Ok(extensions)
+}
+
+/// sd04-24: 投稿に登録する保存先一覧を検証する(自分のアップロード領域配下のみ許可)。
+pub fn validate_post_media_paths(
+    author_id: UserId,
+    kind: MediaKind,
+    paths: &[String],
+) -> DomainResult<Vec<String>> {
+    if paths.is_empty() {
+        return Err(DomainError::Invalid("添付ファイルの保存先が空".into()));
+    }
+    if paths.len() > kind.max_count() {
+        return Err(DomainError::Invalid(match kind {
+            MediaKind::Photo => format!("写真は {MAX_PHOTO_COUNT} 枚まで添付できる"),
+            MediaKind::Video => format!("動画は {MAX_VIDEO_COUNT} 本まで添付できる"),
+        }));
+    }
+    let required_prefix = format!("posts/{}/", author_id.0);
+    let mut seen = HashSet::with_capacity(paths.len());
+    let mut normalized = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let p = raw.trim();
+        if p.is_empty() || p.chars().count() > MAX_STORAGE_PATH_CHARS {
+            return Err(DomainError::Invalid("保存先パスが不正".into()));
+        }
+        if !p.starts_with(&required_prefix)
+            || p.contains("..")
+            || p.contains('\\')
+            || p.bytes().any(|b| b.is_ascii_control())
+        {
+            return Err(DomainError::Invalid("保存先パスが不正".into()));
+        }
+        let rest = &p[required_prefix.len()..];
+        if rest.is_empty() || rest.contains('/') {
+            return Err(DomainError::Invalid("保存先パスが不正".into()));
+        }
+        if !seen.insert(p.to_string()) {
+            return Err(DomainError::Invalid("同じファイルが重複指定されている".into()));
+        }
+        normalized.push(p.to_string());
+    }
+    Ok(normalized)
+}
+
+/// 写真・動画ストレージの抽象(ADR-0016・ADR-0069)。
+/// 本番は `SupabaseMediaStorage`、開発時のみ `LocalDiskMediaStorage` を差し込む。
+#[async_trait]
+pub trait MediaStorage: Send + Sync {
+    /// sd04-22: 指定した保存先への一時アップロード URL を発行する。
+    async fn issue_upload_url(
+        &self,
+        storage_path: &str,
+        content_type: &str,
+        max_bytes: u64,
+    ) -> DomainResult<IssuedUploadUrl>;
+
+    /// sd03・sd05: 保存先から署名付き閲覧 URL を発行する。
+    async fn issue_download_url(&self, storage_path: &str) -> DomainResult<String>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 写真4枚まで動画1本までの上限と形式を検証できる() {
+        let ok_photos = vec![
+            UploadFileSpec { content_type: "image/jpeg".into(), size_bytes: 1024 },
+            UploadFileSpec { content_type: "image/png".into(), size_bytes: MAX_PHOTO_BYTES },
+        ];
+        assert_eq!(
+            validate_upload_request(MediaKind::Photo, &ok_photos).expect("valid photos"),
+            vec!["jpg", "png"]
+        );
+
+        let too_many_photos =
+            vec![UploadFileSpec { content_type: "image/jpeg".into(), size_bytes: 100 }; 5];
+        assert!(validate_upload_request(MediaKind::Photo, &too_many_photos).is_err());
+
+        let too_big_photo = vec![UploadFileSpec {
+            content_type: "image/jpeg".into(),
+            size_bytes: MAX_PHOTO_BYTES + 1,
+        }];
+        assert!(validate_upload_request(MediaKind::Photo, &too_big_photo).is_err());
+
+        let ok_video =
+            vec![UploadFileSpec { content_type: "video/mp4".into(), size_bytes: MAX_VIDEO_BYTES }];
+        assert_eq!(
+            validate_upload_request(MediaKind::Video, &ok_video).expect("valid video"),
+            vec!["mp4"]
+        );
+
+        let two_videos =
+            vec![UploadFileSpec { content_type: "video/mp4".into(), size_bytes: 100 }; 2];
+        assert!(validate_upload_request(MediaKind::Video, &two_videos).is_err());
+
+        let mixed = vec![UploadFileSpec { content_type: "video/mp4".into(), size_bytes: 100 }];
+        assert!(validate_upload_request(MediaKind::Photo, &mixed).is_err());
+    }
+
+    #[test]
+    fn 保存先パスは本人のプレフィックス配下だけ許可する() {
+        let uid = UserId(42);
+        assert_eq!(
+            validate_post_media_paths(uid, MediaKind::Photo, &["posts/42/abc.jpg".into()])
+                .expect("valid path"),
+            vec!["posts/42/abc.jpg"]
+        );
+        // 他人のパスやディレクトリトラバーサルは拒否
+        assert!(
+            validate_post_media_paths(uid, MediaKind::Photo, &["posts/99/abc.jpg".into()]).is_err()
+        );
+        assert!(
+            validate_post_media_paths(uid, MediaKind::Photo, &["posts/42/../99/abc.jpg".into()])
+                .is_err()
+        );
+        assert!(
+            validate_post_media_paths(
+                uid,
+                MediaKind::Photo,
+                &["posts/42/a.jpg".into(), "posts/42/a.jpg".into()]
+            )
+            .is_err()
+        );
+    }
+}

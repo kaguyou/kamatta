@@ -7,5 +7,6 @@ pub mod admin_profile;
 pub mod admin_suspended_users;
 pub mod auth;
 pub mod health;
+pub mod posts;
 pub mod register;
 pub mod settings;

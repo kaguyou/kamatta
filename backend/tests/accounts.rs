@@ -1,4 +1,6 @@
 //! 入口から通す sd02(アカウント新規登録)と sd23(設定・通知設定・ログアウト・アカウント削除)の統合テスト。
+mod common;
+
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -530,7 +532,7 @@ impl TestEnv {
             auto_login_tokens: self.tokens.clone(),
             admin_operation_logs: noop_admin.clone(),
             clock: self.clock.clone(),
-            token_generator: token_gen,
+            token_generator: token_gen.clone(),
             token_hasher: token_hasher.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
         };
@@ -557,10 +559,17 @@ impl TestEnv {
         let admin_profile = AdminProfileDeps {
             admins: noop_admin.clone(),
             auto_login_tokens: self.tokens.clone(),
-            admin_operation_logs: noop_admin,
+            admin_operation_logs: noop_admin.clone(),
             token_hasher,
             clock: self.clock.clone(),
         };
+        let posts = common::noop_posts_deps(
+            Arc::new(InMemoryDepartments),
+            token_gen,
+            self.logs.clone(),
+            noop_admin,
+            self.clock.clone(),
+        );
         app_router(AppState {
             auth,
             register,
@@ -571,6 +580,8 @@ impl TestEnv {
             admin_suspended_users,
             admin_permission_requests,
             admin_profile,
+            posts,
+            dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
         })
     }
 }
