@@ -62,7 +62,6 @@ data class CalendarUiState(
     val schedules: List<UserScheduleItemDto> = emptyList(),
     val events: List<CalendarEventItemDto> = emptyList(),
     val expandedScheduleId: Long? = null,
-    val eventTapNotice: String? = null,
     val isLoading: Boolean = false,
     val isDeleting: Boolean = false,
     val hasLoadedOnce: Boolean = false,
@@ -171,7 +170,6 @@ class CalendarPresenter(
                 mode = mode,
                 selectedCategory = if (mode == CalendarMode.ALL) null else it.selectedCategory,
                 expandedScheduleId = null,
-                eventTapNotice = null,
             )
         }
         load()
@@ -184,7 +182,6 @@ class CalendarPresenter(
             it.copy(
                 viewType = viewType,
                 expandedScheduleId = null,
-                eventTapNotice = null,
             )
         }
         load()
@@ -208,7 +205,6 @@ class CalendarPresenter(
                         displayMonth = targetMonth.month,
                         selectedDate = nextSelected,
                         expandedScheduleId = null,
-                        eventTapNotice = null,
                     )
                 }
             }
@@ -220,7 +216,6 @@ class CalendarPresenter(
                         displayMonth = nextDate.month,
                         selectedDate = nextDate,
                         expandedScheduleId = null,
-                        eventTapNotice = null,
                     )
                 }
             }
@@ -246,7 +241,6 @@ class CalendarPresenter(
                         displayMonth = targetMonth.month,
                         selectedDate = nextSelected,
                         expandedScheduleId = null,
-                        eventTapNotice = null,
                     )
                 }
             }
@@ -258,7 +252,6 @@ class CalendarPresenter(
                         displayMonth = nextDate.month,
                         selectedDate = nextDate,
                         expandedScheduleId = null,
-                        eventTapNotice = null,
                     )
                 }
             }
@@ -275,7 +268,6 @@ class CalendarPresenter(
                 displayMonth = today.month,
                 selectedDate = today,
                 expandedScheduleId = null,
-                eventTapNotice = null,
             )
         }
         load()
@@ -294,12 +286,31 @@ class CalendarPresenter(
                 displayMonth = date.month,
                 selectedDate = date,
                 expandedScheduleId = null,
-                eventTapNotice = null,
             )
         }
         if (needsReload) {
             load()
         }
+    }
+
+    /**
+     * sd15「次の予定」の「見る」から開く(product-specs/検索.md):
+     * 個人カレンダー・月表示・カテゴリすべてに切り替え、対象日を選択(ユーザー予定なら詳細を開く)して読み込む。
+     */
+    suspend fun openOnDate(date: JstDate, expandScheduleId: Long? = null) {
+        _state.update {
+            it.copy(
+                mode = CalendarMode.PERSONAL,
+                viewType = CalendarViewType.MONTH,
+                displayYear = date.year,
+                displayMonth = date.month,
+                selectedDate = date,
+                selectedCategory = null,
+                expandedScheduleId = expandScheduleId,
+                errorMessage = null,
+            )
+        }
+        load()
     }
 
     /** sd11-33〜35: カテゴリで絞り込む(null = すべて)。 */
@@ -311,19 +322,14 @@ class CalendarPresenter(
     fun toggleScheduleDetail(scheduleId: Long) {
         _state.update { current ->
             val next = if (current.expandedScheduleId == scheduleId) null else scheduleId
-            current.copy(expandedScheduleId = next, eventTapNotice = null)
+            current.copy(expandedScheduleId = next)
         }
     }
 
-    /** sd11-39: イベントタップ時(イベント詳細ルート未接続のため案内を表示する: #152)。 */
-    fun onEventTapped(event: CalendarEventItemDto) {
-        _state.update {
-            it.copy(eventTapNotice = "「${event.eventTitle}」のイベント詳細画面は準備中です")
-        }
-    }
-
-    fun clearEventTapNotice() {
-        _state.update { it.copy(eventTapNotice = null) }
+    /** sd11-39: カレンダーのイベントを押したらイベント詳細画面(sd08)へ移る。 */
+    fun onEventTapped(event: CalendarEventItemDto, onOpenEventDetail: (Long) -> Unit) {
+        _state.update { it.copy(expandedScheduleId = null) }
+        onOpenEventDetail(event.eventId)
     }
 
     /** sd11-42〜49: 自分で追加した予定を削除する。成功時 true。 */

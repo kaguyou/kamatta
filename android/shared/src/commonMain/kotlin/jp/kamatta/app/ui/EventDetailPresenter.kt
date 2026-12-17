@@ -316,6 +316,19 @@ class EventDetailPresenter(
         return body
     }
 
+    /** sd08-141〜142: 主催者以外がこのイベントを通報する(sd06)。 */
+    fun reportEvent(onOpenReportEvent: (Long) -> Unit) {
+        val ev = _state.value.event ?: return
+        if (!ev.isOrganizer) {
+            onOpenReportEvent(ev.eventId)
+        }
+    }
+
+    /** sd08-139〜140: 質問・回答を通報する(sd06)。 */
+    fun reportQuestion(questionId: Long, onOpenReportQuestion: (Long) -> Unit) {
+        onOpenReportQuestion(questionId)
+    }
+
     private suspend fun reloadKeepingMessage() {
         val message = _state.value.errorMessage
         load()

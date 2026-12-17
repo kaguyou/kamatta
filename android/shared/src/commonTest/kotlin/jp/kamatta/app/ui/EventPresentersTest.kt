@@ -159,6 +159,21 @@ private class FakeEventApi : EventApi {
         return EventListResponse(if (participatingOnly) emptyList() else events)
     }
 
+    override suspend fun listOwnEvents(token: String, limit: Int, offset: Int): EventListResponse {
+        check()
+        return EventListResponse(events)
+    }
+
+    override suspend fun listUserEvents(
+        token: String,
+        userId: Long,
+        limit: Int,
+        offset: Int,
+    ): EventListResponse {
+        check()
+        return EventListResponse(events)
+    }
+
     override suspend fun getEventDetail(token: String, eventId: Long): EventDetailDto {
         calls += "detail"
         check()
@@ -649,5 +664,29 @@ class EventPresentersTest {
         assertEquals(0, postApi.countCalls)
         assertNull(p.state.value.matchingCount)
         assertEquals("ITカレッジ", p.state.value.toPostFilter().college)
+    }
+
+    @Test
+    fun sd08_通報コールバックは主催者以外のイベントと質問のIDを正しく渡す() = runTest {
+        val api = FakeEventApi()
+        api.detail = detail(id = 55, isOrganizer = false)
+        val p = EventDetailPresenter(55, api, FakeEventTokenStorage())
+        p.load()
+
+        var reportedEventId: Long? = null
+        p.reportEvent { reportedEventId = it }
+        assertEquals(55L, reportedEventId)
+
+        var reportedQuestionId: Long? = null
+        p.reportQuestion(88L) { reportedQuestionId = it }
+        assertEquals(88L, reportedQuestionId)
+
+        // 主催者自身はイベント通報コールバックを呼ばない
+        api.detail = detail(id = 55, isOrganizer = true)
+        val host = EventDetailPresenter(55, api, FakeEventTokenStorage())
+        host.load()
+        var hostReported: Long? = null
+        host.reportEvent { hostReported = it }
+        assertNull(hostReported)
     }
 }

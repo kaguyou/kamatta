@@ -2,15 +2,30 @@ package jp.kamatta.app.ui
 
 import jp.kamatta.app.data.ApiException
 import jp.kamatta.app.data.CreateCommentRequest
+import jp.kamatta.app.data.CreateEventRequest
 import jp.kamatta.app.data.CreatePostRequest
 import jp.kamatta.app.data.CreateReportRequest
 import jp.kamatta.app.data.CreateReportResponse
+import jp.kamatta.app.data.DeleteEventQuestionResponse
+import jp.kamatta.app.data.DeleteEventResponse
 import jp.kamatta.app.data.DeletePostResponse
 import jp.kamatta.app.data.DepartmentItem
 import jp.kamatta.app.data.DepartmentsResponse
 import jp.kamatta.app.data.DraftItem
 import jp.kamatta.app.data.DraftListResponse
 import jp.kamatta.app.data.EditableProfileResponse
+import jp.kamatta.app.data.EventAnnouncementDto
+import jp.kamatta.app.data.EventApi
+import jp.kamatta.app.data.EventCancelParticipationResponse
+import jp.kamatta.app.data.EventDetailDto
+import jp.kamatta.app.data.EventJoinResponse
+import jp.kamatta.app.data.EventLikeToggleResponse
+import jp.kamatta.app.data.EventListItemDto
+import jp.kamatta.app.data.EventListResponse
+import jp.kamatta.app.data.EventQuestionDto
+import jp.kamatta.app.data.EventQuestionReplyDto
+import jp.kamatta.app.data.EventShareToggleResponse
+import jp.kamatta.app.data.EventSortOption
 import jp.kamatta.app.data.FollowListResponse
 import jp.kamatta.app.data.FollowToggleResponse
 import jp.kamatta.app.data.FollowUserItem
@@ -39,6 +54,7 @@ import jp.kamatta.app.data.ShareToggleResponse
 import jp.kamatta.app.data.SharedPostsResponse
 import jp.kamatta.app.data.SocialApi
 import jp.kamatta.app.data.TimelineResponse
+import jp.kamatta.app.data.UpdateEventRequest
 import jp.kamatta.app.data.UpdateProfileRequest
 import jp.kamatta.app.data.UploadFileSpec
 import jp.kamatta.app.data.UploadUrlsRequest
@@ -361,11 +377,100 @@ private class StubPostApiForSocial : PostApi {
         DeletePostResponse(postId, "deleted")
 }
 
+private fun sampleEventForSocial(
+    eventId: Long = 100L,
+    title: String = "学内交流会",
+    isOrganizer: Boolean = true,
+    eventStatus: String = "scheduled",
+) = EventListItemDto(
+    eventId = eventId,
+    organizerId = if (isOrganizer) 1L else 2L,
+    organizerDisplayName = if (isOrganizer) "田中 太郎" else "山田 花子",
+    title = title,
+    startsAt = "2026-12-20T05:00:00Z",
+    endsAt = "2026-12-20T07:00:00Z",
+    venueType = "online",
+    place = "https://meet.example/a",
+    visibility = "whole_campus",
+    eventStatus = eventStatus,
+    isOrganizer = isOrganizer,
+)
+
+private class FakeEventApiForSocial : EventApi {
+    var ownEvents: List<EventListItemDto> = listOf(
+        sampleEventForSocial(100L, "主催イベント", isOrganizer = true),
+        sampleEventForSocial(101L, "参加イベント", isOrganizer = false),
+    )
+    var userEvents: List<EventListItemDto> = listOf(
+        sampleEventForSocial(200L, "相手のイベント", isOrganizer = false),
+    )
+    var lastRequestedUserId: Long? = null
+    var deletedEventIds: MutableList<Long> = mutableListOf()
+    var nextError: Throwable? = null
+
+    override suspend fun listEvents(
+        token: String,
+        sort: EventSortOption,
+        participatingOnly: Boolean,
+        filter: PostFilter,
+        limit: Int,
+        offset: Int,
+    ) = EventListResponse(emptyList())
+
+    override suspend fun listOwnEvents(token: String, limit: Int, offset: Int): EventListResponse {
+        nextError?.let { throw it }
+        return EventListResponse(ownEvents)
+    }
+
+    override suspend fun listUserEvents(
+        token: String,
+        userId: Long,
+        limit: Int,
+        offset: Int,
+    ): EventListResponse {
+        nextError?.let { throw it }
+        lastRequestedUserId = userId
+        return EventListResponse(userEvents)
+    }
+
+    override suspend fun getEventDetail(token: String, eventId: Long): EventDetailDto = error("unused")
+    override suspend fun issueCoverUploadUrl(token: String, spec: UploadFileSpec): IssuedUploadUrl = error("unused")
+    override suspend fun uploadBinary(uploadUrl: String, contentType: String, bytes: ByteArray) {}
+    override suspend fun createEvent(token: String, request: CreateEventRequest): EventDetailDto = error("unused")
+    override suspend fun updateEvent(token: String, eventId: Long, request: UpdateEventRequest): EventDetailDto = error("unused")
+    override suspend fun deleteEvent(token: String, eventId: Long): DeleteEventResponse {
+        nextError?.let { throw it }
+        deletedEventIds += eventId
+        return DeleteEventResponse(eventId, "deleted")
+    }
+    override suspend fun cancelEvent(token: String, eventId: Long, cancelReason: String): EventDetailDto = error("unused")
+    override suspend fun toggleLike(token: String, eventId: Long): EventLikeToggleResponse {
+        nextError?.let { throw it }
+        return EventLikeToggleResponse(eventId, liked = true, likeCount = 1)
+    }
+    override suspend fun toggleShare(token: String, eventId: Long): EventShareToggleResponse {
+        nextError?.let { throw it }
+        return EventShareToggleResponse(eventId, shared = true, shareCount = 2)
+    }
+    override suspend fun joinEvent(token: String, eventId: Long): EventJoinResponse = error("unused")
+    override suspend fun cancelParticipation(token: String, eventId: Long): EventCancelParticipationResponse = error("unused")
+    override suspend fun createAnnouncement(token: String, eventId: Long, body: String): EventAnnouncementDto = error("unused")
+    override suspend fun createQuestion(token: String, eventId: Long, body: String): EventQuestionDto = error("unused")
+    override suspend fun createQuestionReply(token: String, eventId: Long, questionId: Long, body: String): EventQuestionReplyDto = error("unused")
+    override suspend fun deleteQuestion(token: String, eventId: Long, questionId: Long): DeleteEventQuestionResponse = error("unused")
+}
+
 class SocialPresentersTest {
     @Test
     fun sd19ProfilePresenterLoadsEditsPinsAndSwitchesTabs() = runTest {
         val api = FakeSocialApi()
-        val presenter = ProfilePresenter(api, StubPostApiForSocial(), InMemorySocialTokenStorage())
+        val eventApi = FakeEventApiForSocial()
+        val presenter = ProfilePresenter(
+            api,
+            StubPostApiForSocial(),
+            eventApi,
+            InMemorySocialTokenStorage(),
+        )
 
         presenter.load()
         assertEquals("田中 太郎", presenter.state.value.profile?.displayName)
@@ -387,6 +492,19 @@ class SocialPresentersTest {
         presenter.togglePinPost(10L)
         assertTrue(presenter.state.value.posts.first().isPinned)
 
+        // イベントタブ切替・いいね・共有・削除(sd19-10〜18・ref イベントの削除)
+        presenter.selectTab(ProfileTab.EVENTS)
+        assertEquals(2, presenter.state.value.events.size)
+        presenter.toggleEventLike(100L)
+        assertTrue(presenter.state.value.events.first().likedByMe)
+        assertEquals(1, presenter.state.value.events.first().likeCount)
+        presenter.toggleEventShare(100L)
+        assertTrue(presenter.state.value.events.first().sharedByMe)
+        assertEquals(2, presenter.state.value.events.first().shareCount)
+        presenter.deleteEvent(100L)
+        assertEquals(listOf(100L), eventApi.deletedEventIds)
+        assertEquals(listOf(101L), presenter.state.value.events.map { it.eventId })
+
         // 共有タブ切替
         presenter.selectTab(ProfileTab.SHARES)
         assertEquals(1, presenter.state.value.sharedPosts.size)
@@ -394,6 +512,7 @@ class SocialPresentersTest {
         // reset() で初期状態に戻る
         presenter.reset()
         assertNull(presenter.state.value.profile)
+        assertTrue(presenter.state.value.events.isEmpty())
     }
 
     @Test
@@ -488,7 +607,14 @@ class SocialPresentersTest {
     @Test
     fun sd22UserProfilePresenterTogglesFollowAndBellAndHandles404() = runTest {
         val api = FakeSocialApi()
-        val presenter = UserProfilePresenter(2L, api, StubPostApiForSocial(), InMemorySocialTokenStorage())
+        val eventApi = FakeEventApiForSocial()
+        val presenter = UserProfilePresenter(
+            2L,
+            api,
+            StubPostApiForSocial(),
+            eventApi,
+            InMemorySocialTokenStorage(),
+        )
 
         presenter.load()
         assertEquals("山田 花子", presenter.state.value.profile?.displayName)
@@ -501,6 +627,18 @@ class SocialPresentersTest {
 
         presenter.toggleNotification()
         assertTrue(presenter.state.value.notifyEnabled)
+
+        // sd22-54〜55: DM を送るコールバックに対象ユーザーIDが渡る
+        var dmTargetId: Long? = null
+        presenter.openDm { dmTargetId = it }
+        assertEquals(2L, dmTargetId)
+
+        // sd22-20〜25: イベントタブで対象ユーザーの公開範囲内イベントを読み込む
+        presenter.selectTab(UserProfileTab.EVENTS)
+        assertEquals(2L, eventApi.lastRequestedUserId)
+        assertEquals(listOf(200L), presenter.state.value.events.map { it.eventId })
+        presenter.toggleEventLike(200L)
+        assertTrue(presenter.state.value.events.first().likedByMe)
 
         // 404 は notFound になる
         api.nextError = ApiException(404, "見つからない")
@@ -605,7 +743,13 @@ class SocialPresentersTest {
         assertNull(tokens1.value)
 
         val tokens2 = InMemorySocialTokenStorage()
-        val userProfile = UserProfilePresenter(2L, api, StubPostApiForSocial(), tokens2)
+        val userProfile = UserProfilePresenter(
+            2L,
+            api,
+            StubPostApiForSocial(),
+            FakeEventApiForSocial(),
+            tokens2,
+        )
         userProfile.load()
         assertTrue(userProfile.state.value.sessionExpired)
         assertNull(tokens2.value)
@@ -661,5 +805,58 @@ class SocialPresentersTest {
         presenter.updateDetail("😀".repeat(500))
         assertTrue(presenter.submit())
         assertEquals("😀".repeat(500), api.lastCreatedReport?.detail)
+    }
+
+    @Test
+    fun sd16NotificationsPresenterDispatchesEventPostAndUserCallbacks() = runTest {
+        val presenter = NotificationsPresenter(FakeSocialApi(), InMemorySocialTokenStorage())
+        var openedPostId: Long? = null
+        var openedUserId: Long? = null
+        var openedEventId: Long? = null
+
+        presenter.openNotification(
+            item = NotificationItem(
+                notificationId = 1L,
+                notificationKind = 10,
+                detail = "イベントが中止されました",
+                createdAt = "2026-12-17T01:00:00Z",
+                eventId = 33L,
+                eventTitle = "中止イベント",
+            ),
+            onOpenPostDetail = { openedPostId = it },
+            onOpenUserProfile = { openedUserId = it },
+            onOpenEventDetail = { openedEventId = it },
+        )
+        assertEquals(33L, openedEventId)
+        assertNull(openedPostId)
+        assertNull(openedUserId)
+
+        presenter.openNotification(
+            item = NotificationItem(
+                notificationId = 2L,
+                notificationKind = 4,
+                detail = "フォローされました",
+                createdAt = "2026-12-17T01:00:00Z",
+                actor = NotificationActor(77L, "山田 花子", "student"),
+            ),
+            onOpenPostDetail = { openedPostId = it },
+            onOpenUserProfile = { openedUserId = it },
+            onOpenEventDetail = { openedEventId = it },
+        )
+        assertEquals(77L, openedUserId)
+
+        presenter.openNotification(
+            item = NotificationItem(
+                notificationId = 3L,
+                notificationKind = 1,
+                detail = "いいねしました",
+                createdAt = "2026-12-17T01:00:00Z",
+                targetPostId = 88L,
+            ),
+            onOpenPostDetail = { openedPostId = it },
+            onOpenUserProfile = { openedUserId = it },
+            onOpenEventDetail = { openedEventId = it },
+        )
+        assertEquals(88L, openedPostId)
     }
 }

@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.launch
 
 @Composable
@@ -53,6 +54,9 @@ fun ProfileScreen(
     onOpenFollowList: (Long, FollowListTab) -> Unit,
     onOpenPostDetail: (Long) -> Unit,
     onOpenUserProfile: (Long) -> Unit,
+    onOpenEventDetail: (Long) -> Unit,
+    onEditEvent: (Long) -> Unit,
+    onReportEvent: (Long) -> Unit,
     onSessionExpired: () -> Unit,
 ) {
     val ui by presenter.state.collectAsState()
@@ -81,7 +85,7 @@ fun ProfileScreen(
                         placeholder = { Text("本文を入力してください") },
                     )
                     Text(
-                        text = "${ui.editingBody.trim().length}/300",
+                        text = "${ui.editingBody.trim().codePointLength()}/300",
                         fontSize = 11.sp,
                         color = KamattaColors.TextSecondary,
                     )
@@ -391,16 +395,42 @@ fun ProfileScreen(
                     }
 
                     if (ui.selectedTab == ProfileTab.EVENTS) {
-                        item {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "イベント一覧はイベント機能スライスの実装後に表示されます。",
-                                    fontSize = 13.sp,
-                                    color = KamattaColors.TextSecondary,
-                                )
+                        // sd19-10〜18・42〜43・ref イベントの削除: 参加するイベントと自分のイベントを日付順で表示する
+                        if (ui.isLoading && !ui.eventsLoaded) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        } else if (ui.events.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "参加・主催するイベントはまだありません。",
+                                        fontSize = 13.sp,
+                                        color = KamattaColors.TextSecondary,
+                                    )
+                                }
+                            }
+                        } else {
+                            items(ui.events, key = { "event-${it.eventId}" }) { ev ->
+                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    EventCard(
+                                        event = ev,
+                                        onClick = { onOpenEventDetail(ev.eventId) },
+                                        onToggleLike = { scope.launch { presenter.toggleEventLike(ev.eventId) } },
+                                        onToggleShare = { scope.launch { presenter.toggleEventShare(ev.eventId) } },
+                                        onEdit = { onEditEvent(ev.eventId) },
+                                        onDeleteConfirmed = { scope.launch { presenter.deleteEvent(ev.eventId) } },
+                                        onReport = { onReportEvent(ev.eventId) },
+                                    )
+                                }
                             }
                         }
                     } else if (displayedPosts.isEmpty()) {

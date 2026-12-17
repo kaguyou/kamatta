@@ -1,6 +1,6 @@
 package jp.kamatta.app.ui
 
-// sd16 通知画面(自分あての通知一覧・すべて/投稿/イベントのタブ・押したら投稿詳細/ユーザープロフィールへ)。
+// sd16 通知画面(自分あての通知一覧・すべて/投稿/イベントのタブ・押したら投稿詳細/ユーザープロフィール/イベント詳細へ)。
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -81,6 +81,7 @@ fun NotificationsScreen(
     onBack: () -> Unit,
     onOpenPostDetail: (Long) -> Unit,
     onOpenUserProfile: (Long) -> Unit,
+    onOpenEventDetail: (Long) -> Unit,
     onSessionExpired: () -> Unit,
 ) {
     val ui by presenter.state.collectAsState()
@@ -180,13 +181,12 @@ fun NotificationsScreen(
                 NotificationRow(
                     item = item,
                     onClick = {
-                        when (val dest = notificationDestination(item)) {
-                            is NotificationDestination.PostDetail -> onOpenPostDetail(dest.postId)
-                            is NotificationDestination.UserProfile -> onOpenUserProfile(dest.userId)
-                            // sd16-15〜16: イベント詳細はイベントの画面ができてからつなぐ(#152)
-                            is NotificationDestination.EventDetail -> presenter.showEventNotReadyNotice()
-                            NotificationDestination.None -> Unit
-                        }
+                        presenter.openNotification(
+                            item = item,
+                            onOpenPostDetail = onOpenPostDetail,
+                            onOpenUserProfile = onOpenUserProfile,
+                            onOpenEventDetail = onOpenEventDetail,
+                        )
                     },
                 )
             }

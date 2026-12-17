@@ -43,6 +43,8 @@ fun EventListScreen(
     onOpenFilter: (PostFilter) -> Unit,
     onOpenDetail: (Long) -> Unit,
     onOpenEditor: (Long?) -> Unit,
+    onOpenCalendar: () -> Unit,
+    onReportEvent: (Long) -> Unit,
     onSessionExpired: () -> Unit,
 ) {
     val ui by presenter.state.collectAsState()
@@ -61,31 +63,52 @@ fun EventListScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // sd07-29〜30: クラス(絞り込み)を押す
-                EventPill(
-                    label = if (ui.filter.isActive) "絞り込み中" else "学科・クラス",
-                    selected = ui.filter.isActive,
-                    onClick = { onOpenFilter(ui.filter) },
-                )
-                // sd07-10〜18: 開催が近い順・人気順
-                EventSortOption.entries.forEach { sort ->
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // sd07-29〜30: クラス(絞り込み)を押す
                     EventPill(
-                        label = sort.label,
-                        selected = ui.sort == sort,
-                        onClick = { scope.launch { presenter.selectSort(sort) } },
+                        label = if (ui.filter.isActive) "絞り込み中" else "学科・クラス",
+                        selected = ui.filter.isActive,
+                        onClick = { onOpenFilter(ui.filter) },
+                    )
+                    // sd07-10〜18: 開催が近い順・人気順
+                    EventSortOption.entries.forEach { sort ->
+                        EventPill(
+                            label = sort.label,
+                            selected = ui.sort == sort,
+                            onClick = { scope.launch { presenter.selectSort(sort) } },
+                        )
+                    }
+                    // sd07-19〜28: 参加中
+                    EventPill(
+                        label = "参加中",
+                        selected = ui.participatingOnly,
+                        onClick = { scope.launch { presenter.toggleParticipating() } },
                     )
                 }
-                // sd07-19〜28: 参加中
-                EventPill(
-                    label = "参加中",
-                    selected = ui.participatingOnly,
-                    onClick = { scope.launch { presenter.toggleParticipating() } },
-                )
+                // sd07・sd11: カレンダーへの入口(fragment_events.xml btn2)
+                Surface(
+                    onClick = onOpenCalendar,
+                    shape = RoundedCornerShape(12.dp),
+                    color = KamattaColors.PrimaryContainer,
+                ) {
+                    Text(
+                        text = "カレンダー",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = KamattaColors.OnPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
 
             if (ui.filter.isActive) {
@@ -159,6 +182,7 @@ fun EventListScreen(
                                 onToggleShare = { scope.launch { presenter.toggleShare(ev.eventId) } },
                                 onEdit = { onOpenEditor(ev.eventId) },
                                 onDeleteConfirmed = { scope.launch { presenter.deleteEvent(ev.eventId) } },
+                                onReport = { onReportEvent(ev.eventId) },
                             )
                         }
                     }

@@ -26,6 +26,21 @@ interface EventApi {
         offset: Int = 0,
     ): EventListResponse
 
+    /** sd19-10〜18: 自分のプロフィールのイベントタブ(主催・参加中イベント一覧)。 */
+    suspend fun listOwnEvents(
+        token: String,
+        limit: Int = 20,
+        offset: Int = 0,
+    ): EventListResponse
+
+    /** sd22-20〜25: 指定ユーザーのイベントタブ(公開範囲内の主催・参加中イベント一覧)。 */
+    suspend fun listUserEvents(
+        token: String,
+        userId: Long,
+        limit: Int = 20,
+        offset: Int = 0,
+    ): EventListResponse
+
     suspend fun getEventDetail(token: String, eventId: Long): EventDetailDto
     suspend fun issueCoverUploadUrl(token: String, spec: UploadFileSpec): IssuedUploadUrl
     suspend fun uploadBinary(uploadUrl: String, contentType: String, bytes: ByteArray)
@@ -69,6 +84,33 @@ class HttpEventApi(
             filter.college?.let { parameter("college", it) }
             filter.departmentId?.let { parameter("department_id", it) }
             filter.grade?.let { parameter("grade", it) }
+            parameter("limit", limit)
+            parameter("offset", offset)
+        }
+        return parseOrThrow(res)
+    }
+
+    override suspend fun listOwnEvents(
+        token: String,
+        limit: Int,
+        offset: Int,
+    ): EventListResponse {
+        val res = client.get("$root/profile/me/events") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            parameter("limit", limit)
+            parameter("offset", offset)
+        }
+        return parseOrThrow(res)
+    }
+
+    override suspend fun listUserEvents(
+        token: String,
+        userId: Long,
+        limit: Int,
+        offset: Int,
+    ): EventListResponse {
+        val res = client.get("$root/users/$userId/events") {
+            header(HttpHeaders.Authorization, "Bearer $token")
             parameter("limit", limit)
             parameter("offset", offset)
         }

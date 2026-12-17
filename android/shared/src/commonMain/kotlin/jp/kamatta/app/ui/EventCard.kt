@@ -45,6 +45,7 @@ fun EventCard(
     onToggleShare: () -> Unit,
     onEdit: () -> Unit,
     onDeleteConfirmed: () -> Unit,
+    onReport: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -105,6 +106,22 @@ fun EventCard(
                                 onClick = {
                                     menuOpen = false
                                     confirmDelete = true
+                                },
+                            )
+                        }
+                    }
+                } else if (onReport != null) {
+                    // sd06-1: 主催者以外のイベントの … から通報画面へ
+                    Box {
+                        TextButton(onClick = { menuOpen = true }) {
+                            Text("…", color = KamattaColors.TextSecondary, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("このイベントを通報") },
+                                onClick = {
+                                    menuOpen = false
+                                    onReport()
                                 },
                             )
                         }

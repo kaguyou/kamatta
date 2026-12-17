@@ -13,6 +13,9 @@ import jp.kamatta.app.data.SearchTab
 import jp.kamatta.app.data.SearchUserItem
 import jp.kamatta.app.data.TrendingKeyword
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.JstDate
+import jp.kamatta.app.util.parseIsoToJstDateTime
+import jp.kamatta.app.util.todayJstDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -220,6 +223,29 @@ class SearchPresenter(
 
     fun showInfoMessage(message: String) {
         _state.update { it.copy(infoMessage = message) }
+    }
+
+    /** sd15-43〜44: 検索結果のユーザーを押したらユーザープロフィール画面(sd22)へ移る。 */
+    fun openUser(userId: Long, onOpenUserProfile: (Long) -> Unit) {
+        onOpenUserProfile(userId)
+    }
+
+    /** sd15: 検索結果のイベントを押したらイベント詳細画面(sd08)へ移る。 */
+    fun openEvent(eventId: Long, onOpenEventDetail: (Long) -> Unit) {
+        onOpenEventDetail(eventId)
+    }
+
+    /**
+     * sd15「次の予定」の「見る」(product-specs/検索.md):
+     * 開始日(JST)とユーザー予定ID(イベントなら null)をカレンダー画面(sd11)へ渡す。
+     */
+    fun openNextSchedule(
+        item: NextScheduleItem,
+        onOpenCalendar: (date: JstDate, expandScheduleId: Long?) -> Unit,
+    ) {
+        val date = parseIsoToJstDateTime(item.startsAt)?.date ?: todayJstDate()
+        val scheduleId = if (item.kind == "user_schedule") item.id else null
+        onOpenCalendar(date, scheduleId)
     }
 
     private suspend fun executeSearch(
