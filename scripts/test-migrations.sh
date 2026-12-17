@@ -3,7 +3,8 @@
 #   1. 使い捨ての PostgreSQL 17(compose.yaml・本番の Supabase と同じメジャー版)をコンテナで立てる
 #   2. backend/migrations/*.sql を番号の順に全部流す。1 本でも失敗したら落とす
 #   3. backend/db-tests/*.sql を流す(RLS が無効な表が無いこと、制約ごとに違反する書き込みが弾かれること)
-#   4. 同じコンテナ内に新しい DB を作り、Rust の infra DB テスト(`backend/tests/infra_db.rs`)を回す
+#   4. テーブルレイアウトの型・必須・初期値が、流した DB と同じか比べる(scripts/gen-table-layout.py --check-db)
+#   5. 同じコンテナ内に新しい DB を作り、Rust の infra DB テスト(`backend/tests/infra_db.rs`)を回す
 #
 # 手元の DB(make db-up)には触らない。ホスト側は 127.0.0.1 の空きポートを自動で借りる。
 # コンテナの道具(docker / podman)が無いときは、手元では大きく言って飛ばし、
@@ -69,6 +70,21 @@ for f in backend/db-tests/*.sql; do
   fi
 done
 
+# テーブルレイアウト(docs/generated/table-layout/)の型・必須・初期値が、流した DB と合っているか
+. scripts/find-python.sh
+if [ ${#PY[@]} -gt 0 ]; then
+  columns=$(psql -At -c "
+    SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, coalesce(pg_get_expr(d.adbin, d.adrelid), '')
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+      LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped") || status=1
+  printf '[test-db] '
+  printf '%s\n' "$columns" | "${PY[@]}" scripts/gen-table-layout.py --check-db || status=1
+else
+  echo "[test-db] !!! スキップ: Python 3 が無いので、テーブルレイアウトと DB を比べていない !!!" >&2
+fi
+
+# Rust の infra DB テスト(上の検査が全部通ったときだけ)
 if [ "$status" -eq 0 ]; then
   host_port=$("$runtime" port "$name" 5432/tcp 2>/dev/null | awk -F: 'NR==1 {print $NF}')
   if [ -z "$host_port" ]; then

@@ -6,6 +6,7 @@
 | [adr/](adr/) | 技術・設計判断の記録(仕様の決定は product-specs)。1 判断 1 ファイル、番号順 |
 | [classdiag/](classdiag/README.md) | 詳細クラス図の PlantUML(**正**)。エンティティ 42・DM 32・ctl 41・画面 40。描画は `make gen-classdiag` → `docs/generated/classdiag/` |
 | [er-diagram.md](er-diagram.md) | ER 図(**正**)。表 44 の列・型・キー・制約を Mermaid の図と表で。migrations(#28)の元 |
+| [テーブル一覧](../generated/table-layout/table-list.md)・[テーブルレイアウト](../generated/table-layout/table-layout.md) | ER 図から自動で作った、表の一覧と表ごとの列の詳細(手で直さない) |
 | [admin-operation-log-targets.md](admin-operation-log-targets.md) | 管理者操作ログの操作種別(1〜13)と、それぞれの対象(どの表の ID を入れるか)。シーケンス図の記録の場面から洗い出した |
 | [user-operation-types.md](user-operation-types.md) | ユーザー操作ログの操作種別(`user_operation_logs.operation`)の番号一覧。sd01 から順に実装と揃えて追記する |
 | [reviews/classdiag-review-2026-12-03.md](reviews/classdiag-review-2026-12-03.md) | 詳細クラス図(4 層・36 エンティティ)のレビュー。DM の戻り値・引数の欠落、重複メソッド、主キーの欠落、シーケンス図との食い違いと実装への対応表 |
