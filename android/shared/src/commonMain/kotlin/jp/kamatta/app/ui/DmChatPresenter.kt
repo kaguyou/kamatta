@@ -1,0 +1,317 @@
+package jp.kamatta.app.ui
+
+// sd18 DMトーク画面の Presenter(新着取得は ADR-0092 の 5 秒ポーリング)。
+import jp.kamatta.app.data.ApiException
+import jp.kamatta.app.data.DmApi
+import jp.kamatta.app.data.DmMessageItem
+import jp.kamatta.app.data.DmPartner
+import jp.kamatta.app.data.SendDmMediaInput
+import jp.kamatta.app.data.SendDmRequest
+import jp.kamatta.app.data.UploadFileSpec
+import jp.kamatta.app.data.UploadUrlsRequest
+import jp.kamatta.app.platform.MediaPickResult
+import jp.kamatta.app.platform.MediaPicker
+import jp.kamatta.app.platform.PickedMedia
+import jp.kamatta.app.platform.TokenStorage
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/** ADR-0092: DM トーク画面を開いている間の新着メッセージ取得間隔(5 秒)。 */
+const val DM_POLL_INTERVAL_MS: Long = 5_000L
+
+private const val MAX_DM_BODY_CODE_POINTS = 300
+private const val MAX_DM_PHOTOS = 4
+
+data class DmChatUiState(
+    val roomId: Long? = null,
+    val partner: DmPartner? = null,
+    val messages: List<DmMessageItem> = emptyList(),
+    val messageInput: String = "",
+    val attachedMedia: List<PickedMedia> = emptyList(),
+    val isLoading: Boolean = true,
+    val isSending: Boolean = false,
+    val validationError: String? = null,
+    val errorMessage: String? = null,
+    val sessionExpired: Boolean = false,
+) {
+    val canSendToPartner: Boolean
+        get() = partner?.isActive ?: true
+
+    val hasPhotos: Boolean
+        get() = attachedMedia.any { !it.isVideo }
+
+    val hasVideo: Boolean
+        get() = attachedMedia.any { it.isVideo }
+
+    fun bodyCodePointCount(): Int = countUnicodeCodePoints(messageInput.trim())
+}
+
+/** sd18 DMトーク画面の Presenter。 */
+class DmChatPresenter(
+    private val initialRoomId: Long?,
+    private val initialPartnerUserId: Long?,
+    private val api: DmApi,
+    private val tokenStorage: TokenStorage,
+    private val mediaPicker: MediaPicker,
+) {
+    private val _state = MutableStateFlow(DmChatUiState(roomId = initialRoomId))
+    val state: StateFlow<DmChatUiState> = _state.asStateFlow()
+
+    /** sd18-1〜12: ルームを開き(未作成なら作成し)、メッセージ一覧を取得して既読にする。 */
+    suspend fun loadInitial() {
+        val token = tokenStorage.load()
+        if (token.isNullOrBlank()) {
+            expireSession()
+            return
+        }
+        _state.update { it.copy(isLoading = true, errorMessage = null) }
+
+        val resolvedRoomId = _state.value.roomId ?: run {
+            val partnerId = initialPartnerUserId
+            if (partnerId == null) {
+                _state.update {
+                    it.copy(isLoading = false, errorMessage = "ルームまたは相手が指定されていません")
+                }
+                return
+            }
+            val opened = runCatching { api.openRoom(token, partnerId) }.getOrElse { err ->
+                handleFailure(err)
+                return
+            }
+            _state.update { it.copy(roomId = opened.roomId, partner = opened.partner) }
+            opened.roomId
+        }
+
+        runCatching { api.listMessages(token, resolvedRoomId) }.fold(
+            onSuccess = { res ->
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        roomId = res.roomId,
+                        partner = res.partner,
+                        messages = res.messages,
+                        errorMessage = null,
+                    )
+                }
+            },
+            onFailure = { handleFailure(it) },
+        )
+    }
+
+    /** ADR-0092: 最後に受け取ったメッセージ ID より新しいメッセージをポーリングで取得する。 */
+    suspend fun pollNewMessages() {
+        val roomId = _state.value.roomId ?: return
+        if (_state.value.isLoading || _state.value.sessionExpired) return
+        val token = tokenStorage.load() ?: return expireSession()
+        val lastId = _state.value.messages.maxOfOrNull { it.messageId }
+
+        runCatching { api.listMessages(token, roomId, afterId = lastId) }.fold(
+            onSuccess = { res ->
+                _state.update { s ->
+                    val merged = if (lastId == null) {
+                        res.messages
+                    } else {
+                        val existingIds = s.messages.mapTo(HashSet()) { it.messageId }
+                        // 送信の応答と行き違いで ID が前後しても、表示はメッセージ ID の昇順にそろえる
+                        (s.messages + res.messages.filterNot { it.messageId in existingIds })
+                            .sortedBy { it.messageId }
+                    }
+                    s.copy(partner = res.partner, messages = merged)
+                }
+            },
+            onFailure = { err ->
+                if (err is ApiException && err.statusCode == 401) {
+                    expireSession()
+                }
+            },
+        )
+    }
+
+    fun updateMessageInput(value: String) {
+        _state.update { it.copy(messageInput = value, validationError = null) }
+    }
+
+    /** sd18-13〜14: 写真を最大 4 枚まで選択する(動画とは同時添付不可: product-specs/投稿とDM.md)。 */
+    suspend fun pickPhotos() {
+        val current = _state.value
+        if (current.hasVideo) {
+            _state.update { it.copy(validationError = "写真と動画は一緒に添付できません") }
+            return
+        }
+        val remaining = MAX_DM_PHOTOS - current.attachedMedia.size
+        if (remaining <= 0) {
+            _state.update { it.copy(validationError = "写真は最大 4 枚まで添付できます") }
+            return
+        }
+        when (val result = mediaPicker.pickPhotos(remaining)) {
+            is MediaPickResult.Success -> {
+                _state.update {
+                    it.copy(
+                        attachedMedia = (it.attachedMedia + result.items).take(MAX_DM_PHOTOS),
+                        validationError = null,
+                    )
+                }
+            }
+            MediaPickResult.Cancelled -> Unit
+            is MediaPickResult.Error -> {
+                _state.update { it.copy(errorMessage = result.message) }
+            }
+        }
+    }
+
+    /** sd18-13〜14: 動画を 1 本選択する(写真とは同時添付不可)。 */
+    suspend fun pickVideo() {
+        val current = _state.value
+        if (current.hasPhotos) {
+            _state.update { it.copy(validationError = "写真と動画は一緒に添付できません") }
+            return
+        }
+        if (current.hasVideo) {
+            _state.update { it.copy(validationError = "動画は 1 本まで添付できます") }
+            return
+        }
+        when (val result = mediaPicker.pickVideo()) {
+            is MediaPickResult.Success -> {
+                val first = result.items.firstOrNull() ?: return
+                _state.update { it.copy(attachedMedia = listOf(first), validationError = null) }
+            }
+            MediaPickResult.Cancelled -> Unit
+            is MediaPickResult.Error -> {
+                _state.update { it.copy(errorMessage = result.message) }
+            }
+        }
+    }
+
+    fun removeAttachment(index: Int) {
+        _state.update { s ->
+            s.copy(
+                attachedMedia = s.attachedMedia.filterIndexed { i, _ -> i != index },
+                validationError = null,
+            )
+        }
+    }
+
+    /** sd18-15〜31: メッセージを送信する(添付があれば一時アップロード URL 発行 → PUT → 送信)。 */
+    suspend fun sendMessage(): Boolean {
+        val current = _state.value
+        val roomId = current.roomId ?: return false
+        if (!current.canSendToPartner) {
+            _state.update { it.copy(validationError = "この相手にはメッセージを送信できません") }
+            return false
+        }
+        val trimmedBody = current.messageInput.trim().takeIf { it.isNotEmpty() }
+        if (trimmedBody == null && current.attachedMedia.isEmpty()) {
+            // sd18-31: メッセージも画像もない場合
+            _state.update {
+                it.copy(validationError = "メッセージ本文か写真・動画を入力してください")
+            }
+            return false
+        }
+        if (trimmedBody != null && countUnicodeCodePoints(trimmedBody) > MAX_DM_BODY_CODE_POINTS) {
+            _state.update {
+                it.copy(validationError = "メッセージは $MAX_DM_BODY_CODE_POINTS 文字以内で入力してください")
+            }
+            return false
+        }
+
+        val token = tokenStorage.load()
+        if (token.isNullOrBlank()) {
+            expireSession()
+            return false
+        }
+
+        _state.update { it.copy(isSending = true, validationError = null, errorMessage = null) }
+
+        val mediaInput = if (current.attachedMedia.isNotEmpty()) {
+            val fileKind = if (current.hasVideo) "video" else "photo"
+            val specs = current.attachedMedia.map {
+                UploadFileSpec(contentType = it.contentType, sizeBytes = it.bytes.size.toLong())
+            }
+            val issued = runCatching {
+                api.issueUploadUrls(token, UploadUrlsRequest(fileKind = fileKind, files = specs))
+            }.getOrElse { err ->
+                handleFailure(err)
+                return false
+            }
+            if (issued.uploads.size != current.attachedMedia.size) {
+                _state.update {
+                    it.copy(isSending = false, errorMessage = "アップロード先の件数が一致しません")
+                }
+                return false
+            }
+            for ((picked, upload) in current.attachedMedia.zip(issued.uploads)) {
+                runCatching {
+                    api.uploadBinary(upload.uploadUrl, upload.contentType, picked.bytes)
+                }.getOrElse { err ->
+                    handleFailure(err)
+                    return false
+                }
+            }
+            SendDmMediaInput(
+                fileKind = fileKind,
+                storagePaths = issued.uploads.map { it.storagePath },
+            )
+        } else {
+            null
+        }
+
+        return runCatching {
+            api.sendMessage(token, roomId, SendDmRequest(body = trimmedBody, media = mediaInput))
+        }.fold(
+            onSuccess = { sent ->
+                _state.update { s ->
+                    val exists = s.messages.any { it.messageId == sent.messageId }
+                    s.copy(
+                        isSending = false,
+                        messageInput = "",
+                        attachedMedia = emptyList(),
+                        messages = if (exists) s.messages else (s.messages + sent).sortedBy { it.messageId },
+                        validationError = null,
+                        errorMessage = null,
+                    )
+                }
+                true
+            },
+            onFailure = { err ->
+                handleFailure(err)
+                false
+            },
+        )
+    }
+
+    private fun handleFailure(err: Throwable) {
+        if (err is ApiException && err.statusCode == 401) {
+            expireSession()
+            return
+        }
+        _state.update {
+            it.copy(
+                isLoading = false,
+                isSending = false,
+                errorMessage = err.message ?: "DM の通信に失敗しました",
+            )
+        }
+    }
+
+    private fun expireSession() {
+        tokenStorage.clear()
+        _state.update { it.copy(isLoading = false, isSending = false, sessionExpired = true) }
+    }
+}
+
+/** サロゲートペア(絵文字等)を 1 文字として数える(backend の `chars().count()` に合わせる)。 */
+internal fun countUnicodeCodePoints(text: String): Int {
+    var count = 0
+    var i = 0
+    while (i < text.length) {
+        if (text[i].isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) {
+            i += 2
+        } else {
+            i += 1
+        }
+        count += 1
+    }
+    return count
+}

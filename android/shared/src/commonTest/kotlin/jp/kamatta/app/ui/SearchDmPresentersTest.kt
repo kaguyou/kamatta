@@ -1,0 +1,385 @@
+package jp.kamatta.app.ui
+
+import jp.kamatta.app.data.ApiException
+import jp.kamatta.app.data.CreateCommentRequest
+import jp.kamatta.app.data.CreatePostRequest
+import jp.kamatta.app.data.DeletePostResponse
+import jp.kamatta.app.data.DepartmentsResponse
+import jp.kamatta.app.data.DmApi
+import jp.kamatta.app.data.DmMediaItem
+import jp.kamatta.app.data.DmMessageItem
+import jp.kamatta.app.data.DmMessagesResponse
+import jp.kamatta.app.data.DmPartner
+import jp.kamatta.app.data.DmRoomListResponse
+import jp.kamatta.app.data.DmRoomSummary
+import jp.kamatta.app.data.DraftItem
+import jp.kamatta.app.data.DraftListResponse
+import jp.kamatta.app.data.FollowingTimelineResponse
+import jp.kamatta.app.data.IssuedUploadUrl
+import jp.kamatta.app.data.LikeToggleResponse
+import jp.kamatta.app.data.NextScheduleItem
+import jp.kamatta.app.data.OpenDmRoomResponse
+import jp.kamatta.app.data.PollVoteResponse
+import jp.kamatta.app.data.PostApi
+import jp.kamatta.app.data.PostAuthor
+import jp.kamatta.app.data.PostCountResponse
+import jp.kamatta.app.data.PostDetailResponse
+import jp.kamatta.app.data.PostFilter
+import jp.kamatta.app.data.PostItem
+import jp.kamatta.app.data.SaveDraftRequest
+import jp.kamatta.app.data.SearchApi
+import jp.kamatta.app.data.SearchDiscoverResponse
+import jp.kamatta.app.data.SearchFacilityItem
+import jp.kamatta.app.data.SearchResponse
+import jp.kamatta.app.data.SearchTab
+import jp.kamatta.app.data.SearchUserItem
+import jp.kamatta.app.data.SendDmRequest
+import jp.kamatta.app.data.ShareToggleResponse
+import jp.kamatta.app.data.TimelineResponse
+import jp.kamatta.app.data.TrendingKeyword
+import jp.kamatta.app.data.UploadUrlsRequest
+import jp.kamatta.app.data.UploadUrlsResponse
+import jp.kamatta.app.platform.MediaPickResult
+import jp.kamatta.app.platform.MediaPicker
+import jp.kamatta.app.platform.PickedMedia
+import jp.kamatta.app.platform.TokenStorage
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private class SearchDmTokenStorage(var token: String? = "valid-token") : TokenStorage {
+    override fun load(): String? = token
+    override fun save(token: String) {
+        this.token = token
+    }
+    override fun clear() {
+        token = null
+    }
+}
+
+private class SearchDmMediaPicker(
+    var photoResult: MediaPickResult = MediaPickResult.Cancelled,
+    var videoResult: MediaPickResult = MediaPickResult.Cancelled,
+) : MediaPicker {
+    override suspend fun pickPhotos(maxCount: Int): MediaPickResult = photoResult
+    override suspend fun pickVideo(): MediaPickResult = videoResult
+}
+
+private class FakeSearchApi : SearchApi {
+    var discoverResult: () -> SearchDiscoverResponse = {
+        SearchDiscoverResponse(
+            recentKeywords = listOf("図書館"),
+            trending = listOf(TrendingKeyword("新歓交流会", 4)),
+            nextSchedule = NextScheduleItem(
+                kind = "user_schedule",
+                id = 1,
+                title = "4限 情報処理演習",
+                startsAt = "2026-12-17T05:40:00Z",
+                endsAt = "2026-12-17T07:10:00Z",
+                allDay = false,
+                category = 1,
+            ),
+        )
+    }
+    val recordedCalls = mutableListOf<Triple<String, SearchTab, Boolean>>()
+    var searchResult: (String, SearchTab) -> SearchResponse = { q, tab ->
+        SearchResponse(
+            keyword = q,
+            tab = tab.apiValue,
+            facilities = listOf(SearchFacilityItem(10, "中央図書館", 2, 1, "1号館", 3, null, 1)),
+            posts = listOf(
+                PostItem(
+                    postId = 100,
+                    author = PostAuthor(2, "山田 花子", "student"),
+                    body = "図書館 空いてます",
+                    visibility = "whole_campus",
+                    postedAt = "2026-12-17T03:00:00Z",
+                    likeCount = 2,
+                ),
+            ),
+            users = listOf(SearchUserItem(2, "山田 花子", "student")),
+        )
+    }
+
+    override suspend fun getDiscover(token: String): SearchDiscoverResponse = discoverResult()
+
+    override suspend fun search(
+        token: String,
+        query: String,
+        tab: SearchTab,
+        filter: PostFilter,
+        recordHistory: Boolean,
+        limit: Int,
+        offset: Int,
+    ): SearchResponse {
+        recordedCalls.add(Triple(query, tab, recordHistory))
+        return searchResult(query, tab)
+    }
+}
+
+private class StubPostApi : PostApi {
+    override suspend fun getDepartments(token: String) = DepartmentsResponse(emptyList())
+    override suspend fun getTimeline(token: String, filter: PostFilter, limit: Int, offset: Int) =
+        TimelineResponse(emptyList())
+    override suspend fun getFollowingTimeline(token: String, filter: PostFilter, limit: Int, offset: Int) =
+        FollowingTimelineResponse(emptyList())
+    override suspend fun getPostCount(token: String, tab: String, filter: PostFilter) =
+        PostCountResponse(0)
+    override suspend fun getDrafts(token: String) = DraftListResponse(emptyList())
+    override suspend fun saveDraft(token: String, request: SaveDraftRequest): DraftItem = error("unused")
+    override suspend fun issueUploadUrls(token: String, request: UploadUrlsRequest) =
+        UploadUrlsResponse(emptyList())
+    override suspend fun uploadBinary(uploadUrl: String, contentType: String, bytes: ByteArray) = Unit
+    override suspend fun createPost(token: String, request: CreatePostRequest): PostItem = error("unused")
+    override suspend fun getPostDetail(token: String, postId: Long): PostDetailResponse = error("unused")
+    override suspend fun createComment(token: String, postId: Long, body: String): PostItem = error("unused")
+    override suspend fun toggleLike(token: String, postId: Long) = LikeToggleResponse(postId, true, 3)
+    override suspend fun toggleShare(token: String, postId: Long) = ShareToggleResponse(postId, true, 1)
+    override suspend fun votePoll(token: String, postId: Long, sortOrder: Int): PollVoteResponse = error("unused")
+    override suspend fun deletePost(token: String, postId: Long) = DeletePostResponse(postId, "deleted")
+}
+
+private class FakeDmApi : DmApi {
+    var roomsResponse: () -> DmRoomListResponse = {
+        DmRoomListResponse(
+            rooms = listOf(
+                DmRoomSummary(
+                    roomId = 1,
+                    partner = DmPartner(2, "山田 花子", "student"),
+                    lastMessageBody = "ありがとう！",
+                    lastMessageAt = "2026-12-17T04:00:00Z",
+                    unreadCount = 1,
+                ),
+            ),
+            hasUnreadDm = true,
+        )
+    }
+    var partner = DmPartner(2, "山田 花子", "student")
+    val messages = mutableListOf(
+        DmMessageItem(
+            messageId = 1,
+            roomId = 1,
+            senderId = 2,
+            isMine = false,
+            body = "こんにちは",
+            sentAt = "2026-12-17T03:00:00Z",
+            isRead = true,
+        ),
+    )
+    var uploadedCount = 0
+    var fail401 = false
+    /** 送信とポーリングの行き違いを再現するため、after_id を無視して全件返す。 */
+    var ignoreAfterId = false
+
+    override suspend fun listRooms(token: String): DmRoomListResponse {
+        if (fail401) throw ApiException(401, "未認証")
+        return roomsResponse()
+    }
+
+    override suspend fun openRoom(token: String, partnerUserId: Long): OpenDmRoomResponse {
+        if (fail401) throw ApiException(401, "未認証")
+        return OpenDmRoomResponse(roomId = 1, partner = partner, created = true)
+    }
+
+    override suspend fun listMessages(
+        token: String,
+        roomId: Long,
+        afterId: Long?,
+        limit: Int,
+    ): DmMessagesResponse {
+        if (fail401) throw ApiException(401, "未認証")
+        val filtered = if (afterId == null || ignoreAfterId) {
+            messages.toList()
+        } else {
+            messages.filter { it.messageId > afterId }
+        }
+        return DmMessagesResponse(roomId = roomId, partner = partner, messages = filtered)
+    }
+
+    override suspend fun issueUploadUrls(token: String, request: UploadUrlsRequest): UploadUrlsResponse {
+        return UploadUrlsResponse(
+            uploads = request.files.mapIndexed { idx, spec ->
+                IssuedUploadUrl(
+                    uploadUrl = "/dev/media/upload/t$idx",
+                    storagePath = "dm/1/file$idx.jpg",
+                    method = "PUT",
+                    contentType = spec.contentType,
+                    expiresInSecs = 300,
+                )
+            },
+        )
+    }
+
+    override suspend fun uploadBinary(uploadUrl: String, contentType: String, bytes: ByteArray) {
+        uploadedCount++
+    }
+
+    override suspend fun sendMessage(token: String, roomId: Long, request: SendDmRequest): DmMessageItem {
+        val nextId = (messages.maxOfOrNull { it.messageId } ?: 0L) + 1L
+        val created = DmMessageItem(
+            messageId = nextId,
+            roomId = roomId,
+            senderId = 1,
+            isMine = true,
+            body = request.body,
+            sentAt = "2026-12-17T04:10:00Z",
+            isRead = false,
+            media = request.media?.storagePaths?.mapIndexed { idx, p ->
+                DmMediaItem(idx + 1, request.media.fileKind, "https://signed.example/$p")
+            } ?: emptyList(),
+        )
+        messages.add(created)
+        return created
+    }
+}
+
+class SearchDmPresentersTest {
+
+    @Test
+    fun sd15_検索前情報の読み込みと全角空白拒否とタブ切替とresetを確認できる() = runTest {
+        val api = FakeSearchApi()
+        val tokens = SearchDmTokenStorage()
+        val presenter = SearchPresenter(api, StubPostApi(), tokens)
+
+        presenter.loadDiscover()
+        assertEquals(listOf("図書館"), presenter.state.value.recentKeywords)
+        assertEquals("4限 情報処理演習", presenter.state.value.nextSchedule?.title)
+
+        // 全角スペースのみは API を呼ばずにエラー表示
+        presenter.submitSearch("　  　")
+        assertNotNull(presenter.state.value.errorMessage)
+        assertTrue(api.recordedCalls.isEmpty())
+
+        // キーワード検索は履歴記録あり(true)、タブ切替は履歴記録なし(false)
+        presenter.submitSearch("　図書館 ")
+        assertEquals("図書館", presenter.state.value.activeKeyword)
+        assertEquals(1, presenter.state.value.posts.size)
+        assertEquals(Triple("図書館", SearchTab.POPULAR, true), api.recordedCalls[0])
+
+        presenter.selectTab(SearchTab.USERS)
+        assertEquals(Triple("図書館", SearchTab.USERS, false), api.recordedCalls[1])
+        assertEquals("山田 花子", presenter.state.value.users.first().displayName)
+
+        // いいね操作の反映と reset
+        presenter.selectTab(SearchTab.POPULAR)
+        presenter.toggleLike(100)
+        assertEquals(3, presenter.state.value.posts.first().likeCount)
+
+        presenter.reset()
+        assertNull(presenter.state.value.activeKeyword)
+        assertTrue(presenter.state.value.recentKeywords.isEmpty())
+    }
+
+    @Test
+    fun sd17_dm一覧の取得と401セッション切れとresetを確認できる() = runTest {
+        val api = FakeDmApi()
+        val tokens = SearchDmTokenStorage()
+        val presenter = DmListPresenter(api, tokens)
+
+        presenter.load()
+        assertTrue(presenter.state.value.hasUnreadDm)
+        assertEquals(1, presenter.state.value.rooms.size)
+        assertEquals(1L, presenter.state.value.rooms.first().unreadCount)
+
+        api.fail401 = true
+        presenter.load()
+        assertTrue(presenter.state.value.sessionExpired)
+        assertNull(tokens.token)
+
+        presenter.reset()
+        assertFalse(presenter.state.value.sessionExpired)
+        assertTrue(presenter.state.value.rooms.isEmpty())
+    }
+
+    @Test
+    fun sd18_dmトークの開室と写真送信とポーリングと絵文字300文字上限を確認できる() = runTest {
+        val api = FakeDmApi()
+        val tokens = SearchDmTokenStorage()
+        val picker = SearchDmMediaPicker(
+            photoResult = MediaPickResult.Success(
+                listOf(PickedMedia(byteArrayOf(1, 2, 3), "image/jpeg", "a.jpg", isVideo = false)),
+            ),
+        )
+        val presenter = DmChatPresenter(
+            initialRoomId = null,
+            initialPartnerUserId = 2,
+            api = api,
+            tokenStorage = tokens,
+            mediaPicker = picker,
+        )
+
+        presenter.loadInitial()
+        assertEquals(1L, presenter.state.value.roomId)
+        assertEquals(1, presenter.state.value.messages.size)
+
+        // 空送信はエラー
+        assertFalse(presenter.sendMessage())
+        assertNotNull(presenter.state.value.validationError)
+
+        // 絵文字 300 個は通るが 301 個はコードポイント数で断る
+        val emoji301 = "\uD83D\uDE00".repeat(301)
+        presenter.updateMessageInput(emoji301)
+        assertEquals(301, presenter.state.value.bodyCodePointCount())
+        assertFalse(presenter.sendMessage())
+
+        // 写真添付 + 本文送信 -> アップロード URL 発行 → PUT → 送信
+        presenter.updateMessageInput("写真送ります")
+        presenter.pickPhotos()
+        assertEquals(1, presenter.state.value.attachedMedia.size)
+        assertTrue(presenter.sendMessage())
+        assertEquals(1, api.uploadedCount)
+        assertEquals(2, presenter.state.value.messages.size)
+        assertEquals("", presenter.state.value.messageInput)
+
+        // 相手から新着が届いたあとにポーリングすると差分だけ追加される(ADR-0092)
+        api.messages.add(
+            DmMessageItem(
+                messageId = 3,
+                roomId = 1,
+                senderId = 2,
+                isMine = false,
+                body = "見ました！",
+                sentAt = "2026-12-17T04:15:00Z",
+                isRead = true,
+            ),
+        )
+        presenter.pollNewMessages()
+        assertEquals(3, presenter.state.value.messages.size)
+        assertEquals("見ました！", presenter.state.value.messages.last().body)
+    }
+
+    @Test
+    fun sd18_送信とポーリングが行き違ってもメッセージはid順に重複なく並ぶ() = runTest {
+        val api = FakeDmApi()
+        val presenter = DmChatPresenter(
+            initialRoomId = 1,
+            initialPartnerUserId = null,
+            api = api,
+            tokenStorage = SearchDmTokenStorage(),
+            mediaPicker = SearchDmMediaPicker(),
+        )
+        presenter.loadInitial()
+
+        // 相手のメッセージ 2 が届いた直後に自分が送信し(3)、古い after_id のポーリング応答が後から届く
+        val partnerMessage = DmMessageItem(
+            messageId = 2,
+            roomId = 1,
+            senderId = 2,
+            isMine = false,
+            body = "いま図書館です",
+            sentAt = "2026-12-17T04:05:00Z",
+            isRead = true,
+        )
+        presenter.updateMessageInput("了解です")
+        api.messages.add(partnerMessage)
+        assertTrue(presenter.sendMessage())
+        api.ignoreAfterId = true
+        presenter.pollNewMessages()
+
+        assertEquals(listOf(1L, 2L, 3L), presenter.state.value.messages.map { it.messageId })
+    }
+}

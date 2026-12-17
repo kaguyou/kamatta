@@ -19,6 +19,8 @@ import jp.kamatta.app.data.HttpAccountApi
 import jp.kamatta.app.data.HttpPostApi
 import jp.kamatta.app.data.PostFilter
 import jp.kamatta.app.data.HttpFacilityApi
+import jp.kamatta.app.data.HttpDmApi
+import jp.kamatta.app.data.HttpSearchApi
 import jp.kamatta.app.platform.PlatformContext
 import jp.kamatta.app.platform.createGoogleSignInProvider
 import jp.kamatta.app.platform.createMediaPicker
@@ -46,6 +48,12 @@ import jp.kamatta.app.ui.SettingsPresenter
 import jp.kamatta.app.ui.SettingsScreen
 import jp.kamatta.app.ui.TimelinePresenter
 import jp.kamatta.app.ui.TimelineTab
+import jp.kamatta.app.ui.DmChatPresenter
+import jp.kamatta.app.ui.DmChatScreen
+import jp.kamatta.app.ui.DmListPresenter
+import jp.kamatta.app.ui.DmListScreen
+import jp.kamatta.app.ui.SearchPresenter
+import jp.kamatta.app.ui.SearchScreen
 import kotlinx.coroutines.launch
 
 private sealed interface AppScreen {
@@ -61,6 +69,12 @@ private sealed interface AppScreen {
         val initialOutdoor: Boolean = false,
         val initialBuildingId: Long? = null,
         val initialFloorNumber: Int? = null,
+    ) : AppScreen
+    data class SearchFilter(val initialFilter: PostFilter) : AppScreen
+    data class DmChat(
+        val roomId: Long? = null,
+        val partnerUserId: Long? = null,
+        val returnTab: HomeTab = HomeTab.DM,
     ) : AppScreen
 }
 
@@ -86,6 +100,16 @@ fun App(
     val campusMapPresenter = remember(facilityApi, tokenStorage) {
         CampusMapPresenter(facilityApi, tokenStorage)
     }
+    val searchApi = remember(apiBaseUrl) { HttpSearchApi(apiBaseUrl) }
+    val dmApi = remember(apiBaseUrl) { HttpDmApi(apiBaseUrl) }
+    // 検索・DM一覧の Presenter もホームのタブをまたいで保持し、ログイン・新規登録・ログアウト時に reset() する。
+    val searchPresenter = remember(searchApi, postApi, tokenStorage) {
+        SearchPresenter(searchApi, postApi, tokenStorage)
+    }
+    val dmListPresenter = remember(dmApi, tokenStorage) {
+        DmListPresenter(dmApi, tokenStorage)
+    }
+    var dmRefreshSignal by remember { mutableIntStateOf(0) }
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.CheckingSession) }
     val scope = rememberCoroutineScope()
 
@@ -114,8 +138,11 @@ fun App(
                         isDebug = isDebug,
                         onLoginSuccess = {
                             timelineRefreshSignal++
+                            dmRefreshSignal++
                             campusMapPresenter.reset()
                             timelinePresenter.reset()
+                            searchPresenter.reset()
+                            dmListPresenter.reset()
                             screen = AppScreen.Home()
                         },
                         onNavigateToRegister = { screen = AppScreen.Register },
@@ -130,8 +157,11 @@ fun App(
                         isDebug = isDebug,
                         onRegisterSuccess = {
                             timelineRefreshSignal++
+                            dmRefreshSignal++
                             campusMapPresenter.reset()
                             timelinePresenter.reset()
+                            searchPresenter.reset()
+                            dmListPresenter.reset()
                             screen = AppScreen.Home()
                         },
                         onBackToLogin = { screen = AppScreen.Login() },
@@ -157,6 +187,35 @@ fun App(
                                         initialFloorNumber = floorNumber,
                                     )
                                 },
+                                onSessionExpired = { screen = AppScreen.Login() },
+                            )
+                        },
+                        searchTabContent = {
+                            SearchScreen(
+                                presenter = searchPresenter,
+                                onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId) },
+                                onStartDm = { partnerId ->
+                                    screen = AppScreen.DmChat(
+                                        partnerUserId = partnerId,
+                                        returnTab = HomeTab.SEARCH,
+                                    )
+                                },
+                                onOpenFilter = { filter -> screen = AppScreen.SearchFilter(filter) },
+                                onOpenNextSchedule = { next ->
+                                    // カレンダー画面(sd11)は S5 担当のため遷移接続は #152
+                                    searchPresenter.showInfoMessage("次の予定「${next.title}」をカレンダーで開く機能は準備中です")
+                                },
+                                onSessionExpired = { screen = AppScreen.Login() },
+                            )
+                        },
+                        dmTabContent = { onUnreadDmChanged ->
+                            DmListScreen(
+                                presenter = dmListPresenter,
+                                refreshSignal = dmRefreshSignal,
+                                onOpenRoom = { roomId ->
+                                    screen = AppScreen.DmChat(roomId = roomId, returnTab = HomeTab.DM)
+                                },
+                                onUnreadDmChanged = onUnreadDmChanged,
                                 onSessionExpired = { screen = AppScreen.Login() },
                             )
                         },
@@ -217,6 +276,8 @@ fun App(
                         onLoggedOutOrDeleted = {
                             campusMapPresenter.reset()
                             timelinePresenter.reset()
+                            searchPresenter.reset()
+                            dmListPresenter.reset()
                             screen = AppScreen.Login()
                         },
                     )
@@ -237,6 +298,39 @@ fun App(
                         onSubmitted = {
                             screen = AppScreen.Home(HomeTab.MAP)
                             scope.launch { campusMapPresenter.refreshCurrentSchedules() }
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
+                    )
+                }
+                is AppScreen.SearchFilter -> {
+                    val presenter = remember(current) {
+                        FilterPresenter(postApi, tokenStorage, TimelineTab.ALL, current.initialFilter)
+                    }
+                    FilterScreen(
+                        presenter = presenter,
+                        onClose = { screen = AppScreen.Home(HomeTab.SEARCH) },
+                        onApply = { filter ->
+                            screen = AppScreen.Home(HomeTab.SEARCH)
+                            scope.launch { searchPresenter.applyFilter(filter) }
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
+                    )
+                }
+                is AppScreen.DmChat -> {
+                    val presenter = remember(current.roomId, current.partnerUserId) {
+                        DmChatPresenter(
+                            initialRoomId = current.roomId,
+                            initialPartnerUserId = current.partnerUserId,
+                            api = dmApi,
+                            tokenStorage = tokenStorage,
+                            mediaPicker = mediaPicker,
+                        )
+                    }
+                    DmChatScreen(
+                        presenter = presenter,
+                        onBack = {
+                            dmRefreshSignal++
+                            screen = AppScreen.Home(current.returnTab)
                         },
                         onSessionExpired = { screen = AppScreen.Login() },
                     )
