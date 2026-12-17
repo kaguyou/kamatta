@@ -5,7 +5,7 @@
 | 部品 | 言語 | 場所 | 起動 |
 |---|---|---|---|
 | API サーバ | Rust(axum) | `backend/` | `make run-backend` → http://localhost:8080/health |
-| 学生向けアプリ | Kotlin(Compose Multiplatform に移行する。今は Android だけ: ADR-0032) | `android/` | `make run-android`(エミュレータ or 実機) |
+| 学生向けアプリ | Kotlin(Compose Multiplatform に移行済み: ADR-0032・ADR-0057) | `android/` | `make run-android`(Android) / Xcode(`android/iosApp/`) |
 | 管理者向け Web | TypeScript(Vite + React) | `admin-web/` | `make run-admin-web` → http://localhost:5173 |
 
 ## 設計の成果物
@@ -45,7 +45,7 @@ Makefile           コマンドの入口(check / setup / run-* / db-up / gen-doc
 compose.yaml       ローカルの DB(PostgreSQL 17)。本番は Supabase
 .env.example       必要な環境変数の一覧(値は入れない)
 backend/           Rust API。src/{entry,app,domain,infra} + tests/、migrations/(DB の表)、Dockerfile(本番のコンテナ)
-android/           Kotlin アプリ。app/src/main/java/jp/kamatta/app/
+android/           Kotlin + Compose Multiplatform アプリ。shared/(共通・OS 別)、androidApp/、iosApp/
 admin-web/         TypeScript 管理 Web。src/api/(画面は src/pages/ に置く。まだない)
 docs/
 ├── design-docs/   core-beliefs.md、adr/(設計判断。索引は index.md)、classdiag/(クラス図の PlantUML)、
@@ -59,12 +59,14 @@ docs/
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査をまとめて呼ぶ)、check-svg-text.py(SVG の文字つぶれ)、
                    check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-adr-index.sh(ADR の状態と一覧の食い違い)、
                    check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
+                   check-issue-refs.sh(番号の無い Issue・PR への先送り)、
                    test-on-stop.sh(停止時フックのふるまいのテスト)、test-adr-index.sh(check-adr-index.sh のテスト)、
+                   test-issue-refs.sh(check-issue-refs.sh のテスト)、
                    test-migrations.sh(マイグレーションと制約のテスト)、
                    gen-db-schema.sh(db-schema.md の中身)、gen-table-layout.py(テーブル一覧・レイアウト。ER 図から作る)、
                    find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
 .claude/           権限(settings.json)・フック(hooks/)・スキル(skills/)・エージェント(agents/)・コマンド(commands/)
-.github/           CI(check.yml = make check)、CD(deploy.yml → Cloud Run)、PR テンプレ、Dependabot、
+.github/           CI(check.yml = make check、ios.yml = macOS の iOS ビルド検査)、CD(deploy.yml → Cloud Run)、PR テンプレ、Dependabot、
                    @claude 連携(Issue から呼ぶと PR まで作る。マージは人)、PR の自動レビュー、週 1 の文書点検
 ```
 backend/・android/・admin-web/ と backend/src の各層には、そのフォルダの目次(`AGENTS.md`)がある。

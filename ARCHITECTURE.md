@@ -1,14 +1,14 @@
 # ARCHITECTURE.md — 全体の地図と依存の向き
 
 > 変える前に読む。境界を動かすときは ADR を書いてからこのファイルを更新する。
-> 技術スタックは ADR-0003、リポジトリ構成は ADR-0004。スマホアプリは Compose Multiplatform に移行する(ADR-0032。今は Android だけ)。
+> 技術スタックは ADR-0003、リポジトリ構成は ADR-0004。スマホアプリは Compose Multiplatform に移行済み(ADR-0032・ADR-0057)。
 
 ## 1. 一枚絵
 ```
  学生                                     管理者
   │                                        │
   ▼                                        ▼
-[android/]  Kotlin + Compose          [admin-web/]  TypeScript + React
+[android/]  Kotlin + Compose Multiplatform   [admin-web/]  TypeScript + React
   │  HTTPS(JSON)                          │  HTTPS(JSON)
   └──────────────┬─────────────────────────┘
                  ▼
@@ -48,7 +48,7 @@ PostgreSQL   Google 認証   Supabase ストレージ(写真・動画)
 | `backend/tests/` | 入口から通す統合テスト。単体は各モジュールの `#[cfg(test)]` | — |
 | `backend/migrations/` | DB スキーマ(sqlx のマイグレーション)。`make gen-docs` の生成元 | — |
 | `backend/db-tests/` | マイグレーションを全部流した DB への SQL テスト(RLS が有効か、CHECK・重複禁止の違反が弾かれるか。`make test-db`) | — |
-| `android/app/src/main/java/jp/kamatta/app/` | 画面(`ui/`)、状態(`ViewModel`)、API 呼び出し(`data/`) | 業務ルール(サーバに置く) |
+| `android/shared/src/commonMain/kotlin/jp/kamatta/app/` | 共有の画面(`App.kt`・`ui/`)、API 呼び出し(`data/`)。OS 別実装は `androidMain`/`iosMain`、起動口は `androidApp/`・`iosApp/` | 業務ルール(サーバに置く) |
 | `admin-web/src/` | 画面(`pages/`)、API 呼び出し(`api/`) | 業務ルール(サーバに置く) |
 | `scripts/` | 検査・生成スクリプト(`seqdiag/` は図 → markdown) | アプリのロジック |
 

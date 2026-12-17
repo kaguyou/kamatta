@@ -21,7 +21,7 @@
 | `AGENTS.md` / `CLAUDE.md` | 目次と AI 向け指示 | 構造が変わったときのみ |
 | `ARCHITECTURE.md` | 全体の地図・依存の向き | 境界が変わったときのみ |
 | `backend/` | Rust の API サーバ(axum)。層は `src/{entry,app,domain,infra}` | 通常の作業 |
-| `android/` | Kotlin のスマホアプリ(Compose Multiplatform に移行する。今は Android だけ: ADR-0032)。利用者向け 23 画面 | 通常の作業 |
+| `android/` | Kotlin のスマホアプリ(Compose Multiplatform に移行済み: ADR-0032・ADR-0057。`shared/`・`androidApp/`・`iosApp/`)。利用者向け 23 画面 | 通常の作業 |
 | `admin-web/` | TypeScript の管理者向け Web(Vite + React)。管理者向け 15 画面 | 通常の作業 |
 | `docs/design-docs/` | 設計文書、信条、ADR、クラス図(`classdiag/`)、ER 図(`er-diagram.md`)、日付つきのレビュー(`reviews/`) | ADR は追記のみ。書き換えてよいのは状態の行だけ(`make lint-repo` が見る) |
 | `docs/exec-plans/` | 実行計画(active / completed)。後でやること・決めていないことは Issue に書く(ADR-0055) | 作業ごとに更新 |
@@ -32,7 +32,7 @@
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
 | `.claude/` | 権限・フック・スキル・エージェント・コマンド | 手順を繰り返したら skill 化 |
-| `.github/` | CI(`make check`)、CD(`deploy.yml`)、@claude、PR の自動レビュー、週 1 の文書点検。マージは人 | 検査を足したとき |
+| `.github/` | CI(`make check`・`ios.yml`)、CD(`deploy.yml`)、@claude、PR の自動レビュー、週 1 の文書点検。マージは人 | 検査を足したとき |
 | `backend/Dockerfile` `compose.yaml` | 本番コンテナ(Cloud Run)とローカル DB(PostgreSQL 17)。本番 DB は Supabase(ADR-0005) | 構成が変わったとき |
 | `scripts/` | 検査・生成のスクリプト(一覧は README「構成」) | 機械で防ぐ検査を足すとき。README「構成」も直す |
 
@@ -91,7 +91,8 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 
 - `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた(2026-12-02)→ `pkill -x kamatta-backend` のようにプロセス名で止める
 - Dockerfile の依存キャッシュで仮の `fn main() {}` が本番イメージに残った(2026-12-02)→ COPY 後に `touch` と成果物削除を入れる(backend/Dockerfile のコメント参照)。コンテナは必ず `/health` を叩いて確かめる
-- PR の説明・計画・ADR の「変わるファイル」と中身が合っていなかった(2026-12-12 #112、2026-12-14 #111、2026-12-16 #123、2026-12-17 #128)→ PR を出す前と push のたびに `git diff --stat origin/main...HEAD` と説明・計画・ADR を突き合わせる(機械では見られない)
+- PR の説明・計画・ADR の「変わるファイル」や確かめた結果と、中身が合っていなかった(2026-12-12 #112、2026-12-14 #111、2026-12-16 #123、2026-12-17 #128、2026-12-17 #143)→ PR を出す前と push のたびに `git diff --stat origin/main...HEAD` と説明・計画・ADR を突き合わせる。計画の [x] は実際に通った結果を見てから付け、PR の「確認したこと」に同じ結果(実行の URL など)があるかも見る(機械では見られない)。Issue を作ったら、同じ push で計画・ADR・AGENTS.md・PR の説明の先送りの書き方を `git grep` して番号に置き換える。番号の無い先送りのうち、決まった言い回し(一覧は scripts/check-issue-refs.sh)は `make lint-repo` が落とす
+- `scripts/` に検査を足したのに、落ちる例と通る例のテストを足さなかった(2026-12-17 #143)→ 検査を足すときは `scripts/test-*.sh` に、違反する例と通る例を 1 つずつ足し、`make lint-repo` から呼ぶ。手元に shellcheck が無ければ `pip install shellcheck-py` を仮想環境に入れて回す
 - 名前・ID を変えたのに、クラス図や注記に古いものが残った(2026-12-10 #97、2026-12-11 #111)→ 古い名前で `git grep` して、図・注記・product-specs まで直してから PR を出す(機械では見られない)
 - コンパイル時にファイルを埋め込むマクロ(`sqlx::migrate!`)を、build.rs の `rerun-if-changed` なしで入れた(2026-12-17 #141)→ `include_*!`・`migrate!` を足すときは build.rs で埋め込み元を見張らせる
 - domain に外部 crate を足したのに、層ごとの「依存してよい」一覧を直さなかった(2026-12-17 #141)→ domain で新しい crate を use したら、ARCHITECTURE.md §2・domain/AGENTS.md と ADR を同じ PR で直す

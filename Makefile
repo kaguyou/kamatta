@@ -59,17 +59,17 @@ test-admin-web:
 run-admin-web:
 	cd admin-web && npm run dev
 
-# --- android (Kotlin) -----------------------------------------------------------
+# --- android (Kotlin / Compose Multiplatform) -----------------------------------
 lint-android:
-	@if [ -n "$(ANDROID_SDK)" ]; then cd android && ./gradlew -q lintDebug && echo "[android] lint: 問題なし"; \
+	@if [ -n "$(ANDROID_SDK)" ]; then cd android && ./gradlew -q :shared:compileCommonMainKotlinMetadata :androidApp:lintDebug && echo "[android] lint: 問題なし"; \
 	else echo "[android] !!! スキップ: Android SDK が無いので lint していない !!!"; fi
 
 test-android:
-	@if [ -n "$(ANDROID_SDK)" ]; then cd android && ./gradlew -q testDebugUnitTest && echo "[android] test: 通過"; \
+	@if [ -n "$(ANDROID_SDK)" ]; then cd android && ./gradlew -q :shared:testAndroidHostTest :androidApp:testDebugUnitTest && echo "[android] test: 通過"; \
 	else echo "[android] !!! スキップ: Android SDK が無いのでテストしていない !!!"; fi
 
 run-android:
-	cd android && ./gradlew installDebug
+	cd android && ./gradlew :androidApp:installDebug
 
 # --- DB(ローカル。本番は Supabase: ADR-0005) ----------------------------------
 # Podman の compose はソケット経由で話すので、先に起動しておく(Docker なら不要)

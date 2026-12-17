@@ -1,0 +1,57 @@
+# iOS ターゲットのビルド検査(ADR-0057)。Linux の check.yml では iOS をビルドできないため、macOS ランナーで別枠実行する。
+# プライベートリポジトリでは macOS ランナーの消費時間が Linux の 10 倍になるため、
+# paths フィルターで android/ またはこのファイルが変わったときだけ動かす(手動実行も可)。
+name: ios
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/ios.yml"
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同じ PR に続けて push したら、前の実行は止める(macOS は 10 倍で数えられる)
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-build:
+    runs-on: macos-latest
+    # 固まったときに 10 倍で数えられる枠を食い続けないよう打ち切る(ふだんは 5 分前後)
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: shared モジュールを iosSimulatorArm64 向けにコンパイル・リンクし、commonTest を Kotlin/Native でも回す
+        working-directory: android
+        run: ./gradlew :shared:compileKotlinIosSimulatorArm64 :shared:linkDebugFrameworkIosSimulatorArm64 :shared:iosSimulatorArm64Test
+
+      - name: iosApp を iOS シミュレータ向けにビルドする
+        run: |
+          xcodebuild \
+            -project android/iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO \
+            build
