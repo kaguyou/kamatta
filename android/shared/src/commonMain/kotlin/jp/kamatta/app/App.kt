@@ -9,6 +9,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -19,6 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.CacheStrategy
+import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.request.CachePolicy
+import io.ktor.client.HttpClient
 import jp.kamatta.app.data.HttpAccountApi
 import jp.kamatta.app.data.HttpCalendarApi
 import jp.kamatta.app.data.HttpDmApi
@@ -29,6 +37,7 @@ import jp.kamatta.app.data.HttpSearchApi
 import jp.kamatta.app.data.HttpSocialApi
 import jp.kamatta.app.data.PostFilter
 import jp.kamatta.app.data.ReportTargetKind
+import jp.kamatta.app.data.httpClientEngineFactory
 import jp.kamatta.app.platform.PlatformContext
 import jp.kamatta.app.platform.createGoogleSignInProvider
 import jp.kamatta.app.platform.createMediaPicker
@@ -57,6 +66,7 @@ import jp.kamatta.app.ui.FollowListTab
 import jp.kamatta.app.ui.HomePlaceholderScreen
 import jp.kamatta.app.ui.HomeTab
 import jp.kamatta.app.ui.KamattaTheme
+import jp.kamatta.app.ui.LocalApiBaseUrl
 import jp.kamatta.app.ui.LoginPresenter
 import jp.kamatta.app.ui.LoginScreen
 import jp.kamatta.app.ui.NotificationsPresenter
@@ -136,6 +146,20 @@ private sealed interface AppScreen {
     ) : AppScreen
 }
 
+@OptIn(ExperimentalCoilApi::class)
+private fun buildKamattaImageLoader(coilContext: coil3.PlatformContext): ImageLoader =
+    ImageLoader.Builder(coilContext)
+        .components {
+            add(
+                KtorNetworkFetcherFactory(
+                    httpClient = { HttpClient(httpClientEngineFactory()) },
+                    cacheStrategy = { CacheStrategy.DEFAULT },
+                ),
+            )
+        }
+        .diskCachePolicy(CachePolicy.DISABLED)
+        .build()
+
 /**
  * Android / iOS で共有するアプリの起点。
  * 起動時に GET /auth/session を確認し、ログイン済みならホーム(タイムライン)、未ログイン/停止中なら sd01 ログイン画面へ進む。
@@ -146,6 +170,10 @@ fun App(
     platformContext: PlatformContext,
     isDebug: Boolean = false,
 ) {
+    // ADR-0095: Android(OkHttp)・iOS(Darwin)共通の Ktor エンジンで画像を取得する。
+    // 署名付き閲覧 URL には有効期限があるためディスクキャッシュは無効にし、永続化しない。
+    setSingletonImageLoaderFactory(::buildKamattaImageLoader)
+
     val accountApi = remember(apiBaseUrl) { HttpAccountApi(apiBaseUrl) }
     val postApi = remember(apiBaseUrl) { HttpPostApi(apiBaseUrl) }
     val socialApi = remember(apiBaseUrl) { HttpSocialApi(apiBaseUrl) }
@@ -196,7 +224,8 @@ fun App(
         }
     }
 
-    KamattaTheme {
+    CompositionLocalProvider(LocalApiBaseUrl provides apiBaseUrl) {
+        KamattaTheme {
         Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
             Box(modifier = Modifier.fillMaxSize()) {
                 when (val current = screen) {
@@ -820,6 +849,7 @@ fun App(
                     }
                 }
             }
+        }
         }
     }
 }
