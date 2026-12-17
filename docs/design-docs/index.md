@@ -15,6 +15,7 @@
 ## ADR 一覧(新しいものを上に追記)
 | 番号 | 題名 | 状態 | 日付 |
 |---|---|---|---|
+| 0061 | [アプリの自動ログイントークンは OS 固有の暗号化領域に expect/actual で保存する](adr/0061-アプリの自動ログイントークンはOS固有の暗号化領域にexpect-actualで保存する.md) | 採用 | 2026-12-17 |
 | 0060 | [開発用のログインを KAMATTA_DEV_AUTH で有効にし、Cloud Run では止める](adr/0060-開発用のログインをKAMATTA_DEV_AUTHで有効にしCloud-Runでは止める.md) | 採用 | 2026-12-17 |
 | 0059 | [domain は serde に加えて thiserror・chrono・async-trait に依存してよい](adr/0059-domainはserdeに加えてthiserror・chrono・async-traitに依存してよい.md) | 採用 | 2026-12-17 |
 | 0058 | [マイグレーションは backend の起動時に sqlx で当てる](adr/0058-マイグレーションはbackendの起動時にsqlxで当てる.md) | 採用 | 2026-12-17 |
