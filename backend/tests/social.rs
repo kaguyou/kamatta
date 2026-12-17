@@ -25,10 +25,11 @@ use kamatta_backend::domain::post::{
     StoredPostItem, VisiblePostMeta,
 };
 use kamatta_backend::domain::social::{
-    CreateReportInput, FollowFilter, FollowRepo, FollowTab, FollowToggleOutcome, NotificationActor,
-    NotificationFilter, NotificationId, NotificationRepo, PostAuthorActionTarget, ReportId,
-    ReportRepo, ReportTargetPreview, ReportTargetType, SocialProfileRepo, StoredFollowUser,
-    StoredNotificationItem, StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
+    CreateReportInput, FOLLOW_NOTIFICATION_DETAIL, FollowFilter, FollowRepo, FollowTab,
+    FollowToggleOutcome, NotificationActor, NotificationFilter, NotificationId, NotificationRepo,
+    PostAuthorActionTarget, ReportId, ReportRepo, ReportTargetPreview, ReportTargetType,
+    SocialProfileRepo, StoredFollowUser, StoredNotificationItem, StoredUserProfile,
+    UpdateProfileInput, UserNotificationSettingRepo, follow_log_detail, report_log_detail,
 };
 use kamatta_backend::domain::user::{
     NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
@@ -481,7 +482,7 @@ impl FollowRepo for MemRepos {
         &self,
         follower_id: UserId,
         followee_id: UserId,
-        _now: DateTime<Utc>,
+        now: DateTime<Utc>,
     ) -> DomainResult<FollowToggleOutcome> {
         let mut s = self.0.lock().expect("lock");
         let following = if s.follows.remove(&(follower_id, followee_id)) {
@@ -503,40 +504,37 @@ impl FollowRepo for MemRepos {
             true
         };
         let follower_count = s.profiles.get(&followee_id).map(|p| p.follower_count).unwrap_or(0);
+        // 実装と同じく、新規フォローの通知と操作ログも同じ呼び出しの中で書く(ADR-0086 の形 1)
+        if following {
+            let next_id = (s.notifications.len() + 1) as i64;
+            let actor_name =
+                s.profiles.get(&follower_id).map(|p| p.display_name.clone()).unwrap_or_default();
+            s.notifications.push(StoredNotificationItem {
+                notification_id: NotificationId(next_id),
+                notification_kind: 4,
+                detail: FOLLOW_NOTIFICATION_DETAIL.to_string(),
+                was_read: false,
+                created_at: now,
+                actor: Some(NotificationActor {
+                    user_id: follower_id,
+                    display_name: actor_name,
+                    user_type: UserType::Student,
+                    icon_url: None,
+                }),
+                post_id: None,
+                target_post_id: None,
+                target_post_preview: None,
+                reply_body: None,
+                event_id: None,
+                event_title: None,
+            });
+        }
+        s.logs.push((
+            follower_id,
+            UserOperation::ToggleFollow,
+            Some(follow_log_detail(following, followee_id)),
+        ));
         Ok(FollowToggleOutcome { user_id: followee_id, following, follower_count })
-    }
-    async fn notify_follow_if_enabled(
-        &self,
-        recipient_id: UserId,
-        actor_user_id: UserId,
-        detail: &str,
-        created_at: DateTime<Utc>,
-    ) -> DomainResult<u64> {
-        let mut s = self.0.lock().expect("lock");
-        let next_id = (s.notifications.len() + 1) as i64;
-        let actor_name =
-            s.profiles.get(&actor_user_id).map(|p| p.display_name.clone()).unwrap_or_default();
-        s.notifications.push(StoredNotificationItem {
-            notification_id: NotificationId(next_id),
-            notification_kind: 4,
-            detail: detail.to_string(),
-            was_read: false,
-            created_at,
-            actor: Some(NotificationActor {
-                user_id: actor_user_id,
-                display_name: actor_name,
-                user_type: UserType::Student,
-                icon_url: None,
-            }),
-            post_id: None,
-            target_post_id: None,
-            target_post_preview: None,
-            reply_body: None,
-            event_id: None,
-            event_title: None,
-        });
-        let _ = recipient_id;
-        Ok(1)
     }
 }
 
@@ -635,7 +633,7 @@ impl ReportRepo for MemRepos {
         }) {
             return Err(DomainError::Conflict("すでに通報済みです".into()));
         }
-        let id = (s.reports.len() + 1) as i64;
+        let id = ReportId((s.reports.len() + 1) as i64);
         s.reports.push((
             reporter_id,
             input.target_type,
@@ -643,7 +641,9 @@ impl ReportRepo for MemRepos {
             input.reason.code(),
             input.detail.clone(),
         ));
-        Ok(ReportId(id))
+        // 実装と同じく、操作ログも同じ呼び出しの中で書く(ADR-0086 の形 1)
+        s.logs.push((reporter_id, UserOperation::CreateReport, Some(report_log_detail(id, input))));
+        Ok(id)
     }
 }
 
@@ -885,8 +885,8 @@ async fn 交流機能の全14エンドポイントを入口から通して検証
         .expect("put res");
     assert_eq!(put_res.status(), StatusCode::OK);
 
-    // 7. PATCH /profile/me (sd20)
-    let (st, updated) = send_json(
+    // 7. PATCH /profile/me (sd20)。画像はアップロードした保存先だけで、外の URL は 400
+    let (st, _) = send_json(
         &app,
         Method::PATCH,
         "/profile/me",
@@ -897,6 +897,21 @@ async fn 交流機能の全14エンドポイントを入口から通して検証
             "bio": "写真サークルです",
             "icon_url": storage_path,
             "header_url": "https://example.com/h.jpg"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, updated) = send_json(
+        &app,
+        Method::PATCH,
+        "/profile/me",
+        &tok1,
+        Some(json!({
+            "display_name": "田中 太郎改",
+            "grade": 3,
+            "bio": "写真サークルです",
+            "icon_url": storage_path,
+            "header_url": null
         })),
     )
     .await;

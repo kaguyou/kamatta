@@ -203,65 +203,43 @@ pub fn validate_post_media_paths(
     Ok(normalized)
 }
 
-/// sd20: プロフィール画像(アイコン・ヘッダー)の指定形式。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProfileImageRef {
-    /// ADR-0069 のストレージ保存先(`profiles/{user_id}/<file>`)。
-    StoragePath(String),
-    /// 外部 URL(`http://` または `https://`)。
-    ExternalUrl(String),
-}
-
-impl ProfileImageRef {
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::StoragePath(s) | Self::ExternalUrl(s) => s,
-        }
-    }
-}
-
 /// 保存先パスが `profiles/` 配下のストレージパスか判定する(署名付き閲覧 URL 変換の対象)。
 pub fn is_profile_storage_path(raw: &str) -> bool {
     raw.starts_with("profiles/")
 }
 
-/// sd20-20: プロフィール画像(アイコン・ヘッダー)の指定を検証する。
+/// sd20-16〜20: プロフィール画像(アイコン・ヘッダー)の指定を検証し、保存先パスを返す。
 /// - 空・空白のみ: `Ok(None)`(画像を消す)
-/// - `profiles/{user_id}/<filename>`: 本人のストレージ保存先パスとして許可
-/// - `https://...` / `http://...`: 外部画像 URL として許可(最大 500 文字、制御文字・空白不可)
+/// - `profiles/{user_id}/<filename>`: 本人の保存先パス(ADR-0069)。中身の確認(stat)は app で行う
+///
+/// 外の URL(`http(s)://`)は受け付けない。図は「アップロードした保存先を渡す」だけで、外の URL は
+/// 種類・大きさの確認を通らず、閲覧者の端末に学外のサーバの画像を読み込ませてしまうため。
 pub fn validate_profile_image_ref(
     user_id: UserId,
     raw: Option<&str>,
-) -> DomainResult<Option<ProfileImageRef>> {
+) -> DomainResult<Option<String>> {
     let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
     if trimmed.chars().count() > MAX_STORAGE_PATH_CHARS {
         return Err(DomainError::Invalid(format!(
-            "画像アドレスは {MAX_STORAGE_PATH_CHARS} 文字以内で指定してください"
+            "画像の保存先パスは {MAX_STORAGE_PATH_CHARS} 文字以内で指定してください"
         )));
     }
     if trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
-        return Err(DomainError::Invalid("画像アドレスが不正です".into()));
-    }
-    if let Some(rest) = trimmed.strip_prefix("https://").or_else(|| trimmed.strip_prefix("http://"))
-    {
-        if rest.is_empty() || rest.starts_with('/') {
-            return Err(DomainError::Invalid("画像 URL が不正です".into()));
-        }
-        return Ok(Some(ProfileImageRef::ExternalUrl(trimmed.to_string())));
+        return Err(DomainError::Invalid("画像の保存先パスが不正です".into()));
     }
     let required_prefix = format!("profiles/{}/", user_id.0);
     if !trimmed.starts_with(&required_prefix) || trimmed.contains("..") || trimmed.contains('\\') {
         return Err(DomainError::Invalid(
-            "画像はアップロード済みパスまたは http(s) URL で指定してください".into(),
+            "画像はアップロードした保存先パスで指定してください".into(),
         ));
     }
     let rest = &trimmed[required_prefix.len()..];
     if rest.is_empty() || rest.contains('/') {
         return Err(DomainError::Invalid("画像の保存先パスが不正です".into()));
     }
-    Ok(Some(ProfileImageRef::StoragePath(trimmed.to_string())))
+    Ok(Some(trimmed.to_string()))
 }
 
 /// 写真・動画ストレージの抽象(ADR-0016・ADR-0069)。
@@ -396,18 +374,17 @@ mod tests {
     }
 
     #[test]
-    fn プロフィール画像は本人の保存先パスとhttp_urlと空だけを許可する() {
+    fn プロフィール画像は本人の保存先パスと空だけを許可し外のurlは断る() {
         let uid = UserId(7);
         assert_eq!(validate_profile_image_ref(uid, None).expect("none"), None);
         assert_eq!(validate_profile_image_ref(uid, Some("   ")).expect("blank"), None);
         assert_eq!(
             validate_profile_image_ref(uid, Some("profiles/7/icon.png")).expect("storage"),
-            Some(ProfileImageRef::StoragePath("profiles/7/icon.png".into()))
+            Some("profiles/7/icon.png".into())
         );
-        assert_eq!(
-            validate_profile_image_ref(uid, Some("https://example.com/a.png")).expect("url"),
-            Some(ProfileImageRef::ExternalUrl("https://example.com/a.png".into()))
-        );
+        // 外の URL は http・https とも断る(ADR-0069 の確認を通らないため)
+        assert!(validate_profile_image_ref(uid, Some("https://example.com/a.png")).is_err());
+        assert!(validate_profile_image_ref(uid, Some("http://example.com/a.png")).is_err());
         // 他人の保存先・パストラバーサル・不正スキームは拒否
         assert!(validate_profile_image_ref(uid, Some("profiles/8/icon.png")).is_err());
         assert!(validate_profile_image_ref(uid, Some("profiles/7/../8/icon.png")).is_err());

@@ -328,15 +328,6 @@ impl FollowRepo for NoopPosts {
     ) -> DomainResult<FollowToggleOutcome> {
         Err(DomainError::Internal("unused in this test".into()))
     }
-    async fn notify_follow_if_enabled(
-        &self,
-        _recipient_id: UserId,
-        _actor_user_id: UserId,
-        _detail: &str,
-        _created_at: DateTime<Utc>,
-    ) -> DomainResult<u64> {
-        Ok(0)
-    }
 }
 
 #[async_trait]

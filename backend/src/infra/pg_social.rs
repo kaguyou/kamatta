@@ -6,13 +6,15 @@ use sqlx::PgPool;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::post::{PostId, PostViewer, StoredPostItem};
 use crate::domain::social::{
-    CreateReportInput, FollowFilter, FollowRepo, FollowTab, FollowToggleOutcome,
-    NOTIFICATION_KIND_FOLLOW, NotificationActor, NotificationFilter, NotificationId,
-    NotificationRepo, PostAuthorActionTarget, ReportId, ReportRepo, ReportTargetPreview,
-    ReportTargetType, SocialProfileRepo, StoredFollowUser, StoredNotificationItem,
-    StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
+    CreateReportInput, FOLLOW_NOTIFICATION_DETAIL, FollowFilter, FollowRepo, FollowTab,
+    FollowToggleOutcome, NOTIFICATION_KIND_FOLLOW, NotificationActor, NotificationFilter,
+    NotificationId, NotificationRepo, PostAuthorActionTarget, ReportId, ReportRepo,
+    ReportTargetPreview, ReportTargetType, SocialProfileRepo, StoredFollowUser,
+    StoredNotificationItem, StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
+    follow_log_detail, report_log_detail,
 };
 use crate::domain::user::{UserId, UserType};
+use crate::domain::user_operation_log::UserOperation;
 use crate::infra::db_err;
 use crate::infra::pg_posts::{PgPostRepo, PostBaseRow};
 
@@ -26,6 +28,28 @@ impl PgSocialRepo {
         let posts_repo = PgPostRepo::new(pool.clone());
         Self { pool, posts_repo }
     }
+}
+
+/// ユーザー操作ログを、呼び出し元のトランザクションの中で 1 行書く(ADR-0086 の形 1)。
+async fn insert_user_operation_log(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: UserId,
+    operation: UserOperation,
+    detail: &str,
+    logged_at: DateTime<Utc>,
+) -> DomainResult<()> {
+    sqlx::query(
+        "INSERT INTO user_operation_logs (user_id, logged_at, operation, operation_detail)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(user_id.0)
+    .bind(logged_at)
+    .bind(operation.code())
+    .bind(detail)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_err)?;
+    Ok(())
 }
 
 #[derive(sqlx::FromRow)]
@@ -575,17 +599,24 @@ impl FollowRepo for PgSocialRepo {
         followee_id: UserId,
         now: DateTime<Utc>,
     ) -> DomainResult<FollowToggleOutcome> {
-        // sd21-32〜42・sd22-28〜38: フォローDM と プロフィールDM(件数 ±1)を 1 Tx にまとめる(ADR-0086)
+        // sd21-32〜45・sd22-28〜41: フォローDM・プロフィールDM(件数 ±1)・通知DM・ユーザー操作ログDM を
+        // 1 Tx にまとめる(ADR-0086 の形 1)
         let mut tx = self.pool.begin().await.map_err(db_err)?;
 
-        // デッドロック防止のため 2 人の profiles 行を user_id 昇順でロックする
+        // デッドロック防止のため 2 人の profiles 行を user_id 昇順でロックする。
+        // app の確認(find_active_profile)の後に相手が削除・停止されていたら、ここで行が取れず NotFound にする
+        // (削除済みの follows 行を生き返らせて件数を増やさないため。product-specs/アカウントと設定.md)
         let ids = [follower_id.0, followee_id.0];
         let locked: Vec<(i64,)> = sqlx::query_as(
-            "SELECT user_id
-               FROM profiles
-              WHERE user_id = ANY($1::bigint[])
-              ORDER BY user_id ASC
-              FOR UPDATE",
+            "SELECT p.user_id
+               FROM profiles p
+               JOIN users u ON u.user_id = p.user_id
+               JOIN google_accounts g ON g.google_account_id = u.google_account_id
+              WHERE p.user_id = ANY($1::bigint[])
+                AND u.is_deleted = false
+                AND g.user_status = 1
+              ORDER BY p.user_id ASC
+              FOR UPDATE OF p",
         )
         .bind(&ids[..])
         .fetch_all(&mut *tx)
@@ -678,45 +709,44 @@ impl FollowRepo for PgSocialRepo {
             (true, cnt)
         };
 
-        tx.commit().await.map_err(db_err)?;
-        Ok(FollowToggleOutcome { user_id: followee_id, following, follower_count })
-    }
-
-    async fn notify_follow_if_enabled(
-        &self,
-        recipient_id: UserId,
-        actor_user_id: UserId,
-        detail: &str,
-        created_at: DateTime<Utc>,
-    ) -> DomainResult<u64> {
-        let truncated: String = detail.chars().take(500).collect();
-        let inserted = sqlx::query(
-            "INSERT INTO notifications
+        // sd21-35〜37・sd22-31〜33: 新しくフォローしたときだけ、通知設定がオンの相手に通知する(種別 4)。
+        // 相手が利用中であることは、上のロックで確かめてある
+        if following {
+            sqlx::query(
+                "INSERT INTO notifications
                  (to_user_id, actor_user_id, notification_kind, notification_detail, created_at)
              SELECT u.user_id, $2, $3, $4, $5
                FROM users u
-               JOIN google_accounts g ON g.google_account_id = u.google_account_id
               WHERE u.user_id = $1
-                AND u.user_id <> $2
-                AND u.is_deleted = false
-                AND g.user_status = 1
                 AND u.notify_on = true
                 AND NOT EXISTS (
                     SELECT 1 FROM notification_type_settings nts
                      WHERE nts.user_id = u.user_id
                        AND nts.notification_kind = $3
                 )",
+            )
+            .bind(followee_id.0)
+            .bind(follower_id.0)
+            .bind(NOTIFICATION_KIND_FOLLOW)
+            .bind(FOLLOW_NOTIFICATION_DETAIL)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        }
+
+        // sd21-43〜45・sd22-39〜41: フォロー・解除を記録する(種別 17)
+        insert_user_operation_log(
+            &mut tx,
+            follower_id,
+            UserOperation::ToggleFollow,
+            &follow_log_detail(following, followee_id),
+            now,
         )
-        .bind(recipient_id.0)
-        .bind(actor_user_id.0)
-        .bind(NOTIFICATION_KIND_FOLLOW)
-        .bind(&truncated)
-        .bind(created_at)
-        .execute(&self.pool)
-        .await
-        .map_err(db_err)?
-        .rows_affected();
-        Ok(inserted)
+        .await?;
+
+        tx.commit().await.map_err(db_err)?;
+        Ok(FollowToggleOutcome { user_id: followee_id, following, follower_count })
     }
 }
 
@@ -1156,9 +1186,10 @@ impl ReportRepo for PgSocialRepo {
         // sd06-21〜23: 行ロック + 未対応重複確認 + reports と対象表 INSERT を 1 Tx で行う(ADR-0053・ADR-0086)
         let mut tx = self.pool.begin().await.map_err(db_err)?;
 
-        // 通報者の users 行を FOR UPDATE でロックし、同一通報者の同時二重送信を直列化する
+        // 通報者の users 行をロックし、同一通報者の同時二重送信を直列化する。
+        // 外部キーの確認(FOR KEY SHARE)とは衝突させないため FOR NO KEY UPDATE にする
         let locked: Option<(i64,)> =
-            sqlx::query_as("SELECT user_id FROM users WHERE user_id = $1 FOR UPDATE")
+            sqlx::query_as("SELECT user_id FROM users WHERE user_id = $1 FOR NO KEY UPDATE")
                 .bind(reporter_id.0)
                 .fetch_optional(&mut *tx)
                 .await
@@ -1212,7 +1243,18 @@ impl ReportRepo for PgSocialRepo {
             .await
             .map_err(db_err)?;
 
+        // sd06-24〜26: 通報を記録する(種別 19)
+        let report_id = ReportId(report_id);
+        insert_user_operation_log(
+            &mut tx,
+            reporter_id,
+            UserOperation::CreateReport,
+            &report_log_detail(report_id, input),
+            reported_at,
+        )
+        .await?;
+
         tx.commit().await.map_err(db_err)?;
-        Ok(ReportId(report_id))
+        Ok(report_id)
     }
 }

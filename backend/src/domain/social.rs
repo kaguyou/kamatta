@@ -562,8 +562,27 @@ pub trait SocialProfileRepo: Send + Sync {
     ) -> DomainResult<bool>;
 }
 
-/// フォローDM・プロフィール件数更新・フォロー通知DM(sd21・sd22)。
-/// フォロー登録/解除と `profiles` 件数 ±1 は 1 トランザクションにまとめる(ADR-0086 の形 1)。
+/// フォロー通知(種別 4)の本文(sd21-35〜37・sd22-31〜33)。
+pub const FOLLOW_NOTIFICATION_DETAIL: &str = "あなたをフォローしました";
+
+/// フォロー・解除のユーザー操作ログ(種別 17)の `operation_detail`(`docs/design-docs/user-operation-types.md`)。
+pub fn follow_log_detail(following: bool, target_user_id: UserId) -> String {
+    format!("{}:user_id={}", if following { "follow" } else { "unfollow" }, target_user_id.0)
+}
+
+/// 通報のユーザー操作ログ(種別 19)の `operation_detail`(`docs/design-docs/user-operation-types.md`)。
+pub fn report_log_detail(report_id: ReportId, input: &CreateReportInput) -> String {
+    format!(
+        "report_id={},target_type={},target_id={},reason={}",
+        report_id.0,
+        input.target_type.as_str(),
+        input.target_id,
+        input.reason.code()
+    )
+}
+
+/// フォローDM・プロフィール件数更新・フォロー通知DM・ユーザー操作ログDM(sd21・sd22)。
+/// フォロー登録/解除・`profiles` 件数 ±1・フォロー通知・操作ログは 1 トランザクションにまとめる(ADR-0086 の形 1)。
 #[async_trait]
 pub trait FollowRepo: Send + Sync {
     /// sd21-3〜26: 対象ユーザーのフォロー中/フォロワー一覧を取得する(名前検索・所属絞り込み対応)。
@@ -584,23 +603,18 @@ pub trait FollowRepo: Send + Sync {
         target_user_id: UserId,
     ) -> DomainResult<(bool, bool)>;
 
-    /// sd21-32〜42・sd22-28〜38: フォローDM と プロフィールDM を 1 Tx で実行する(ADR-0086 の形 1)。
-    /// フォロー解除は物理削除(ADR-0009)、フォロー数・フォロワー数は `± 1` で更新する(ADR-0011)。
+    /// sd21-32〜45・sd22-28〜41: フォローを切り替える。図では「フォローDM」「プロフィールDM」
+    /// 「通知DM」「ユーザー操作ログDM」に分かれるが、1 つのトランザクションで行う(ADR-0086 の形 1)。
+    /// - 2 人の `profiles` 行を user_id 昇順でロックする。どちらかが削除済み・利用停止中なら何も書かず `NotFound`
+    /// - フォロー解除は物理削除(ADR-0009)、フォロー数・フォロワー数は行が動いたときだけ `± 1`(ADR-0011)
+    /// - 新しくフォローしたときだけ、通知設定がオンの相手にフォロー通知(種別 4)を登録する
+    /// - フォロー・解除(種別 17、[`follow_log_detail`])を記録する。どれかが失敗したら全部を戻す
     async fn toggle_follow(
         &self,
         follower_id: UserId,
         followee_id: UserId,
         now: DateTime<Utc>,
     ) -> DomainResult<FollowToggleOutcome>;
-
-    /// sd21-35〜37・sd22-31〜33: 通知設定がオンの利用中ユーザーにフォロー通知(種別 4)を登録する。
-    async fn notify_follow_if_enabled(
-        &self,
-        recipient_id: UserId,
-        actor_user_id: UserId,
-        detail: &str,
-        created_at: DateTime<Utc>,
-    ) -> DomainResult<u64>;
 }
 
 /// 相手別通知設定DM(sd22-9〜11・45〜49)。
@@ -644,8 +658,9 @@ pub trait ReportRepo: Send + Sync {
         target_id: i64,
     ) -> DomainResult<Option<ReportTargetPreview>>;
 
-    /// sd06-21〜23: 通報者の行ロック下で未対応重複を確認し、`reports` と対象表へ 1 Tx で登録する(ADR-0086)。
-    /// 未対応の通報がすでにあれば `DomainError::Conflict("すでに通報済みです")` を返す。
+    /// sd06-21〜26: 通報者の行ロック下で未対応重複を確認し、`reports` と対象表への登録と
+    /// 通報(種別 19、[`report_log_detail`])のユーザー操作ログを 1 Tx で行う(ADR-0086 の形 1)。
+    /// 未対応の通報がすでにあれば何も書かず `DomainError::Conflict("すでに通報済みです")` を返す。
     async fn create_report(
         &self,
         reporter_id: UserId,

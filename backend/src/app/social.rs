@@ -7,9 +7,8 @@ use crate::domain::auto_login_token::TokenGenerator;
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::{
-    IssuedUploadUrl, MediaKind, MediaStorage, ProfileImageRef, UploadFileSpec,
-    is_profile_storage_path, validate_profile_image_ref, validate_stored_object,
-    validate_upload_request,
+    IssuedUploadUrl, MediaKind, MediaStorage, UploadFileSpec, is_profile_storage_path,
+    validate_profile_image_ref, validate_stored_object, validate_upload_request,
 };
 use crate::domain::post::{
     PostId, PostItem, PostMediaItem, PostRepo, StoredPostItem, normalize_limit_offset,
@@ -265,21 +264,18 @@ async fn verify_profile_image(
     requested: Option<&str>,
     current: Option<&str>,
 ) -> DomainResult<Option<String>> {
-    let parsed = validate_profile_image_ref(user_id, requested)?;
-    match parsed {
-        None => Ok(None),
-        Some(ProfileImageRef::ExternalUrl(url)) => Ok(Some(url)),
-        Some(ProfileImageRef::StoragePath(path)) => {
-            // すでに保存済みのパスをそのまま維持する場合は再検証を省き、新しく変えたときだけ stat で確かめる
-            if current != Some(path.as_str()) {
-                let info = deps.media_storage.stat(&path).await?.ok_or_else(|| {
-                    DomainError::Invalid(format!("画像ファイルがアップロードされていない: {path}"))
-                })?;
-                validate_stored_object(MediaKind::Photo, &path, &info)?;
-            }
-            Ok(Some(path))
-        }
+    // sd20-16〜20: 受け付けるのは本人の保存先パス(profiles/{user_id}/…)か空だけ(外の URL は断る)
+    let Some(path) = validate_profile_image_ref(user_id, requested)? else {
+        return Ok(None);
+    };
+    // すでに保存済みのパスをそのまま維持する場合は再検証を省き、新しく変えたときだけ stat で確かめる(ADR-0069)
+    if current != Some(path.as_str()) {
+        let info = deps.media_storage.stat(&path).await?.ok_or_else(|| {
+            DomainError::Invalid(format!("画像ファイルがアップロードされていない: {path}"))
+        })?;
+        validate_stored_object(MediaKind::Photo, &path, &info)?;
     }
+    Ok(Some(path))
 }
 
 // === sd21 フォロー一覧画面 ================================================================
@@ -383,7 +379,8 @@ pub async fn get_user_profile(
     })
 }
 
-/// sd21-31〜46・sd22-27〜42: フォローを切り替える(解除は物理削除・件数 ±1 は 1 Tx: ADR-0009・0011・0086)。
+/// sd21-31〜46・sd22-27〜42: フォローを切り替える。
+/// 解除は物理削除、件数 ±1・フォロー通知・操作ログ(種別 17)は 1 Tx(ADR-0009・0011・0086 の形 1)。
 pub async fn toggle_follow(
     deps: &SocialDeps,
     viewer_id: UserId,
@@ -395,26 +392,9 @@ pub async fn toggle_follow(
     deps.profiles.find_active_profile(target_user_id).await?.ok_or(DomainError::NotFound)?;
 
     let now = deps.clock.now();
-    // sd21-32〜42・sd22-28〜38: フォロー登録/解除 + 件数更新(1 Tx)
+    // sd21-32〜45・sd22-28〜41: フォロー登録/解除 + 件数更新 + 新規フォローの通知 + 操作ログ(1 Tx)。
+    // この間に相手が削除・停止されていたら、repo が NotFound を返す
     let outcome = deps.follows.toggle_follow(viewer_id, target_user_id, now).await?;
-
-    // sd21-35〜37・sd22-31〜33: 新規フォロー時のみ通知設定がオンの相手に通知する(種別 4)
-    if outcome.following {
-        deps.follows
-            .notify_follow_if_enabled(target_user_id, viewer_id, "あなたをフォローしました", now)
-            .await?;
-    }
-
-    // sd21-43〜45・sd22-39〜41: フォロー・解除を記録する
-    let detail = format!(
-        "{}:user_id={}",
-        if outcome.following { "follow" } else { "unfollow" },
-        target_user_id.0
-    );
-    deps.user_operation_logs
-        .record(viewer_id, UserOperation::ToggleFollow, Some(&detail), now)
-        .await?;
-
     Ok(outcome)
 }
 
@@ -540,20 +520,8 @@ pub async fn create_report(
         detail,
     };
     let now = deps.clock.now();
-    // sd06-21〜23: 行ロック + 未対応重複確認 + reports と対象表の INSERT(1 Tx: ADR-0086)
+    // sd06-21〜26: 行ロック + 未対応重複確認 + reports と対象表の INSERT + 操作ログ(種別 19)(1 Tx: ADR-0086 の形 1)
     let report_id = deps.reports.create_report(reporter_id, &input, now).await?;
-
-    // sd06-24〜26: 通報を記録する
-    let log_detail = format!(
-        "report_id={},target_type={},target_id={},reason={}",
-        report_id.0,
-        cmd.target_type.as_str(),
-        cmd.target_id,
-        reason.code()
-    );
-    deps.user_operation_logs
-        .record(reporter_id, UserOperation::CreateReport, Some(&log_detail), now)
-        .await?;
 
     Ok(CreateReportOutcome { report_id, status: "pending" })
 }
@@ -583,7 +551,7 @@ async fn hydrate_profile(
 }
 
 /// `profiles/...` の保存先パスだけを 1 回の一括署名で URL に変換する。
-/// 外部 URL(`http://` / `https://`)はそのまま返し、署名できなかったパスは `None` に落とす。
+/// 保存先パスでない値(以前の外部 URL など)はそのまま返し、署名できなかったパスは `None` に落とす。
 async fn resolve_optional_urls(
     deps: &SocialDeps,
     inputs: &[Option<String>],
@@ -682,8 +650,8 @@ mod tests {
         VisiblePostMeta,
     };
     use crate::domain::social::{
-        NotificationActor, NotificationId, PostAuthorActionTarget, ReportId, StoredFollowUser,
-        StoredNotificationItem,
+        FOLLOW_NOTIFICATION_DETAIL, NotificationActor, NotificationId, PostAuthorActionTarget,
+        ReportId, StoredFollowUser, StoredNotificationItem, follow_log_detail, report_log_detail,
     };
     use crate::domain::user_operation_log::UserOperationLogEntry;
 
@@ -1079,22 +1047,20 @@ mod tests {
             };
             let follower_count =
                 s.profiles.get(&followee_id).map(|p| p.follower_count).unwrap_or(0);
-            Ok(FollowToggleOutcome { user_id: followee_id, following, follower_count })
-        }
-
-        async fn notify_follow_if_enabled(
-            &self,
-            recipient_id: UserId,
-            actor_user_id: UserId,
-            detail: &str,
-            _created_at: DateTime<Utc>,
-        ) -> DomainResult<u64> {
-            self.0.lock().expect("lock").follow_notifications.push((
-                recipient_id,
-                actor_user_id,
-                detail.to_string(),
+            // 実装と同じく、通知と操作ログも同じ呼び出しの中で書く(ADR-0086 の形 1)
+            if following {
+                s.follow_notifications.push((
+                    followee_id,
+                    follower_id,
+                    FOLLOW_NOTIFICATION_DETAIL.to_string(),
+                ));
+            }
+            s.logs.push((
+                follower_id,
+                UserOperation::ToggleFollow,
+                Some(follow_log_detail(following, followee_id)),
             ));
-            Ok(1)
+            Ok(FollowToggleOutcome { user_id: followee_id, following, follower_count })
         }
     }
 
@@ -1222,7 +1188,7 @@ mod tests {
             }) {
                 return Err(DomainError::Conflict("すでに通報済みです".into()));
             }
-            let next_id = (s.reports.len() + 1) as i64;
+            let next_id = ReportId((s.reports.len() + 1) as i64);
             s.reports.push((
                 reporter_id,
                 input.target_type,
@@ -1230,7 +1196,13 @@ mod tests {
                 input.reason.code(),
                 input.detail.clone(),
             ));
-            Ok(ReportId(next_id))
+            // 実装と同じく、操作ログも同じ呼び出しの中で書く(ADR-0086 の形 1)
+            s.logs.push((
+                reporter_id,
+                UserOperation::CreateReport,
+                Some(report_log_detail(next_id, input)),
+            ));
+            Ok(next_id)
         }
     }
 
@@ -1540,7 +1512,8 @@ mod tests {
             upload.storage_path.clone(),
             StoredObjectInfo { size_bytes: 2048, content_type: Some("image/png".into()) },
         );
-        let updated = update_profile(
+        // 外の URL は画像として受け付けない(ADR-0069 の確認を通らないため。レビュー対応)
+        let external = update_profile(
             &deps,
             UserId(1),
             UpdateProfileCommand {
@@ -1551,11 +1524,24 @@ mod tests {
                 header_url: Some("https://example.com/header.jpg".into()),
             },
         )
+        .await;
+        assert!(matches!(external, Err(DomainError::Invalid(_))));
+        let updated = update_profile(
+            &deps,
+            UserId(1),
+            UpdateProfileCommand {
+                display_name: "田中 次郎".into(),
+                grade: Some(3),
+                bio: Some("更新後の自己紹介".into()),
+                icon_url: Some(upload.storage_path.clone()),
+                header_url: None,
+            },
+        )
         .await
         .expect("updated");
         assert_eq!(updated.display_name, "田中 次郎");
         assert_eq!(updated.grade, Some(3));
-        assert_eq!(updated.header_url.as_deref(), Some("https://example.com/header.jpg"));
+        assert_eq!(updated.header_url, None);
 
         // 教職員は学年を設定できない
         let staff_err = update_profile(
