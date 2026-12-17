@@ -7,6 +7,7 @@ import jp.kamatta.app.data.UploadFileSpec
 import jp.kamatta.app.platform.MediaPickResult
 import jp.kamatta.app.platform.MediaPicker
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,8 +22,9 @@ data class ProfileEditUiState(
     val displayName: String = "",
     val grade: Int? = null,
     val bio: String = "",
-    val iconUrlInput: String = "",
-    val headerUrlInput: String = "",
+    /** アップロードした保存先パス(`profiles/{user_id}/…`)。空なら画像なし。外の URL は受け付けない(sd20・ADR-0069)。 */
+    val iconStoragePath: String = "",
+    val headerStoragePath: String = "",
     val isUploadingImage: Boolean = false,
     val isSaving: Boolean = false,
     val saved: Boolean = false,
@@ -61,8 +63,8 @@ class ProfileEditPresenter(
                         displayName = res.displayName,
                         grade = res.grade,
                         bio = res.bio.orEmpty(),
-                        iconUrlInput = res.iconStoragePath.orEmpty(),
-                        headerUrlInput = res.headerStoragePath.orEmpty(),
+                        iconStoragePath = res.iconStoragePath.orEmpty(),
+                        headerStoragePath = res.headerStoragePath.orEmpty(),
                         errorMessage = null,
                     )
                 }
@@ -83,12 +85,14 @@ class ProfileEditPresenter(
         _state.update { it.copy(bio = value, validationError = null) }
     }
 
-    fun updateIconUrlInput(value: String) {
-        _state.update { it.copy(iconUrlInput = value, validationError = null) }
+    /** アイコン画像を外す(保存すると画像なしになる)。 */
+    fun clearIcon() {
+        _state.update { it.copy(iconStoragePath = "", validationError = null) }
     }
 
-    fun updateHeaderUrlInput(value: String) {
-        _state.update { it.copy(headerUrlInput = value, validationError = null) }
+    /** ヘッダー画像を外す(保存すると画像なしになる)。 */
+    fun clearHeader() {
+        _state.update { it.copy(headerStoragePath = "", validationError = null) }
     }
 
     /** sd20-10・16〜19: 端末からアイコン画像を選び、署名付き URL へアップロードする。 */
@@ -128,13 +132,13 @@ class ProfileEditPresenter(
                             if (isHeader) {
                                 s.copy(
                                     isUploadingImage = false,
-                                    headerUrlInput = storagePath,
+                                    headerStoragePath = storagePath,
                                     infoMessage = "ヘッダー画像をアップロードしました。保存を押すと反映されます",
                                 )
                             } else {
                                 s.copy(
                                     isUploadingImage = false,
-                                    iconUrlInput = storagePath,
+                                    iconStoragePath = storagePath,
                                     infoMessage = "アイコン画像をアップロードしました。保存を押すと反映されます",
                                 )
                             }
@@ -160,18 +164,18 @@ class ProfileEditPresenter(
             _state.update { it.copy(validationError = "名前を入力してください") }
             return false
         }
-        if (name.length > 100) {
+        if (name.codePointLength() > 100) {
             _state.update { it.copy(validationError = "名前は 100 文字以内で入力してください") }
             return false
         }
         val bio = current.bio.trim().takeIf { it.isNotEmpty() }
-        if (bio != null && bio.length > 200) {
+        if (bio != null && bio.codePointLength() > 200) {
             _state.update { it.copy(validationError = "自己紹介は 200 文字以内で入力してください") }
             return false
         }
         val grade = if (current.isStaff) null else current.grade
-        val icon = current.iconUrlInput.trim().takeIf { it.isNotEmpty() }
-        val header = current.headerUrlInput.trim().takeIf { it.isNotEmpty() }
+        val icon = current.iconStoragePath.takeIf { it.isNotEmpty() }
+        val header = current.headerStoragePath.takeIf { it.isNotEmpty() }
 
         _state.update { it.copy(isSaving = true, validationError = null, errorMessage = null) }
         return runCatching {

@@ -1,6 +1,6 @@
 package jp.kamatta.app.ui
 
-// sd20 プロフィール編集画面(名前・学年・自己紹介・画像 URL / アップロード。カレッジ・学科は編集不可: product-specs/アカウントと設定.md)。
+// sd20 プロフィール編集画面(名前・学年・自己紹介・画像のアップロード(外の URL は入れられない)。カレッジ・学科は編集不可: product-specs/アカウントと設定.md)。
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.launch
 
 @Composable
@@ -142,7 +143,7 @@ fun ProfileEditScreen(
                 }
             }
 
-            // ヘッダー画像(URL 入力 + 写真選択アップロード)
+            // ヘッダー画像(写真を選んでアップロードするだけ。外の URL は入れられない: sd20・ADR-0069)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -150,23 +151,31 @@ fun ProfileEditScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("ヘッダー画像", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
-                    TextButton(
-                        onClick = { scope.launch { presenter.pickAndUploadHeader() } },
-                        enabled = !ui.isUploadingImage && !ui.isSaving,
-                    ) {
-                        Text("ヘッダーを変更", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (ui.headerStoragePath.isNotEmpty()) {
+                            TextButton(
+                                onClick = { presenter.clearHeader() },
+                                enabled = !ui.isUploadingImage && !ui.isSaving,
+                            ) {
+                                Text("外す", color = KamattaColors.TextSecondary)
+                            }
+                        }
+                        TextButton(
+                            onClick = { scope.launch { presenter.pickAndUploadHeader() } },
+                            enabled = !ui.isUploadingImage && !ui.isSaving,
+                        ) {
+                            Text("ヘッダーを変更", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-                OutlinedTextField(
-                    value = ui.headerUrlInput,
-                    onValueChange = { presenter.updateHeaderUrlInput(it) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("画像 URL またはアップロード済みパス(空で解除)") },
+                Text(
+                    text = if (ui.headerStoragePath.isNotEmpty()) "設定済み(保存すると反映されます)" else "未設定",
+                    fontSize = 12.sp,
+                    color = KamattaColors.TextSecondary,
                 )
             }
 
-            // アイコン画像(URL 入力 + 写真選択アップロード)
+            // アイコン画像(写真を選んでアップロードするだけ。外の URL は入れられない: sd20・ADR-0069)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -174,19 +183,27 @@ fun ProfileEditScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("アイコン画像", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
-                    TextButton(
-                        onClick = { scope.launch { presenter.pickAndUploadIcon() } },
-                        enabled = !ui.isUploadingImage && !ui.isSaving,
-                    ) {
-                        Text("アイコンを変更", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (ui.iconStoragePath.isNotEmpty()) {
+                            TextButton(
+                                onClick = { presenter.clearIcon() },
+                                enabled = !ui.isUploadingImage && !ui.isSaving,
+                            ) {
+                                Text("外す", color = KamattaColors.TextSecondary)
+                            }
+                        }
+                        TextButton(
+                            onClick = { scope.launch { presenter.pickAndUploadIcon() } },
+                            enabled = !ui.isUploadingImage && !ui.isSaving,
+                        ) {
+                            Text("アイコンを変更", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-                OutlinedTextField(
-                    value = ui.iconUrlInput,
-                    onValueChange = { presenter.updateIconUrlInput(it) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("画像 URL またはアップロード済みパス(空で解除)") },
+                Text(
+                    text = if (ui.iconStoragePath.isNotEmpty()) "設定済み(保存すると反映されます)" else "未設定",
+                    fontSize = 12.sp,
+                    color = KamattaColors.TextSecondary,
                 )
             }
 
@@ -289,7 +306,7 @@ fun ProfileEditScreen(
                 ) {
                     Text("自己紹介", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
                     Text(
-                        text = "${ui.bio.trim().length}/200",
+                        text = "${ui.bio.trim().codePointLength()}/200",
                         fontSize = 12.sp,
                         color = KamattaColors.TextSecondary,
                     )

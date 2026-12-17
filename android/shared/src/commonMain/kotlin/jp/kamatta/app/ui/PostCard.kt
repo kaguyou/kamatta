@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.PostItem
 import jp.kamatta.app.data.PostPoll
+import jp.kamatta.app.util.formatJstMonthDayTime
 
 @Composable
 fun PostCard(
@@ -388,11 +389,8 @@ private fun PollSection(
     }
 }
 
-internal fun formatPostedAt(iso: String): String {
-    // ISO 8601 ("2026-12-17T10:30:00Z") を簡潔な "12/17 10:30" 形式に整形
-    return if (iso.length >= 16 && iso[4] == '-' && iso[7] == '-' && iso[10] == 'T') {
-        "${iso.substring(5, 7)}/${iso.substring(8, 10)} ${iso.substring(11, 16)}"
-    } else {
-        iso
-    }
-}
+/**
+ * 投稿日時(backend は UTC の ISO-8601 で返す)を、日本時間の `M/d HH:mm` にする。
+ * 文字列を切り出すと UTC のまま出てしまうので、必ず util/JstDate.kt を通す。
+ */
+internal fun formatPostedAt(iso: String): String = formatJstMonthDayTime(iso)

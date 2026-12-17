@@ -411,7 +411,7 @@ class SocialPresentersTest {
 
         // 画像アップロード
         presenter.pickAndUploadIcon()
-        assertEquals("profiles/1/new.png", presenter.state.value.iconUrlInput)
+        assertEquals("profiles/1/new.png", presenter.state.value.iconStoragePath)
         assertNotNull(api.uploadedBytes)
 
         // 名前空はエラー
@@ -432,6 +432,34 @@ class SocialPresentersTest {
         assertTrue(presenter.state.value.saved)
         assertEquals(3, api.lastUpdateProfile?.grade)
         assertEquals("profiles/1/new.png", api.lastUpdateProfile?.iconUrl)
+
+        // 画像を外して保存すると null を送る(外の URL を入れる欄は無い)
+        presenter.clearIcon()
+        assertEquals("", presenter.state.value.iconStoragePath)
+        assertTrue(presenter.save())
+        assertNull(api.lastUpdateProfile?.iconUrl)
+    }
+
+    @Test
+    fun sd20ProfileEditPresenterCountsEmojiAsOneCharacterLikeBackend() = runTest {
+        val api = FakeSocialApi()
+        val presenter = ProfileEditPresenter(api, InMemorySocialTokenStorage(), FakeSocialMediaPicker(MediaPickResult.Cancelled))
+        presenter.load()
+
+        // 絵文字(サロゲートペア)は backend と同じく 1 文字。名前 100 文字・自己紹介 200 文字ちょうどは通る
+        presenter.updateDisplayName("😀".repeat(100))
+        presenter.updateBio("🍣".repeat(200))
+        assertTrue(presenter.save(), "UTF-16 で数えると 200・400 になって断ってしまう")
+        assertEquals("😀".repeat(100), api.lastUpdateProfile?.displayName)
+
+        // 1 文字でも超えたら断る
+        presenter.updateDisplayName("😀".repeat(101))
+        assertFalse(presenter.save())
+        assertEquals("名前は 100 文字以内で入力してください", presenter.state.value.validationError)
+        presenter.updateDisplayName("田中 太郎")
+        presenter.updateBio("🍣".repeat(201))
+        assertFalse(presenter.save())
+        assertEquals("自己紹介は 200 文字以内で入力してください", presenter.state.value.validationError)
     }
 
     @Test
@@ -615,5 +643,23 @@ class SocialPresentersTest {
         presenter.updateDetail("")
         assertTrue(presenter.submit())
         assertNull(api.lastCreatedReport?.detail)
+    }
+
+    @Test
+    fun sd06ReportPresenterCountsEmojiAsOneCharacterLikeBackend() = runTest {
+        val api = FakeSocialApi()
+        val presenter = ReportPresenter(ReportTargetKind.POST, 10L, api, InMemorySocialTokenStorage())
+        presenter.load()
+        presenter.selectReason(ReportReasonOption.OTHER)
+
+        // 絵文字 501 個は 501 文字なので断る
+        presenter.updateDetail("😀".repeat(501))
+        assertFalse(presenter.submit())
+        assertEquals("詳細は 500 文字以内で入力してください", presenter.state.value.validationError)
+
+        // 絵文字 500 個(UTF-16 では 1000)は backend と同じく 500 文字として通る
+        presenter.updateDetail("😀".repeat(500))
+        assertTrue(presenter.submit())
+        assertEquals("😀".repeat(500), api.lastCreatedReport?.detail)
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.ReportReasonOption
+import jp.kamatta.app.util.codePointLength
 import jp.kamatta.app.util.formatJstMonthDayTime
 import kotlinx.coroutines.launch
 
@@ -214,7 +215,7 @@ fun ReportScreen(
                                 placeholder = { Text("状況を具体的に書いてください") },
                             )
                             Text(
-                                text = "${ui.detail.length}/500",
+                                text = "${ui.detail.codePointLength()}/500",
                                 fontSize = 11.sp,
                                 color = KamattaColors.TextSecondary,
                             )

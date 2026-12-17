@@ -7,6 +7,7 @@ import jp.kamatta.app.data.ReportTargetKind
 import jp.kamatta.app.data.ReportTargetPreview
 import jp.kamatta.app.data.SocialApi
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,7 +103,7 @@ class ReportPresenter(
             _state.update { it.copy(validationError = "「その他」を選んだ場合は詳細を入力してください") }
             return false
         }
-        if (trimmedDetail.length > 500) {
+        if (trimmedDetail.codePointLength() > 500) {
             _state.update { it.copy(validationError = "詳細は 500 文字以内で入力してください") }
             return false
         }
