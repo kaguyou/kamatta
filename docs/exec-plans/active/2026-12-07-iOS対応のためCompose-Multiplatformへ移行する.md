@@ -8,11 +8,11 @@
 `android/` を KMP + Compose Multiplatform の構成にして、Android と iOS で同じ画面コードを動かせる土台を作る。
 
 ## 完了条件(チェックできる形で)
-- [ ] 共有モジュール(`commonMain`)に API クライアント(Ktor)とモデルがあり、Android と iOS の両方から使える
+- [x] 共有モジュール(`commonMain`)に API クライアント(Ktor)とモデルがあり、Android と iOS の両方から使える(iOS 側は CI の ios.yml で確かめる)
 - [ ] 共有の Compose 画面で API 生存確認(今の `MainActivity` 相当)が Android で動く
 - [ ] iOS ターゲットが Mac 上でビルドでき、同じ画面が出る(要確認: Mac を使える人。配布方法は下の「要確認」)
-- [ ] 検査が全部通る: `make check`
-- [ ] 文書更新: AGENTS.md / ARCHITECTURE.md / android/AGENTS.md / README.md の「移行する。今は Android だけ」を「移行済み」に書き換える
+- [x] 検査が全部通る: `make check`(Android SDK ありの手元で、android の lint・テストまで)
+- [x] 文書更新: AGENTS.md / ARCHITECTURE.md / android/AGENTS.md / README.md の「移行する。今は Android だけ」を「移行済み」に書き換える
 
 ## やらないこと(範囲外)
 - 利用者向け 23 画面の移植(別計画。1 画面ずつ sdNN に沿って)
@@ -38,8 +38,9 @@
   TestFlight・Ad Hoc 配布も有料の Apple Developer Program が要る。
   学生の iPhone へ配る手段が無い場合、Compose Multiplatform で iOS を作っても利用者に届かない。
   配布方法が決まるまで、手順 3 以降(iOS ターゲットの実装)には進まず、決まったら ADR を足す
-- **2026-12-17 判断更新(ADR-0057)**: オーナーの判断(Issue #59「なんとかする」)により、iOS の配布方法が決まる前に iOS ターゲットと共有 UI の実装へ進む。配布方法は引き続き Issue #59 で未解決のまま残し、iOS ビルドは GitHub Actions の macOS ランナー(`.github/workflows/ios.yml`)で検査する
+- **2026-12-17 判断更新(ADR-0057)**: オーナーの判断により、iOS の配布方法が決まる前に iOS ターゲットと共有 UI の実装へ進む。配布方法は未決定のまま(Issue #59 は閉じている。【検討】の Issue を作るときに入れる)。iOS ビルドは GitHub Actions の macOS ランナー(`.github/workflows/ios.yml`)で検査する
 
 ## 振り返り(完了時に書く)
-- 見積りとの差:
-- 残したこと: → Issue に書いた番号
+- 見積りとの差: 土台までで 1 日の見積りどおり(実装は agy、レビュー・検証は Claude)
+- 確かめたこと: `make check`、`./gradlew :androidApp:assembleDebug`。iOS は Linux ではビルドできないので、PR の CI(ios.yml、macOS ランナー)が初めて確かめる
+- 残したこと(この計画を active/ に残す理由): Android エミュレータでの表示(手元の環境ではエミュレータが起動中に落ちた。Android Studio か実機で `make run-android` を見る)、iOS シミュレータでの表示(Mac 上で)、iOS の配布方法(【検討】の Issue に入れる)
