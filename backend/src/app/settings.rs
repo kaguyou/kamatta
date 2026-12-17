@@ -135,8 +135,7 @@ mod tests {
     use crate::domain::google_account::{GoogleAccount, UserStatus};
     use crate::domain::profile::ProfileSummary;
     use crate::domain::user::{
-        NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserRecord,
-        UserType,
+        NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserRecord, UserType,
     };
     use crate::domain::user_operation_log::UserOperationLogEntry;
 
@@ -186,8 +185,8 @@ mod tests {
         async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
             Ok(vec![])
         }
-        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
-            Ok(UnsuspendOutcome::NotFound)
+        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<bool> {
+            Ok(false)
         }
     }
 
@@ -262,6 +261,14 @@ mod tests {
     struct FakeAccountLifecycleRepo(Mutex<Vec<(UserId, DateTime<Utc>)>>);
     #[async_trait]
     impl AccountLifecycleRepo for FakeAccountLifecycleRepo {
+        async fn create_user_with_profile(
+            &self,
+            _new_user: &NewUser,
+            _display_name: &str,
+            _department_id: Option<DepartmentId>,
+        ) -> DomainResult<UserId> {
+            Err(DomainError::Internal("sd23 では登録しない".into()))
+        }
         async fn soft_delete_user_data(
             &self,
             user_id: UserId,

@@ -7,7 +7,7 @@ use crate::domain::admin_operation_log::{AdminOperation, AdminOperationLogRepo};
 use crate::domain::auto_login_token::AdminId;
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
-use crate::domain::user::{SuspendedUserAccount, UnsuspendOutcome, UserId, UserRepo};
+use crate::domain::user::{SuspendedUserAccount, UserAccountState, UserId, UserRepo};
 
 /// sd32(停止済みアカウント)が使う外部依存。
 #[derive(Clone)]
@@ -33,13 +33,18 @@ pub async fn unsuspend_user(
     admin_id: AdminId,
     user_id: UserId,
 ) -> DomainResult<()> {
+    // 停止中かどうかの判断は app で行う(infra は状態を返すだけ: infra/AGENTS.md)。
+    // 停止は削除より優先されるので、削除済みの過去世代の ID でも停止中なら Suspended になる(ADR-0050)
+    match deps.users.find_state(user_id).await? {
+        None => return Err(DomainError::NotFound),
+        Some(UserAccountState::Suspended) => {}
+        Some(UserAccountState::Active | UserAccountState::Deleted) => return Err(not_suspended()),
+    }
+
     // sd32-9〜11: アカウントを利用中にする()
-    match deps.users.unsuspend_by_user_id(user_id).await? {
-        UnsuspendOutcome::NotFound => return Err(DomainError::NotFound),
-        UnsuspendOutcome::NotSuspended => {
-            return Err(DomainError::Conflict("このアカウントは停止中ではない".into()));
-        }
-        UnsuspendOutcome::Unsuspended => {}
+    // 停止中の行だけを書き換える。確かめた後にほかの管理者が先に解除していたら 0 件になる
+    if !deps.users.unsuspend_by_user_id(user_id).await? {
+        return Err(not_suspended());
     }
 
     // sd32-12〜14: 停止解除を記録する(種別 8、対象ID = ユーザーID: ADR-0051)
@@ -48,6 +53,10 @@ pub async fn unsuspend_user(
         .await?;
 
     Ok(())
+}
+
+fn not_suspended() -> DomainError {
+    DomainError::Conflict("このアカウントは停止中ではない".into())
 }
 
 #[cfg(test)]
@@ -71,13 +80,17 @@ mod tests {
     #[derive(Default)]
     struct FakeUsers {
         suspended: Mutex<Vec<SuspendedUserAccount>>,
-        outcome: Mutex<Option<UnsuspendOutcome>>,
+        /// find_state が返す状態(None = 見つからない)
+        state: Mutex<Option<UserAccountState>>,
+        /// unsuspend_by_user_id が書き換えた行があったか(false = 確かめた後に先に解除された)
+        updated: Mutex<Option<bool>>,
+        unsuspend_calls: Mutex<Vec<UserId>>,
     }
 
     #[async_trait]
     impl UserRepo for FakeUsers {
         async fn find_state(&self, _id: UserId) -> DomainResult<Option<UserAccountState>> {
-            Ok(None)
+            Ok(*self.state.lock().expect("lock"))
         }
         async fn find_latest_by_google_account(
             &self,
@@ -97,8 +110,9 @@ mod tests {
         async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
             Ok(self.suspended.lock().expect("lock").clone())
         }
-        async fn unsuspend_by_user_id(&self, _id: UserId) -> DomainResult<UnsuspendOutcome> {
-            Ok(self.outcome.lock().expect("lock").unwrap_or(UnsuspendOutcome::Unsuspended))
+        async fn unsuspend_by_user_id(&self, id: UserId) -> DomainResult<bool> {
+            self.unsuspend_calls.lock().expect("lock").push(id);
+            Ok(self.updated.lock().expect("lock").unwrap_or(true))
         }
     }
 
@@ -149,24 +163,81 @@ mod tests {
 
         assert_eq!(list_suspended_users(&deps).await.expect("list").len(), 1);
 
-        *users.outcome.lock().expect("lock") = Some(UnsuspendOutcome::NotFound);
+        *users.state.lock().expect("lock") = None;
         assert!(matches!(
             unsuspend_user(&deps, AdminId(1), UserId(99)).await,
             Err(DomainError::NotFound)
         ));
 
-        *users.outcome.lock().expect("lock") = Some(UnsuspendOutcome::NotSuspended);
+        *users.state.lock().expect("lock") = Some(UserAccountState::Active);
         assert!(matches!(
             unsuspend_user(&deps, AdminId(1), UserId(10)).await,
             Err(DomainError::Conflict(_))
         ));
         assert!(logs.0.lock().expect("lock").is_empty());
 
-        *users.outcome.lock().expect("lock") = Some(UnsuspendOutcome::Unsuspended);
+        *users.state.lock().expect("lock") = Some(UserAccountState::Suspended);
         unsuspend_user(&deps, AdminId(1), UserId(10)).await.expect("ok");
         assert_eq!(
             *logs.0.lock().expect("lock"),
             vec![(AdminId(1), AdminOperation::UnsuspendUser, 10)]
         );
+    }
+
+    fn deps_with(users: Arc<FakeUsers>, logs: Arc<FakeLogs>) -> AdminSuspendedUsersDeps {
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).single().expect("time");
+        AdminSuspendedUsersDeps {
+            users,
+            admin_operation_logs: logs,
+            clock: Arc::new(FixedClock(now)),
+        }
+    }
+
+    #[tokio::test]
+    async fn 停止中でない人の停止解除は_app_が_409_で断り_更新も記録もしない() {
+        // 利用中・削除済み(停止されていない)のどちらも「停止中ではない」
+        for state in [UserAccountState::Active, UserAccountState::Deleted] {
+            let users = Arc::new(FakeUsers::default());
+            *users.state.lock().expect("lock") = Some(state);
+            let logs = Arc::new(FakeLogs::default());
+            let deps = deps_with(users.clone(), logs.clone());
+
+            assert!(matches!(
+                unsuspend_user(&deps, AdminId(1), UserId(10)).await,
+                Err(DomainError::Conflict(_))
+            ));
+            assert!(users.unsuspend_calls.lock().expect("lock").is_empty(), "{state:?}");
+            assert!(logs.0.lock().expect("lock").is_empty(), "{state:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn 見つからない人の停止解除は_404_で更新も記録もしない() {
+        let users = Arc::new(FakeUsers::default());
+        let logs = Arc::new(FakeLogs::default());
+        let deps = deps_with(users.clone(), logs.clone());
+
+        assert!(matches!(
+            unsuspend_user(&deps, AdminId(1), UserId(99)).await,
+            Err(DomainError::NotFound)
+        ));
+        assert!(users.unsuspend_calls.lock().expect("lock").is_empty());
+        assert!(logs.0.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn 確かめた後にほかの管理者が先に解除していたら_409_で記録しない() {
+        let users = Arc::new(FakeUsers::default());
+        *users.state.lock().expect("lock") = Some(UserAccountState::Suspended);
+        *users.updated.lock().expect("lock") = Some(false);
+        let logs = Arc::new(FakeLogs::default());
+        let deps = deps_with(users.clone(), logs.clone());
+
+        assert!(matches!(
+            unsuspend_user(&deps, AdminId(1), UserId(10)).await,
+            Err(DomainError::Conflict(_))
+        ));
+        assert_eq!(*users.unsuspend_calls.lock().expect("lock"), vec![UserId(10)]);
+        assert!(logs.0.lock().expect("lock").is_empty());
     }
 }

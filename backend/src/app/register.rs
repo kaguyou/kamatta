@@ -14,7 +14,6 @@ use crate::domain::clock::Clock;
 use crate::domain::department::DepartmentRepo;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::google_account::{GoogleAccountRepo, UserStatus};
-use crate::domain::profile::ProfileRepo;
 use crate::domain::user::{
     NewUser, UserAccount, UserAccountState, UserId, UserRepo, classify_email,
 };
@@ -27,7 +26,7 @@ pub struct RegisterDeps {
     pub google_accounts: Arc<dyn GoogleAccountRepo>,
     pub users: Arc<dyn UserRepo>,
     pub departments: Arc<dyn DepartmentRepo>,
-    pub profiles: Arc<dyn ProfileRepo>,
+    /// 登録(ユーザーとプロフィールの作成)と復活の書き込み。1 つのトランザクションで行う(ADR-0086)
     pub account_lifecycle: Arc<dyn AccountLifecycleRepo>,
     pub auto_login_tokens: Arc<dyn AutoLoginTokenRepo>,
     pub user_operation_logs: Arc<dyn UserOperationLogRepo>,
@@ -208,28 +207,31 @@ async fn create_user_and_session(
     // sd02-7: 区分と学籍番号の自動判定(ADR-0017・ADR-0026)
     let (user_type, student_number) = classify_email(&claims.email);
 
-    // sd02-18〜20・82〜84: アカウントを登録する(世代番号・区分・学籍番号)
-    let user_id = deps
-        .users
-        .insert(&NewUser {
-            google_account_id: claims.sub.clone(),
-            generation,
-            user_type,
-            student_number: student_number.clone(),
-            notify_on: true,
-            created_at: now,
-        })
-        .await?;
-
     // 所属学科の自動設定(学籍番号と学科の対応表は未定 #79。対応が無ければ None)
     let department_id = match student_number.as_deref() {
         Some(num) => deps.departments.find_by_student_number(num).await?,
         None => None,
     };
 
-    // sd02-21〜23・85〜87: プロフィールを作成する(氏名・学科ID)
+    // sd02-18〜23・82〜87: アカウントを登録し(世代番号・区分・学籍番号)、プロフィールを作成する(氏名・学科ID)。
+    // 図ではユーザーDM とプロフィールDM を順に呼ぶが、途中で失敗してプロフィールの無いユーザーが残らないよう
+    // 1 つのトランザクションで行う(ADR-0086 形 1)
     let display_name = claims.initial_display_name();
-    deps.profiles.create(user_id, &display_name, department_id).await?;
+    let user_id = deps
+        .account_lifecycle
+        .create_user_with_profile(
+            &NewUser {
+                google_account_id: claims.sub.clone(),
+                generation,
+                user_type,
+                student_number: student_number.clone(),
+                notify_on: true,
+                created_at: now,
+            },
+            &display_name,
+            department_id,
+        )
+        .await?;
 
     // sd02-24〜29・88〜93: 自動ログイントークンを発行し、登録を記録する
     issue_token_and_log(deps, user_id, UserOperation::Register, log_detail, now).await
@@ -267,8 +269,8 @@ mod tests {
     use crate::domain::auto_login_token::{RawToken, TokenHash};
     use crate::domain::department::DepartmentId;
     use crate::domain::google_account::GoogleAccount;
-    use crate::domain::profile::ProfileSummary;
-    use crate::domain::user::{SuspendedUserAccount, UnsuspendOutcome, UserRecord, UserType};
+    use crate::domain::profile::{ProfileRepo, ProfileSummary};
+    use crate::domain::user::{SuspendedUserAccount, UserRecord, UserType};
     use crate::domain::user_operation_log::UserOperationLogEntry;
 
     struct FixedClock(Mutex<DateTime<Utc>>);
@@ -402,8 +404,8 @@ mod tests {
         async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
             Ok(vec![])
         }
-        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
-            Ok(UnsuspendOutcome::NotFound)
+        async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<bool> {
+            Ok(false)
         }
     }
 
@@ -444,10 +446,39 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct FakeAccountLifecycleRepo(Mutex<Vec<(UserId, DateTime<Utc>)>>);
+    /// 登録はユーザーとプロフィールの偽物に順に書く(本物は 1 トランザクション。infra_db.rs で確かめる)。
+    /// `fail_profile` が true なら、プロフィールの作成で失敗し、ユーザーも作らない(本物のロールバックと同じ結果)。
+    /// `.0` は復活で呼ばれた (user_id, deleted_at)、`.1` は登録で書く先。
+    struct FakeAccountLifecycleRepo(Mutex<Vec<(UserId, DateTime<Utc>)>>, FakeRegisterWrites);
+    struct FakeRegisterWrites {
+        users: Arc<FakeUserRepo>,
+        profiles: Arc<FakeProfileRepo>,
+        fail_profile: Mutex<bool>,
+    }
+    impl FakeAccountLifecycleRepo {
+        fn new(users: Arc<FakeUserRepo>, profiles: Arc<FakeProfileRepo>) -> Self {
+            Self(
+                Mutex::new(Vec::new()),
+                FakeRegisterWrites { users, profiles, fail_profile: Mutex::new(false) },
+            )
+        }
+    }
     #[async_trait]
     impl AccountLifecycleRepo for FakeAccountLifecycleRepo {
+        async fn create_user_with_profile(
+            &self,
+            new_user: &NewUser,
+            display_name: &str,
+            department_id: Option<DepartmentId>,
+        ) -> DomainResult<UserId> {
+            let w = &self.1;
+            if *w.fail_profile.lock().expect("fail") {
+                return Err(DomainError::Internal("DB: profiles の INSERT に失敗".into()));
+            }
+            let user_id = w.users.insert(new_user).await?;
+            w.profiles.create(user_id, display_name, department_id).await?;
+            Ok(user_id)
+        }
         async fn soft_delete_user_data(
             &self,
             _user_id: UserId,
@@ -528,6 +559,8 @@ mod tests {
     impl Harness {
         fn new(email: &str, name: Option<&str>) -> Self {
             let now = Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).single().expect("valid");
+            let users = Arc::new(FakeUserRepo::new());
+            let profiles = Arc::new(FakeProfileRepo::default());
             Self {
                 verifier: Arc::new(FakeVerifier::new(Ok(IdentityClaims {
                     sub: "sub-1".into(),
@@ -537,10 +570,10 @@ mod tests {
                     name: name.map(String::from),
                 }))),
                 google_accounts: Arc::new(FakeGoogleAccountRepo::default()),
-                users: Arc::new(FakeUserRepo::new()),
+                lifecycle: Arc::new(FakeAccountLifecycleRepo::new(users.clone(), profiles.clone())),
+                users,
                 departments: Arc::new(FakeDepartmentRepo::default()),
-                profiles: Arc::new(FakeProfileRepo::default()),
-                lifecycle: Arc::new(FakeAccountLifecycleRepo::default()),
+                profiles,
                 tokens: Arc::new(FakeTokenRepo::default()),
                 logs: Arc::new(FakeLogRepo::default()),
                 clock: Arc::new(FixedClock::new(now)),
@@ -554,7 +587,6 @@ mod tests {
                 google_accounts: self.google_accounts.clone(),
                 users: self.users.clone(),
                 departments: self.departments.clone(),
-                profiles: self.profiles.clone(),
                 account_lifecycle: self.lifecycle.clone(),
                 auto_login_tokens: self.tokens.clone(),
                 user_operation_logs: self.logs.clone(),
@@ -703,6 +735,20 @@ mod tests {
         );
         assert_eq!(h.tokens.0.lock().expect("t").len(), 1);
         assert_eq!(*h.logs.0.lock().expect("l"), vec![(UserId(1), UserOperation::Register, None)]);
+    }
+
+    #[tokio::test]
+    async fn register_ユーザーとプロフィールの作成が失敗したらトークンもログも作らない() {
+        // ADR-0086: ユーザーとプロフィールは 1 回の書き込み。失敗したらエラーを返し、その先へ進まない
+        let h = Harness::new("a024c0001@g.neec.ac.jp", Some("田中 太郎"));
+        *h.lifecycle.1.fail_profile.lock().expect("fail") = true;
+
+        let res = register(&h.deps(), "jwt").await;
+        assert!(matches!(res, Err(DomainError::Internal(_))));
+        assert!(h.users.inserted.lock().expect("u").is_empty());
+        assert!(h.profiles.0.lock().expect("p").is_empty());
+        assert!(h.tokens.0.lock().expect("t").is_empty());
+        assert!(h.logs.0.lock().expect("l").is_empty());
     }
 
     #[tokio::test]

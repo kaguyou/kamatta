@@ -153,14 +153,6 @@ pub struct SuspendedUserAccount {
     pub suspended_at: DateTime<Utc>,
 }
 
-/// sd32-9: 停止解除の結果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnsuspendOutcome {
-    Unsuspended,
-    NotFound,
-    NotSuspended,
-}
-
 /// ユーザーDM。
 #[async_trait]
 pub trait UserRepo: Send + Sync {
@@ -177,6 +169,8 @@ pub trait UserRepo: Send + Sync {
     async fn find_by_id(&self, user_id: UserId) -> DomainResult<Option<UserRecord>>;
 
     /// sd02-18・82: アカウントを登録する(世代番号・区分・学籍番号)。
+    /// 登録のユースケースはプロフィールも一緒に作るので、これではなく
+    /// `AccountLifecycleRepo::create_user_with_profile` を使う(ADR-0086)。
     async fn insert(&self, new_user: &NewUser) -> DomainResult<UserId>;
 
     /// sd23-21: 通知のオン・オフ(全体)を更新する。
@@ -186,7 +180,9 @@ pub trait UserRepo: Send + Sync {
     async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>>;
 
     /// sd32-9: 指定したユーザーID の人(Googleアカウント)を利用中に戻し、停止理由と停止日時を消す。
-    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<UnsuspendOutcome>;
+    /// 停止中の行だけを書き換え(同時に解除されたときの二重更新を防ぐ)、書き換えたら `true` を返す。
+    /// 停止中でないときにどう断るかは app が決める(infra/AGENTS.md)。
+    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<bool>;
 }
 
 #[cfg(test)]
