@@ -1,0 +1,368 @@
+//! 入口から通す sd01 認証の統合テスト(POST /auth/login・GET /auth/session・Authenticated extractor)。
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use axum::routing::get;
+use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use http_body_util::BodyExt;
+use kamatta_backend::app::auth::AuthDeps;
+use kamatta_backend::domain::auth::{IdTokenVerifier, IdentityClaims};
+use kamatta_backend::domain::auto_login_token::{
+    AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, RawToken, TokenGenerator, TokenHash,
+};
+use kamatta_backend::domain::clock::Clock;
+use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
+use kamatta_backend::domain::user::{UserAccount, UserAccountState, UserId, UserRepo};
+use kamatta_backend::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
+use kamatta_backend::entry::auth::Authenticated;
+use kamatta_backend::entry::router_with_deps;
+use kamatta_backend::infra::crypto::Sha256TokenHasher;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+struct FixedClock(Mutex<DateTime<Utc>>);
+
+impl FixedClock {
+    fn new(at: DateTime<Utc>) -> Self {
+        Self(Mutex::new(at))
+    }
+
+    fn advance(&self, delta: TimeDelta) {
+        *self.0.lock().expect("clock") += delta;
+    }
+}
+
+impl Clock for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self.0.lock().expect("clock")
+    }
+}
+
+struct FixedTokenGenerator(String);
+
+impl TokenGenerator for FixedTokenGenerator {
+    fn generate(&self) -> DomainResult<RawToken> {
+        RawToken::new(self.0.clone())
+    }
+}
+
+struct FakeVerifier(Mutex<DomainResult<IdentityClaims>>);
+
+impl FakeVerifier {
+    fn set(&self, result: DomainResult<IdentityClaims>) {
+        *self.0.lock().expect("verifier") = result;
+    }
+}
+
+#[async_trait]
+impl IdTokenVerifier for FakeVerifier {
+    async fn verify(&self, _id_token: &str) -> DomainResult<IdentityClaims> {
+        match &*self.0.lock().expect("verifier") {
+            Ok(c) => Ok(c.clone()),
+            Err(DomainError::Unauthorized) => Err(DomainError::Unauthorized),
+            Err(e) => Err(DomainError::Internal(e.to_string())),
+        }
+    }
+}
+
+#[derive(Default)]
+struct InMemoryGoogleAccounts(Mutex<HashMap<String, GoogleAccount>>);
+
+#[async_trait]
+impl GoogleAccountRepo for InMemoryGoogleAccounts {
+    async fn find_by_id(&self, google_account_id: &str) -> DomainResult<Option<GoogleAccount>> {
+        Ok(self.0.lock().expect("google_accounts").get(google_account_id).cloned())
+    }
+}
+
+#[derive(Default)]
+struct InMemoryUsers {
+    states: Mutex<HashMap<UserId, UserAccountState>>,
+    latest: Mutex<HashMap<String, UserAccount>>,
+}
+
+#[async_trait]
+impl UserRepo for InMemoryUsers {
+    async fn find_state(&self, user_id: UserId) -> DomainResult<Option<UserAccountState>> {
+        Ok(self.states.lock().expect("states").get(&user_id).copied())
+    }
+
+    async fn find_latest_by_google_account(
+        &self,
+        google_account_id: &str,
+    ) -> DomainResult<Option<UserAccount>> {
+        Ok(self.latest.lock().expect("latest").get(google_account_id).cloned())
+    }
+}
+
+#[derive(Default)]
+struct InMemoryTokens(Mutex<HashMap<TokenHash, AutoLoginToken>>);
+
+#[async_trait]
+impl AutoLoginTokenRepo for InMemoryTokens {
+    async fn find_by_hash(&self, token_hash: &TokenHash) -> DomainResult<Option<AutoLoginToken>> {
+        Ok(self.0.lock().expect("tokens").get(token_hash).cloned())
+    }
+
+    async fn insert(&self, token: &AutoLoginToken) -> DomainResult<()> {
+        self.0.lock().expect("tokens").insert(token.token_hash.clone(), token.clone());
+        Ok(())
+    }
+
+    async fn delete_by_hash(&self, token_hash: &TokenHash) -> DomainResult<()> {
+        self.0.lock().expect("tokens").remove(token_hash);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct InMemoryLogs(Mutex<Vec<(UserId, UserOperation)>>);
+
+#[async_trait]
+impl UserOperationLogRepo for InMemoryLogs {
+    async fn record(
+        &self,
+        user_id: UserId,
+        operation: UserOperation,
+        _detail: Option<&str>,
+        _logged_at: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        self.0.lock().expect("logs").push((user_id, operation));
+        Ok(())
+    }
+}
+
+struct TestEnv {
+    verifier: Arc<FakeVerifier>,
+    google_accounts: Arc<InMemoryGoogleAccounts>,
+    users: Arc<InMemoryUsers>,
+    tokens: Arc<InMemoryTokens>,
+    logs: Arc<InMemoryLogs>,
+    clock: Arc<FixedClock>,
+    raw_token: String,
+}
+
+impl TestEnv {
+    fn new() -> Self {
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 10, 0, 0).single().expect("valid time");
+        let verifier = Arc::new(FakeVerifier(Mutex::new(Ok(IdentityClaims {
+            sub: "sub-1".into(),
+            email: "a024c0001@g.neec.ac.jp".into(),
+            email_verified: true,
+            hd: Some("g.neec.ac.jp".into()),
+        }))));
+        let google_accounts = Arc::new(InMemoryGoogleAccounts::default());
+        google_accounts.0.lock().expect("lock").insert(
+            "sub-1".into(),
+            GoogleAccount {
+                google_account_id: "sub-1".into(),
+                google_email: "a024c0001@g.neec.ac.jp".into(),
+                user_status: UserStatus::Active,
+            },
+        );
+        let users = Arc::new(InMemoryUsers::default());
+        users.states.lock().expect("lock").insert(UserId(1), UserAccountState::Active);
+        users.latest.lock().expect("lock").insert(
+            "sub-1".into(),
+            UserAccount { user_id: UserId(1), generation: 1, state: UserAccountState::Active },
+        );
+        Self {
+            verifier,
+            google_accounts,
+            users,
+            tokens: Arc::new(InMemoryTokens::default()),
+            logs: Arc::new(InMemoryLogs::default()),
+            clock: Arc::new(FixedClock::new(now)),
+            raw_token: "a".repeat(64),
+        }
+    }
+
+    fn deps(&self) -> AuthDeps {
+        AuthDeps {
+            verifier: self.verifier.clone(),
+            google_accounts: self.google_accounts.clone(),
+            users: self.users.clone(),
+            auto_login_tokens: self.tokens.clone(),
+            user_operation_logs: self.logs.clone(),
+            clock: self.clock.clone(),
+            token_generator: Arc::new(FixedTokenGenerator(self.raw_token.clone())),
+            token_hasher: Arc::new(Sha256TokenHasher),
+            allowed_hd: "g.neec.ac.jp".into(),
+        }
+    }
+
+    fn app(&self) -> Router {
+        router_with_deps(self.deps())
+    }
+}
+
+async fn send_json(
+    app: Router,
+    method: Method,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(tok) = bearer {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+    }
+    let req = if let Some(b) = body {
+        builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string()))
+            .expect("req")
+    } else {
+        builder.body(Body::empty()).expect("req")
+    };
+    let res = app.oneshot(req).await.expect("response");
+    let status = res.status();
+    let bytes = res.into_body().collect().await.expect("body").to_bytes();
+    let v: Value = serde_json::from_slice(&bytes).expect("json");
+    (status, v)
+}
+
+#[tokio::test]
+async fn post_auth_login_は成功時にトークンと有効期限を返し不正トークンには401を返す() {
+    let env = TestEnv::new();
+
+    let (status, body) = send_json(
+        env.app(),
+        Method::POST,
+        "/auth/login",
+        None,
+        Some(json!({ "id_token": "valid-jwt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "success");
+    assert_eq!(body["user_id"], 1);
+    assert_eq!(body["token"], env.raw_token);
+    assert_eq!(body["expires_at"], "2027-01-16T10:00:00Z");
+
+    // ID トークンそのものが不正なら 401
+    env.verifier.set(Err(DomainError::Unauthorized));
+    let (status, body) = send_json(
+        env.app(),
+        Method::POST,
+        "/auth/login",
+        None,
+        Some(json!({ "id_token": "invalid-jwt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body["error"].is_string());
+}
+
+#[tokio::test]
+async fn get_auth_session_はログイン中と停止中とトークン無しを返す() {
+    let env = TestEnv::new();
+
+    // Bearer なし → no_token
+    let (status, body) = send_json(env.app(), Method::GET, "/auth/session", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "no_token");
+
+    // ログインしてトークンを得る
+    let (_, login_body) = send_json(
+        env.app(),
+        Method::POST,
+        "/auth/login",
+        None,
+        Some(json!({ "id_token": "valid-jwt" })),
+    )
+    .await;
+    let token = login_body["token"].as_str().expect("token").to_string();
+
+    // 有効な Bearer → logged_in + 自動ログイン記録
+    let (status, body) =
+        send_json(env.app(), Method::GET, "/auth/session", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "logged_in");
+    assert_eq!(body["user_id"], 1);
+    assert_eq!(
+        *env.logs.0.lock().expect("logs"),
+        vec![(UserId(1), UserOperation::Login), (UserId(1), UserOperation::AutoLogin)]
+    );
+
+    // 利用停止にすると suspended を返し、トークンは削除される
+    env.users.states.lock().expect("lock").insert(UserId(1), UserAccountState::Suspended);
+    let (status, body) =
+        send_json(env.app(), Method::GET, "/auth/session", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "suspended");
+    assert!(env.tokens.0.lock().expect("tokens").is_empty());
+
+    // 削除済みなので次は no_token
+    let (status, body) =
+        send_json(env.app(), Method::GET, "/auth/session", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "no_token");
+}
+
+#[tokio::test]
+async fn authenticated_extractor_は利用中のユーザーだけを通し未認証_期限切れ_停止中_管理者は401にする()
+ {
+    use kamatta_backend::domain::auto_login_token::TokenHasher;
+
+    let env = TestEnv::new();
+    env.users.states.lock().expect("lock").insert(UserId(11), UserAccountState::Active);
+    let hasher = Sha256TokenHasher;
+    let now = env.clock.now();
+
+    let user_raw = "b".repeat(64);
+    let admin_raw = "c".repeat(64);
+    env.tokens
+        .insert(&AutoLoginToken::issue(hasher.hash(&user_raw), Principal::User(UserId(11)), now))
+        .await
+        .expect("insert user token");
+    env.tokens
+        .insert(&AutoLoginToken::issue(hasher.hash(&admin_raw), Principal::Admin(AdminId(99)), now))
+        .await
+        .expect("insert admin token");
+
+    async fn whoami(auth: Authenticated) -> axum::Json<Value> {
+        match auth.principal() {
+            Principal::User(id) => axum::Json(json!({ "kind": "user", "id": id.0 })),
+            Principal::Admin(id) => axum::Json(json!({ "kind": "admin", "id": id.0 })),
+        }
+    }
+
+    let protected = || Router::new().route("/whoami", get(whoami)).with_state(env.deps());
+
+    // 未認証 → 401
+    let (status, _) = send_json(protected(), Method::GET, "/whoami", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // ユーザー → kind=user, id=11
+    let (status, body) =
+        send_json(protected(), Method::GET, "/whoami", Some(&user_raw), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "kind": "user", "id": 11 }));
+
+    // 管理者 → 管理者の状態を見る仕組み(sd24)ができるまでは 401。トークンは消さない
+    let (status, _) = send_json(protected(), Method::GET, "/whoami", Some(&admin_raw), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(env.tokens.0.lock().expect("tokens").contains_key(&hasher.hash(&admin_raw)));
+
+    // 利用停止にすると 401 になり、トークンは消える(/auth/session を叩かなくても)
+    env.users.states.lock().expect("lock").insert(UserId(11), UserAccountState::Suspended);
+    let (status, _) = send_json(protected(), Method::GET, "/whoami", Some(&user_raw), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(!env.tokens.0.lock().expect("tokens").contains_key(&hasher.hash(&user_raw)));
+    env.users.states.lock().expect("lock").insert(UserId(11), UserAccountState::Active);
+    env.tokens
+        .insert(&AutoLoginToken::issue(hasher.hash(&user_raw), Principal::User(UserId(11)), now))
+        .await
+        .expect("insert user token again");
+
+    // 30 日経過で期限切れ → 401
+    env.clock.advance(TimeDelta::days(30));
+    let (status, _) = send_json(protected(), Method::GET, "/whoami", Some(&user_raw), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

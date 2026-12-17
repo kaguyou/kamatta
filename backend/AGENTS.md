@@ -10,14 +10,15 @@ kamatta の API サーバ(Rust、axum + tokio)。業務ルールはすべてこ�
 |---|---|
 | `src/main.rs` | 起動点。`entry::run()` を呼ぶだけ |
 | `src/lib.rs` | 4 層のモジュール宣言。テストから `kamatta_backend::` で使う |
-| `src/entry/` | ルータ、ミドルウェア、設定読み込み、配線 → [entry/AGENTS.md](src/entry/AGENTS.md) |
-| `src/app/` | ユースケース(図の「○○画面ctl」) → [app/AGENTS.md](src/app/AGENTS.md) |
-| `src/domain/` | 型・不変条件・リポジトリ trait → [domain/AGENTS.md](src/domain/AGENTS.md) |
-| `src/infra/` | DB / Google 認証 / Supabase の実装(図の「○○DM」) → [infra/AGENTS.md](src/infra/AGENTS.md) |
-| `tests/` | 入口から通す統合テスト(`router()` を `tower::ServiceExt::oneshot` で叩く) |
+| `src/entry/` | ルータ(`/health`・`/auth/login`・`/auth/session`)、Bearer 認証 extractor、環境変数の読み込み、配線 → [entry/AGENTS.md](src/entry/AGENTS.md) |
+| `src/app/` | ユースケース(図の「○○画面ctl」: `health`・sd01 `auth`) → [app/AGENTS.md](src/app/AGENTS.md) |
+| `src/domain/` | 型・不変条件・リポジトリ trait(`health`・`error`・`clock`・`auth`・`google_account`・`user`・`auto_login_token`・`user_operation_log`) → [domain/AGENTS.md](src/domain/AGENTS.md) |
+| `src/infra/` | DB(sqlx の DM 実装)・Google ID トークン検証・CSPRNG/SHA-256/時刻 → [infra/AGENTS.md](src/infra/AGENTS.md) |
+| `tests/` | 入口から通す統合テスト(`router()` / `router_with_deps()` を `tower::ServiceExt::oneshot` で叩く)と、`make test-db` で回す PostgreSQL の DM テスト(`infra_db.rs`) |
 | `migrations/` | sqlx のマイグレーション。`0001_init.sql` は ER 図(`docs/design-docs/er-diagram.md`)の 38 表、`0002` は通知の起こした人(ADR-0039)とダイレクトメッセージ通報(ADR-0037)、`0003` は人数制限と定員の CHECK、`0004` は所属学科(#79)・施設利用予定の開始と終了(ADR-0040)・いいねなどの削除フラグ、`0005` は操作ログの持ち主の NOT NULL、`0006` は施設の選択式・写真と動画の種類・承認の判定の削除、`0007` はイベントの開催形式、`0008` は自動ログイントークンの期限とハッシュ・権限申請の対象管理者ID(ADR-0042)、`0009` は状態・種類などの番号の CHECK(#34)、`0010` は公開範囲と公開先(#34)、`0011` は日時の順・中止理由・停止理由の CHECK と検索履歴の複合キー(ADR-0044)、`0012` は検索の言葉の全角スペース、`0013` はいいね・共有・公開先・写真・動画を親ごとの表に分ける(ADR-0047)、`0014` は物理名を論理名に合わせる(ADR-0048)、`0015` は管理者の権限をなくす(ADR-0049)、`0016` はユーザーの利用停止を Googleアカウント に移す(ADR-0050)、`0017` は管理者操作ログの対象ID と操作種別(ADR-0051)、`0018` は使わない列の削除・下書きフラグ・アンケート投票の主キー(ADR-0052)、`0019` は通報理由の番号と「その他なら詳細が必須」の CHECK、`0020` はイベント参加の削除フラグと削除日時をそろえる CHECK。適用後は書き換えず、次の番号で足す。表を足すときは同じファイルで RLS も有効にする(ADR-0036) |
 | `db-tests/` | マイグレーションを全部流した DB に対する SQL のテスト(`make test-db`)。RLS が無効な表が無いこと、CHECK・重複禁止ごとに違反する書き込みがその制約で弾かれること。制約を足したら `constraints.sql` に違反の例を足す(足さないと落ちる)。表を足したら「正しい行」も足す |
 | `rustfmt.toml` | 整形設定(幅 100) |
+| `build.rs` | `migrations/` を見張らせるだけ(`sqlx::migrate!` はコンパイル時に埋め込むので、足しただけでは作り直されない) |
 
 ## 依存
 - 層の向きは [../ARCHITECTURE.md](../ARCHITECTURE.md) §2。`make deps` が `use` 文と `crate::<層>` のフルパスを見て違反を止める

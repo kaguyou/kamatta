@@ -1,2 +1,9 @@
-//! 領域(ドメイン): 型・不変条件・純粋な計算。標準ライブラリ以外に依存しない(serde は型の表現として例外)。
+//! 領域(ドメイン): 型・不変条件・純粋な計算・リポジトリ trait。他の層を import しない。
+pub mod auth;
+pub mod auto_login_token;
+pub mod clock;
+pub mod error;
+pub mod google_account;
 pub mod health;
+pub mod user;
+pub mod user_operation_log;

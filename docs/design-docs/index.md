@@ -8,6 +8,7 @@
 | [er-diagram.md](er-diagram.md) | ER 図(**正**)。表 44 の列・型・キー・制約を Mermaid の図と表で。migrations(#28)の元 |
 | [テーブル一覧](../generated/table-layout/table-list.md)・[テーブルレイアウト](../generated/table-layout/table-layout.md) | ER 図から自動で作った、表の一覧と表ごとの列の詳細(手で直さない) |
 | [admin-operation-log-targets.md](admin-operation-log-targets.md) | 管理者操作ログの操作種別(1〜13)と、それぞれの対象(どの表の ID を入れるか)。シーケンス図の記録の場面から洗い出した |
+| [user-operation-types.md](user-operation-types.md) | ユーザー操作ログの操作種別(`user_operation_logs.operation`)の番号一覧。sd01 から順に実装と揃えて追記する |
 | [reviews/classdiag-review-2026-12-03.md](reviews/classdiag-review-2026-12-03.md) | 詳細クラス図(4 層・36 エンティティ)のレビュー。DM の戻り値・引数の欠落、重複メソッド、主キーの欠落、シーケンス図との食い違いと実装への対応表 |
 | [reviews/seqdiag-review-2026-12-03.md](reviews/seqdiag-review-2026-12-03.md) | シーケンス図(修正版15)のレビュー。約束にすべき決め(A)、図の直し方(B)、11/28 修正一覧との照合(C)、未決の質問(D) |
 | [../../ARCHITECTURE.md](../../ARCHITECTURE.md) | 全体の地図(設計文書の親) |
@@ -15,6 +16,8 @@
 ## ADR 一覧(新しいものを上に追記)
 | 番号 | 題名 | 状態 | 日付 |
 |---|---|---|---|
+| 0059 | [domain は serde に加えて thiserror・chrono・async-trait に依存してよい](adr/0059-domainはserdeに加えてthiserror・chrono・async-traitに依存してよい.md) | 採用 | 2026-12-17 |
+| 0058 | [マイグレーションは backend の起動時に sqlx で当てる](adr/0058-マイグレーションはbackendの起動時にsqlxで当てる.md) | 採用 | 2026-12-17 |
 | 0056 | [失敗ログは自動レビューで拾い、同じ型の 2 回目で機械にする](adr/0056-失敗ログは自動レビューで拾い同じ型の2回目で機械にする.md) | 採用 | 2026-12-17 |
 | 0055 | [後でやることと決めていないことは Issue に置き、負債台帳をやめる](adr/0055-後でやることと決めていないことはIssueに置き負債台帳をやめる.md) | 採用 | 2026-12-17 |
 | 0054 | [ADR に「提案」の状態を置かず、班の合意を条件にしない](adr/0054-ADRに提案の状態を置かず班の合意を条件にしない.md) | 採用 | 2026-12-17 |
