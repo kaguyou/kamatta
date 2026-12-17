@@ -50,6 +50,12 @@ pub enum UserOperation {
     ToggleUserNotification = 18,
     /// 19: 通報の作成(sd06-24)
     CreateReport = 19,
+    /// 35: 予定の追加(sd12-23)
+    CreateSchedule = 35,
+    /// 36: 予定の編集(sd12-23)
+    UpdateSchedule = 36,
+    /// 37: 予定の削除(sd11-46)
+    DeleteSchedule = 37,
 }
 
 impl UserOperation {
@@ -79,6 +85,9 @@ impl UserOperation {
             17 => "フォロー・解除",
             18 => "相手別通知設定の切り替え",
             19 => "通報の作成",
+            35 => "予定の追加",
+            36 => "予定の編集",
+            37 => "予定の削除",
             _ => "その他",
         }
     }
@@ -142,6 +151,9 @@ mod tests {
         assert_eq!(UserOperation::ToggleFollow.code(), 17);
         assert_eq!(UserOperation::ToggleUserNotification.code(), 18);
         assert_eq!(UserOperation::CreateReport.code(), 19);
+        assert_eq!(UserOperation::CreateSchedule.code(), 35);
+        assert_eq!(UserOperation::UpdateSchedule.code(), 36);
+        assert_eq!(UserOperation::DeleteSchedule.code(), 37);
 
         assert_eq!(UserOperation::label_for(1), "ログイン");
         assert_eq!(UserOperation::label_for(2), "自動ログイン");
@@ -162,6 +174,9 @@ mod tests {
         assert_eq!(UserOperation::label_for(17), "フォロー・解除");
         assert_eq!(UserOperation::label_for(18), "相手別通知設定の切り替え");
         assert_eq!(UserOperation::label_for(19), "通報の作成");
+        assert_eq!(UserOperation::label_for(35), "予定の追加");
+        assert_eq!(UserOperation::label_for(36), "予定の編集");
+        assert_eq!(UserOperation::label_for(37), "予定の削除");
         assert_eq!(UserOperation::label_for(99), "その他");
     }
 }

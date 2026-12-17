@@ -125,7 +125,7 @@ impl UserRepo for MemRepos {
     }
     async fn find_latest_by_google_account(
         &self,
-        _id: GoogleAccountId,
+        _sub: GoogleAccountId,
     ) -> DomainResult<Option<UserAccount>> {
         Ok(None)
     }
@@ -494,10 +494,10 @@ impl ReportActionTx for MemReportTx {
                     50,
                     s.posts_deleted.get(&PostId(50)).copied().unwrap_or(false),
                     UserId(5),
-                    GoogleAccountId(5),
+                    GoogleAccountId(105),
                 ),
-                11 => (ReportTargetType::User, 6, false, UserId(6), GoogleAccountId(6)),
-                12 => (ReportTargetType::DirectMessage, 70, false, UserId(5), GoogleAccountId(5)),
+                11 => (ReportTargetType::User, 6, false, UserId(6), GoogleAccountId(106)),
+                12 => (ReportTargetType::DirectMessage, 70, false, UserId(5), GoogleAccountId(105)),
                 _ => return Ok(None),
             };
         let target_user_status =
@@ -1045,7 +1045,7 @@ async fn sd25_sd26_通報一覧と詳細と閉じる・投稿削除再利用・�
 
     // 管理者操作ログが DeletePost(10)・SuspendUser(7)・CloseReport(9) の 3 件
     let s = store.lock().expect("lock");
-    assert_eq!(s.revoked_google_accounts, vec![GoogleAccountId(6)]);
+    assert_eq!(s.revoked_google_accounts, vec![GoogleAccountId(106)]);
     assert_eq!(s.admin_logs.len(), 3);
     assert_eq!(s.admin_logs[0].1, AdminOperation::DeletePost);
     assert_eq!(s.admin_logs[1].1, AdminOperation::SuspendUser);

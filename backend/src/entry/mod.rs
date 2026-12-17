@@ -5,7 +5,8 @@ mod routes;
 pub mod state;
 
 pub use routes::{
-    admin_reports_router, app_router, posts_router, router, router_with_deps, social_router,
+    admin_reports_router, app_router, calendar_router, posts_router, router, router_with_deps,
+    social_router,
 };
 pub use state::{AppState, DevMediaStorage};
 
@@ -24,10 +25,12 @@ use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_reports::AdminReportsDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
+use crate::app::schedule_editor::ScheduleEditorDeps;
 use crate::app::settings::SettingsDeps;
 use crate::app::social::SocialDeps;
 use crate::domain::auth::IdTokenVerifier;
@@ -240,7 +243,10 @@ pub fn build_app_state_with_storage(
     let pg_reports = Arc::new(infra::pg_reports::PgReportRepo::new(pool.clone()));
     let pg_admin_browsing =
         Arc::new(infra::pg_admin_browsing::PgAdminBrowsingRepo::new(pool.clone()));
-    let pg_admin_events = Arc::new(infra::pg_admin_events::PgAdminEventQueryRepo::new(pool));
+    let pg_admin_events =
+        Arc::new(infra::pg_admin_events::PgAdminEventQueryRepo::new(pool.clone()));
+    let user_schedules = Arc::new(infra::pg_calendar::PgUserScheduleRepo::new(pool.clone()));
+    let calendar_events = Arc::new(infra::pg_calendar::PgCalendarEventRepo::new(pool));
     let token_generator = Arc::new(infra::crypto::CsprngTokenGenerator);
     let token_hasher = Arc::new(infra::crypto::Sha256TokenHasher);
 
@@ -367,12 +373,20 @@ pub fn build_app_state_with_storage(
         clock: clock.clone(),
     };
     let admin_browsing = AdminBrowsingDeps { browsing: pg_admin_browsing, media_storage };
-    let admin_events = AdminEventsDeps { events: pg_admin_events, clock };
+    let admin_events = AdminEventsDeps { events: pg_admin_events, clock: clock.clone() };
+    let calendar = CalendarDeps {
+        schedules: user_schedules.clone(),
+        events: calendar_events,
+        clock: clock.clone(),
+    };
+    let schedule_editor = ScheduleEditorDeps { schedules: user_schedules, clock };
 
     AppState {
         auth,
         register,
         settings,
+        calendar,
+        schedule_editor,
         admin_auth,
         admin_logs,
         admin_accounts,

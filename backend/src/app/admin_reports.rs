@@ -549,7 +549,7 @@ mod tests {
                 target_id: 50,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: GoogleAccountId(5),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Active,
             }),
             ..Default::default()
@@ -579,7 +579,7 @@ mod tests {
                 target_id: 50,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: GoogleAccountId(5),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Active,
             }),
             ..Default::default()
@@ -604,7 +604,7 @@ mod tests {
                 target_id: 50,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: GoogleAccountId(5),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Active,
             }),
             ..Default::default()
@@ -657,7 +657,7 @@ mod tests {
                 target_id: 5,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: GoogleAccountId(5),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Active,
             }),
             ..Default::default()
@@ -691,9 +691,9 @@ mod tests {
         assert!(s.committed);
         assert_eq!(
             s.suspended_accounts,
-            vec![(GoogleAccountId(5), "嫌がらせ・誹謗中傷のため".into())]
+            vec![(GoogleAccountId(500), "嫌がらせ・誹謗中傷のため".into())]
         );
-        assert_eq!(s.revoked_accounts, vec![GoogleAccountId(5)]);
+        assert_eq!(s.revoked_accounts, vec![GoogleAccountId(500)]);
         assert_eq!(s.resolved_reports, vec![(ReportId(20), "アカウント停止".into())]);
         assert_eq!(
             s.logs,
@@ -716,7 +716,7 @@ mod tests {
                 target_id: 50,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: GoogleAccountId(5),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Suspended,
             }),
             ..Default::default()
@@ -748,7 +748,7 @@ mod tests {
             target_id: 50,
             target_is_deleted,
             target_user_id: UserId(5),
-            target_google_account_id: GoogleAccountId(5),
+            target_google_account_id: GoogleAccountId(500),
             target_user_status: UserStatus::Active,
         }
     }

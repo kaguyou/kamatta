@@ -372,6 +372,7 @@ pub struct LockedReportForAction {
     pub target_id: i64,
     pub target_is_deleted: bool,
     pub target_user_id: UserId,
+    /// 対象ユーザーの人(`google_accounts` の主キー。Google の sub ではない: ADR-0087)
     pub target_google_account_id: GoogleAccountId,
     pub target_user_status: UserStatus,
 }
