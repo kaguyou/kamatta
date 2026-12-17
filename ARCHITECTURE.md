@@ -31,7 +31,7 @@ PostgreSQL   Google 認証   Supabase ストレージ(写真・動画)
 - `domain` は他の層を import しない。使ってよい crate は標準ライブラリ・serde(型の表現)・thiserror(エラー型)・chrono(日時の型)・async-trait(DM の trait)だけ(ADR-0059)
 - `app` は `domain` のみに依存。外部の具体(DB クライアント等)は `domain` の trait で受け取る
 - `infra` は `domain` の trait を実装する。`app` を知らない
-- `entry` はすべてを組み立てる(配線はここだけ)。環境変数もここで 1 回だけ読む
+- `entry` はすべてを組み立てる(配線はここだけ)。環境変数もここで 1 回だけ読む。ルータの状態は `entry/state.rs` の `AppState` 1 つにまとめ、機能ごとの依存(`app::<機能>::<機能>Deps`)をフィールドに足して `FromRef` で取り出す(機能を並行して足しても配線を奪い合わない)
 - `android/` と `admin-web/` は backend の**ソースを一切 import しない**。HTTP の API 経由だけ。
   型は JSON の形で合わせる(`domain/health.rs` ↔ `android/.../data/HealthApi.kt` ↔ `admin-web/src/api/health.ts` が見本)
 - **逆流(domain → infra 等)を見つけたら即 ADR か issue**

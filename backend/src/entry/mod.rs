@@ -62,7 +62,13 @@ impl Config {
 
 /// `KAMATTA_DEV_AUTH=1` なら開発用のログインを有効にする。Cloud Run(`K_SERVICE` が入る)では起動を止める(ADR-0060)。
 fn dev_auth_enabled(flag: Option<&str>, k_service: Option<&str>) -> Result<bool, String> {
-    let on = flag == Some("1");
+    let on = match flag.map(str::trim) {
+        None | Some("") | Some("0") => false,
+        Some("1") => true,
+        Some(other) => {
+            return Err(format!("KAMATTA_DEV_AUTH は 1 か 0(または空)にする: {other:?}"));
+        }
+    };
     if on && k_service.is_some_and(|v| !v.is_empty()) {
         return Err("KAMATTA_DEV_AUTH は Cloud Run では使えない(ADR-0060)".to_string());
     }
@@ -194,7 +200,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         )?)
     };
     let state = build_app_state(pool, verifier, clock, &config.allowed_hd);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port)).await?;
+    // 開発用のログインが有効なら、同じネットワークの他人がなりすませないよう自分の機械からだけ受ける
+    // (エミュレータからは 10.0.2.2 で届く。ADR-0060)
+    let host = if config.dev_auth { "127.0.0.1" } else { "0.0.0.0" };
+    let listener = tokio::net::TcpListener::bind((host, config.port)).await?;
     tracing::info!(port = config.port, allowed_hd = %config.allowed_hd, "kamatta-backend を起動");
     axum::serve(listener, app_router(state)).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
@@ -232,5 +241,8 @@ mod tests {
         assert_eq!(dev_auth_enabled(Some("1"), Some("")), Ok(true));
         assert!(dev_auth_enabled(Some("1"), Some("kamatta-backend")).is_err());
         assert_eq!(dev_auth_enabled(None, Some("kamatta-backend")), Ok(false));
+        // 1・0・空 以外は黙って無効にせず、起動を止める
+        assert!(dev_auth_enabled(Some("true"), None).is_err());
+        assert!(dev_auth_enabled(Some("yes"), None).is_err());
     }
 }
