@@ -316,6 +316,31 @@ class EventDetailPresenter(
         return body
     }
 
+    /** sd08-141〜142: 主催者以外がこのイベントを通報する(sd06)。 */
+    fun reportEvent(onOpenReportEvent: (Long) -> Unit) {
+        val ev = _state.value.event ?: return
+        if (!ev.isOrganizer) {
+            onOpenReportEvent(ev.eventId)
+        }
+    }
+
+    /** sd08-139〜140: 自分以外の質問・回答を通報する(sd06)。 */
+    fun reportQuestion(questionId: Long, onOpenReportQuestion: (Long) -> Unit) {
+        val ev = _state.value.event ?: return
+        val root = ev.questions.firstOrNull { it.questionId == questionId }
+        if (root != null) {
+            if (!root.isMine) {
+                onOpenReportQuestion(questionId)
+            }
+            return
+        }
+        val reply = ev.questions.asSequence().flatMap { it.replies.asSequence() }
+            .firstOrNull { it.questionId == questionId }
+        if (reply != null && !reply.isMine) {
+            onOpenReportQuestion(questionId)
+        }
+    }
+
     private suspend fun reloadKeepingMessage() {
         val message = _state.value.errorMessage
         load()

@@ -496,6 +496,9 @@ impl EventRepo for MemRepos {
     async fn find_viewer(&self, user_id: UserId) -> DomainResult<Option<EventViewer>> {
         Ok(self.0.lock().expect("lock").viewers.get(&user_id).cloned())
     }
+    async fn is_active_user(&self, user_id: UserId) -> DomainResult<bool> {
+        Ok(self.0.lock().expect("lock").viewers.contains_key(&user_id))
+    }
     async fn list_events(
         &self,
         viewer: &EventViewer,
@@ -520,6 +523,43 @@ impl EventRepo for MemRepos {
             .take(limit as usize)
             .map(|e| Self::to_stored(&s, e, viewer.user_id))
             .collect())
+    }
+    async fn list_user_events(
+        &self,
+        target_user_id: UserId,
+        viewer: &EventViewer,
+        now: DateTime<Utc>,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<StoredEventListItem>> {
+        let s = self.0.lock().expect("lock");
+        let mut items: Vec<_> = s
+            .events
+            .iter()
+            .filter(|e| !e.is_deleted)
+            .filter(|e| viewer.can_view(e.organizer_id, e.visibility, &e.dept_ids))
+            .filter(|e| {
+                e.organizer_id == target_user_id
+                    || s.participations.get(&(target_user_id, e.id))
+                        == Some(&EventParticipationStatus::Participating)
+            })
+            .map(|e| Self::to_stored(&s, e, viewer.user_id))
+            .collect();
+        items.sort_by(|a, b| {
+            let a_past = a.ends_at < now;
+            let b_past = b.ends_at < now;
+            a_past
+                .cmp(&b_past)
+                .then_with(|| {
+                    if a_past {
+                        b.starts_at.cmp(&a.starts_at)
+                    } else {
+                        a.starts_at.cmp(&b.starts_at)
+                    }
+                })
+                .then_with(|| a.event_id.0.cmp(&b.event_id.0))
+        });
+        Ok(items.into_iter().skip(offset as usize).take(limit as usize).collect())
     }
     async fn find_visible_event_detail(
         &self,
@@ -1183,9 +1223,10 @@ async fn イベントの全エンドポイントを入口から通し検証で�
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(q["is_mine"], true);
     let qid = q["question_id"].as_i64().expect("qid");
 
-    let (st, _) = send(
+    let (st, reply) = send(
         &app,
         Method::POST,
         &format!("/events/{eid}/questions/{qid}/replies"),
@@ -1194,6 +1235,20 @@ async fn イベントの全エンドポイントを入口から通し検証で�
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(reply["is_mine"], true);
+
+    // 閲覧者ごとに質問・回答の is_mine が切り替わる(自分の投稿は通報不可に使う)
+    let (st, detail_as_u1) =
+        send(&app, Method::GET, &format!("/events/{eid}"), Some(&u1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail_as_u1["questions"][0]["is_mine"], false);
+    assert_eq!(detail_as_u1["questions"][0]["replies"][0]["is_mine"], true);
+
+    let (st, detail_as_u2) =
+        send(&app, Method::GET, &format!("/events/{eid}"), Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail_as_u2["questions"][0]["is_mine"], true);
+    assert_eq!(detail_as_u2["questions"][0]["replies"][0]["is_mine"], false);
 
     let (st, _) =
         send(&app, Method::DELETE, &format!("/events/{eid}/questions/{qid}"), Some(&u2), None)
@@ -1265,4 +1320,96 @@ async fn イベントの全エンドポイントを入口から通し検証で�
 
     let (st, _) = send(&app, Method::GET, &format!("/events/{eid}"), Some(&u1), None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn sd19_sd22_プロフィールとユーザープロフィールのイベント一覧エンドポイントが公開範囲と404を守る()
+ {
+    let (app, u1, u2, u3, _admin) = setup_router();
+
+    // User 1(学科1)が学内全体イベントと学科1限定イベントを作成
+    let (st, ev_pub) = send(
+        &app,
+        Method::POST,
+        "/events",
+        Some(&u1),
+        Some(json!({
+            "title": "全体公開イベント",
+            "starts_at": "2026-12-19T05:00:00Z",
+            "ends_at": "2026-12-19T07:00:00Z",
+            "venue_type": "online",
+            "place": "https://meet.example/pub",
+            "visibility": "whole_campus",
+            "department_ids": [],
+            "has_capacity": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let pub_id = ev_pub["event_id"].as_i64().expect("pub_id");
+
+    let (st, ev_dept) = send(
+        &app,
+        Method::POST,
+        "/events",
+        Some(&u1),
+        Some(json!({
+            "title": "学科1限定イベント",
+            "starts_at": "2026-12-18T05:00:00Z",
+            "ends_at": "2026-12-18T07:00:00Z",
+            "venue_type": "online",
+            "place": "https://meet.example/dept",
+            "visibility": "selected_departments",
+            "department_ids": [1],
+            "has_capacity": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let dept_id = ev_dept["event_id"].as_i64().expect("dept_id");
+
+    // User 2(学科1)が全体公開イベントに参加
+    let (st, _) =
+        send(&app, Method::POST, &format!("/events/{pub_id}/participations"), Some(&u2), None)
+            .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // GET /profile/me/events (User 1): 自分の主催 2 件が日付順(dept_id → pub_id)で返る
+    let (st, own) = send(&app, Method::GET, "/profile/me/events", Some(&u1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let own_ids: Vec<i64> = own["events"]
+        .as_array()
+        .expect("arr")
+        .iter()
+        .map(|e| e["event_id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(own_ids, vec![dept_id, pub_id]);
+
+    // GET /profile/me/events (User 2): 参加中の 1 件が返る
+    let (st, own2) = send(&app, Method::GET, "/profile/me/events", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(own2["events"].as_array().expect("arr").len(), 1);
+    assert_eq!(own2["events"][0]["event_id"], pub_id);
+
+    // GET /users/1/events (User 3: 学科2): 学科1限定イベントは見えず、全体公開のみ返る
+    let (st, other3) = send(&app, Method::GET, "/users/1/events", Some(&u3), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let other3_ids: Vec<i64> = other3["events"]
+        .as_array()
+        .expect("arr")
+        .iter()
+        .map(|e| e["event_id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(other3_ids, vec![pub_id]);
+
+    // GET /users/1/events (User 2: 学科1): 両方見える
+    let (st, other2) = send(&app, Method::GET, "/users/1/events", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(other2["events"].as_array().expect("arr").len(), 2);
+
+    // 存在しないユーザーは 404、未認証は 401
+    let (st, _) = send(&app, Method::GET, "/users/999/events", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = send(&app, Method::GET, "/profile/me/events", None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
 }

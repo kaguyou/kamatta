@@ -612,6 +612,24 @@ impl EventRepo for PgEventRepo {
         }
     }
 
+    async fn is_active_user(&self, user_id: UserId) -> DomainResult<bool> {
+        let (exists,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (
+                 SELECT 1
+                   FROM users u
+                   JOIN google_accounts g ON g.google_account_id = u.google_account_id
+                  WHERE u.user_id = $1
+                    AND u.is_deleted = false
+                    AND g.user_status = 1
+             )",
+        )
+        .bind(user_id.0)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(exists)
+    }
+
     async fn list_events(
         &self,
         viewer: &EventViewer,
@@ -766,6 +784,90 @@ impl EventRepo for PgEventRepo {
             .fetch_all(&self.pool)
             .await
             .map_err(db_err)?;
+
+        self.hydrate_events(rows, viewer.user_id).await
+    }
+
+    async fn list_user_events(
+        &self,
+        target_user_id: UserId,
+        viewer: &EventViewer,
+        now: DateTime<Utc>,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<StoredEventListItem>> {
+        let is_staff = viewer.user_type == UserType::Staff;
+        let dept_id = viewer.department_id.map(|d| d.0);
+        // sd19-12〜17・sd22-22〜24: 対象ユーザーが主催または参加中(状態=参加・未削除)のイベントのうち、
+        // 閲覧者の公開範囲内で、中止したものは開催日(JST)が終わるまでのイベントを返す。
+        // 並び順は sd07 の「開催が近い順」と同じく、これから・開催中を先頭に開始日時昇順、終了済みは開始日時降順(新しい過去から)。
+        let rows = sqlx::query_as::<_, EventBaseRow>(concat!(
+            "SELECT e.event_id,
+                    e.organizer_id,
+                    e.organizer_display_name,
+                    e.event_title,
+                    e.cover_image_url,
+                    e.starts_at,
+                    e.ends_at,
+                    e.doors_open_at,
+                    e.venue_type,
+                    e.facility_id,
+                    f.facility_name,
+                    f.building_id,
+                    b.building_name,
+                    f.floor_number,
+                    e.event_place,
+                    e.visibility,
+                    e.has_capacity,
+                    e.capacity,
+                    e.entry_deadline,
+                    e.description,
+                    e.event_status,
+                    e.cancel_reason,
+                    e.canceled_at,
+                    e.like_count,
+                    e.share_count,
+                    e.posted_at
+               FROM events e
+               LEFT JOIN facilities f ON f.facility_id = e.facility_id
+               LEFT JOIN buildings b ON b.building_id = f.building_id
+              WHERE e.is_deleted = false
+                AND (
+                    e.event_status = 1
+                    OR (
+                        e.event_status = 2
+                        AND (e.starts_at AT TIME ZONE 'Asia/Tokyo')::date >= ($4 AT TIME ZONE 'Asia/Tokyo')::date
+                    )
+                )
+                AND (
+                    e.organizer_id = $5
+                    OR EXISTS (
+                        SELECT 1 FROM event_participations ep
+                         WHERE ep.event_id = e.event_id
+                           AND ep.user_id = $5
+                           AND ep.participation_status = 1
+                           AND ep.is_deleted = false
+                    )
+                )
+                AND ",
+            visible_to_viewer_sql!(),
+            "
+              ORDER BY CASE WHEN e.ends_at >= $4 THEN 0 ELSE 1 END ASC,
+                       CASE WHEN e.ends_at >= $4 THEN e.starts_at END ASC,
+                       CASE WHEN e.ends_at < $4 THEN e.starts_at END DESC,
+                       e.event_id ASC
+              LIMIT $6 OFFSET $7"
+        ))
+        .bind(viewer.user_id.0)
+        .bind(is_staff)
+        .bind(dept_id)
+        .bind(now)
+        .bind(target_user_id.0)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
 
         self.hydrate_events(rows, viewer.user_id).await
     }

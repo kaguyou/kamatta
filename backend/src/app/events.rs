@@ -113,6 +113,43 @@ pub async fn list_events(
     Ok(EventListOutcome { events })
 }
 
+/// sd19-10〜18: 自分のプロフィールのイベントタブ(主催・参加中イベントを開催中・未来昇順、過去降順で取得する)。
+pub async fn list_own_events(
+    deps: &EventsDeps,
+    user_id: UserId,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> DomainResult<EventListOutcome> {
+    let (limit, offset) = normalize_event_list_limit_offset(limit, offset)?;
+    let viewer = deps.events.find_viewer(user_id).await?.ok_or(DomainError::Unauthorized)?;
+    let now = deps.clock.now();
+    // sd19-12〜17: 参加するイベントと自分が投稿したイベントを取得する
+    let stored = deps.events.list_user_events(user_id, &viewer, now, limit, offset).await?;
+    let events = sign_event_list(deps, user_id, stored, now).await;
+    Ok(EventListOutcome { events })
+}
+
+/// sd22-20〜25: 指定ユーザーのイベントタブ(公開範囲内の主催・参加中イベントを開催中・未来昇順、過去降順で取得する)。
+/// 対象ユーザーが存在しない・削除済み・利用停止中なら 404。
+pub async fn list_user_events(
+    deps: &EventsDeps,
+    viewer_id: UserId,
+    target_user_id: UserId,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> DomainResult<EventListOutcome> {
+    let (limit, offset) = normalize_event_list_limit_offset(limit, offset)?;
+    let viewer = deps.events.find_viewer(viewer_id).await?.ok_or(DomainError::Unauthorized)?;
+    if !deps.events.is_active_user(target_user_id).await? {
+        return Err(DomainError::NotFound);
+    }
+    let now = deps.clock.now();
+    // sd22-22〜24: 公開範囲内のイベントだけを取得する
+    let stored = deps.events.list_user_events(target_user_id, &viewer, now, limit, offset).await?;
+    let events = sign_event_list(deps, viewer_id, stored, now).await;
+    Ok(EventListOutcome { events })
+}
+
 /// sd08-2〜25: イベント詳細(参加状況・お知らせ・質問/回答)を取得する。範囲外・削除済みは 404。
 pub async fn get_event_detail(
     deps: &EventsDeps,
@@ -684,6 +721,7 @@ pub async fn create_question(
         event_id: created.event_id,
         author_id: created.author_id,
         author_display_name: created.author_display_name,
+        is_mine: true,
         body: created.body,
         posted_at: created.posted_at,
         can_delete: true,
@@ -759,6 +797,7 @@ pub async fn create_question_reply(
         author_id: created.author_id,
         author_display_name: created.author_display_name,
         is_organizer: created.author_id == meta.organizer_id,
+        is_mine: true,
         body: created.body,
         posted_at: created.posted_at,
         can_delete: true,
@@ -1152,6 +1191,7 @@ mod tests {
     #[derive(Default)]
     struct FakeState {
         viewers: HashMap<UserId, EventViewer>,
+        inactive_users: HashSet<UserId>,
         departments: Vec<Department>,
         facilities: HashMap<FacilityId, Facility>,
         events: Vec<FakeEvent>,
@@ -1445,6 +1485,11 @@ mod tests {
             Ok(self.0.lock().expect("lock").viewers.get(&user_id).cloned())
         }
 
+        async fn is_active_user(&self, user_id: UserId) -> DomainResult<bool> {
+            let st = self.0.lock().expect("lock");
+            Ok(st.viewers.contains_key(&user_id) && !st.inactive_users.contains(&user_id))
+        }
+
         async fn list_events(
             &self,
             viewer: &EventViewer,
@@ -1481,6 +1526,49 @@ mod tests {
                         .then_with(|| a.starts_at.cmp(&b.starts_at))
                 }),
             }
+            Ok(out.into_iter().skip(offset as usize).take(limit as usize).collect())
+        }
+
+        async fn list_user_events(
+            &self,
+            target_user_id: UserId,
+            viewer: &EventViewer,
+            now: DateTime<Utc>,
+            limit: i64,
+            offset: i64,
+        ) -> DomainResult<Vec<StoredEventListItem>> {
+            let st = self.0.lock().expect("lock");
+            let jst_today = (now + TimeDelta::hours(9)).date_naive();
+            let mut out: Vec<StoredEventListItem> = st
+                .events
+                .iter()
+                .filter(|e| !e.is_deleted)
+                .filter(|e| viewer.can_view(e.organizer_id, e.visibility, &e.dept_ids))
+                .filter(|e| {
+                    e.status == EventStatus::Scheduled
+                        || (e.starts_at + TimeDelta::hours(9)).date_naive() >= jst_today
+                })
+                .filter(|e| {
+                    e.organizer_id == target_user_id
+                        || st.participations.get(&(target_user_id, e.id))
+                            == Some(&EventParticipationStatus::Participating)
+                })
+                .map(|e| Self::to_stored_item(&st, e, viewer.user_id))
+                .collect();
+            out.sort_by(|a, b| {
+                let a_past = a.ends_at < now;
+                let b_past = b.ends_at < now;
+                a_past
+                    .cmp(&b_past)
+                    .then_with(|| {
+                        if a_past {
+                            b.starts_at.cmp(&a.starts_at)
+                        } else {
+                            a.starts_at.cmp(&b.starts_at)
+                        }
+                    })
+                    .then_with(|| a.event_id.0.cmp(&b.event_id.0))
+            });
             Ok(out.into_iter().skip(offset as usize).take(limit as usize).collect())
         }
 
@@ -2796,5 +2884,144 @@ mod tests {
         // 2 人目で定員に達する → 定員到達を 1 件
         join_event(&deps, UserId(4), ev.event_id).await.expect("join 4");
         assert_eq!(full_count(&repos), 1);
+    }
+
+    #[tokio::test]
+    async fn sd19_自分のイベント一覧は主催と参加中を日付順で返し削除と開催日過ぎの中止を除く() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+
+        // User 1 が主催するイベント(2 日後)
+        let mut cmd_org = sample_create_cmd();
+        cmd_org.title = "自分の主催イベント".into();
+        cmd_org.starts_at = now_t() + TimeDelta::days(2);
+        cmd_org.ends_at = cmd_org.starts_at + TimeDelta::hours(2);
+        cmd_org.doors_open_at = None;
+        cmd_org.entry_deadline = None;
+        let ev_org = create_event(&deps, UserId(1), cmd_org).await.expect("org");
+
+        // User 2 が主催し、User 1 が参加するイベント(1 日後 → 先に並ぶ)
+        let mut cmd_join = sample_create_cmd();
+        cmd_join.title = "参加するイベント".into();
+        cmd_join.starts_at = now_t() + TimeDelta::days(1);
+        cmd_join.ends_at = cmd_join.starts_at + TimeDelta::hours(2);
+        cmd_join.doors_open_at = None;
+        cmd_join.entry_deadline = None;
+        let ev_join = create_event(&deps, UserId(2), cmd_join).await.expect("joinable");
+        join_event(&deps, UserId(1), ev_join.event_id).await.expect("join");
+
+        // User 2 が主催し、User 1 は参加していないイベント → 出ない
+        let mut cmd_other = sample_create_cmd();
+        cmd_other.title = "無関係イベント".into();
+        create_event(&deps, UserId(2), cmd_other).await.expect("other");
+
+        // User 1 が主催して中止したイベント(今日開催) → 開催日が終わるまでは残る
+        let mut cmd_canceled = sample_create_cmd();
+        cmd_canceled.title = "中止した今日イベント".into();
+        cmd_canceled.starts_at = now_t() + TimeDelta::hours(3);
+        cmd_canceled.ends_at = cmd_canceled.starts_at + TimeDelta::hours(1);
+        cmd_canceled.doors_open_at = None;
+        cmd_canceled.entry_deadline = None;
+        let ev_canceled = create_event(&deps, UserId(1), cmd_canceled).await.expect("canceled");
+        cancel_event(&deps, UserId(1), ev_canceled.event_id, "雨天中止").await.expect("cancel");
+
+        let out = list_own_events(&deps, UserId(1), None, None).await.expect("list own");
+        let ids: Vec<EventId> = out.events.iter().map(|e| e.event_id).collect();
+        assert_eq!(ids, vec![ev_canceled.event_id, ev_join.event_id, ev_org.event_id]);
+        assert!(out.events[0].is_organizer);
+        assert_eq!(out.events[0].event_status, EventStatus::Canceled);
+        assert!(!out.events[1].is_organizer);
+        assert!(out.events[2].is_organizer);
+
+        // 翌日になると中止イベントは消える
+        let next_day_deps = make_deps(&repos, now_t() + TimeDelta::days(1), None);
+        let out_next =
+            list_own_events(&next_day_deps, UserId(1), None, None).await.expect("list next day");
+        let ids_next: Vec<EventId> = out_next.events.iter().map(|e| e.event_id).collect();
+        assert_eq!(ids_next, vec![ev_join.event_id, ev_org.event_id]);
+    }
+
+    #[tokio::test]
+    async fn sd22_他ユーザーのイベント一覧は公開範囲内のみ返し存在しないや停止ユーザーは404にする()
+    {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+
+        // User 1(学科1)が学内全体のイベントと学科1限定イベントを作成
+        let mut cmd_public = sample_create_cmd();
+        cmd_public.title = "全体公開イベント".into();
+        cmd_public.visibility = EventVisibility::WholeCampus;
+        cmd_public.department_ids = vec![];
+        let ev_public = create_event(&deps, UserId(1), cmd_public).await.expect("public");
+
+        let mut cmd_dept1 = sample_create_cmd();
+        cmd_dept1.title = "学科1限定イベント".into();
+        cmd_dept1.visibility = EventVisibility::SelectedDepartments;
+        cmd_dept1.department_ids = vec![DepartmentId(1)];
+        let ev_dept1 = create_event(&deps, UserId(1), cmd_dept1).await.expect("dept1");
+
+        // User 3(学科2)から User 1 を見ると、学科1限定イベントは見えない
+        let out_dept2 =
+            list_user_events(&deps, UserId(3), UserId(1), None, None).await.expect("dept2 view");
+        assert_eq!(
+            out_dept2.events.iter().map(|e| e.event_id).collect::<Vec<_>>(),
+            vec![ev_public.event_id]
+        );
+
+        // User 2(学科1)と User 4(教職員)からは両方見える
+        let out_dept1 =
+            list_user_events(&deps, UserId(2), UserId(1), None, None).await.expect("dept1 view");
+        assert_eq!(
+            out_dept1.events.iter().map(|e| e.event_id).collect::<Vec<_>>(),
+            vec![ev_public.event_id, ev_dept1.event_id]
+        );
+        let out_staff =
+            list_user_events(&deps, UserId(4), UserId(1), None, None).await.expect("staff view");
+        assert_eq!(
+            out_staff.events.iter().map(|e| e.event_id).collect::<Vec<_>>(),
+            vec![ev_public.event_id, ev_dept1.event_id]
+        );
+
+        // 存在しないユーザー・停止/削除済みユーザーは 404
+        assert_eq!(
+            err_of(list_user_events(&deps, UserId(2), UserId(999), None, None).await),
+            "NotFound"
+        );
+        repos.0.lock().expect("lock").inactive_users.insert(UserId(1));
+        assert_eq!(
+            err_of(list_user_events(&deps, UserId(2), UserId(1), None, None).await),
+            "NotFound"
+        );
+    }
+
+    #[tokio::test]
+    async fn sd19_sd22_不正なlimit_offsetは400かつ署名1件失敗で一覧全体を落とさない() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+        assert!(matches!(
+            list_own_events(&deps, UserId(1), Some(0), None).await,
+            Err(DomainError::Invalid(_))
+        ));
+        assert!(matches!(
+            list_user_events(&deps, UserId(2), UserId(1), None, Some(-1)).await,
+            Err(DomainError::Invalid(_))
+        ));
+
+        // 1 件のカバー画像署名が壊れていても、一覧全体は 200 で返る(ADR-0069)
+        let broken_path = "events/1/broken.jpg";
+        repos.0.lock().expect("lock").stored_media.insert(
+            broken_path.into(),
+            StoredObjectInfo { content_type: Some("image/jpeg".into()), size_bytes: 100 },
+        );
+        let mut cmd = sample_create_cmd();
+        cmd.cover_image_path = Some(broken_path.into());
+        let ev = create_event(&deps, UserId(1), cmd).await.expect("with cover");
+        repos.0.lock().expect("lock").broken_sign_paths.insert(broken_path.into());
+
+        let out =
+            list_own_events(&deps, UserId(1), None, None).await.expect("survives broken sign");
+        assert_eq!(out.events.len(), 1);
+        assert_eq!(out.events[0].event_id, ev.event_id);
+        assert!(out.events[0].cover_image_url.is_none());
     }
 }

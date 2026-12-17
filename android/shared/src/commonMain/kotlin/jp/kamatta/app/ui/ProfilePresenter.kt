@@ -1,11 +1,14 @@
 package jp.kamatta.app.ui
 
 import jp.kamatta.app.data.ApiException
+import jp.kamatta.app.data.EventApi
+import jp.kamatta.app.data.EventListItemDto
 import jp.kamatta.app.data.PostApi
 import jp.kamatta.app.data.PostItem
 import jp.kamatta.app.data.SocialApi
 import jp.kamatta.app.data.UserProfileDetail
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +24,8 @@ data class ProfileUiState(
     val profile: UserProfileDetail? = null,
     val selectedTab: ProfileTab = ProfileTab.POSTS,
     val posts: List<PostItem> = emptyList(),
+    val events: List<EventListItemDto> = emptyList(),
+    val eventsLoaded: Boolean = false,
     val sharedPosts: List<PostItem> = emptyList(),
     val sharesLoaded: Boolean = false,
     val isLoading: Boolean = true,
@@ -37,16 +42,18 @@ data class ProfileUiState(
 class ProfilePresenter(
     private val socialApi: SocialApi,
     private val postApi: PostApi,
+    private val eventApi: EventApi,
     private val tokenStorage: TokenStorage,
+    initialTab: ProfileTab = ProfileTab.POSTS,
 ) {
-    private val _state = MutableStateFlow(ProfileUiState())
+    private val _state = MutableStateFlow(ProfileUiState(selectedTab = initialTab))
     val state: StateFlow<ProfileUiState> = _state.asStateFlow()
 
     fun reset() {
         _state.value = ProfileUiState()
     }
 
-    /** sd19-1〜9: 自分のプロフィールと投稿一覧を取得する。 */
+    /** sd19-1〜9: 自分のプロフィールと投稿一覧を取得する(イベント/共有タブ表示中なら一覧も更新する)。 */
     suspend fun load() {
         val token = tokenStorage.load()
         if (token.isNullOrBlank()) {
@@ -64,17 +71,109 @@ class ProfilePresenter(
                         errorMessage = null,
                     )
                 }
+                when (_state.value.selectedTab) {
+                    ProfileTab.EVENTS -> loadEvents()
+                    ProfileTab.SHARES -> loadSharedPosts()
+                    ProfileTab.POSTS -> Unit
+                }
             },
             onFailure = { handleFailure(it) },
         )
     }
 
-    /** sd19-10・19: タブを切り替える(共有タブ選択時に共有一覧を読み込む)。 */
+    /** sd19-10・19: タブを切り替える(イベント・共有タブ選択時に一覧を読み込む)。 */
     suspend fun selectTab(tab: ProfileTab) {
         _state.update { it.copy(selectedTab = tab, errorMessage = null, infoMessage = null) }
-        if (tab == ProfileTab.SHARES) {
-            loadSharedPosts()
+        when (tab) {
+            ProfileTab.EVENTS -> loadEvents()
+            ProfileTab.SHARES -> loadSharedPosts()
+            ProfileTab.POSTS -> Unit
         }
+    }
+
+    /** sd19-11〜18: 自分が主催または参加するイベント一覧を取得する。 */
+    suspend fun loadEvents() {
+        val token = tokenStorage.load() ?: return expireSession()
+        _state.update { it.copy(isLoading = true, errorMessage = null) }
+        runCatching { eventApi.listOwnEvents(token) }.fold(
+            onSuccess = { res ->
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        events = res.events,
+                        eventsLoaded = true,
+                        errorMessage = null,
+                    )
+                }
+            },
+            onFailure = { handleFailure(it) },
+        )
+    }
+
+    /** sd19: イベントタブのいいね切り替え。 */
+    suspend fun toggleEventLike(eventId: Long) {
+        val token = tokenStorage.load() ?: return expireSession()
+        runCatching { eventApi.toggleLike(token, eventId) }.fold(
+            onSuccess = { res ->
+                _state.update { s ->
+                    s.copy(
+                        events = s.events.map {
+                            if (it.eventId == res.eventId) {
+                                it.copy(likedByMe = res.liked, likeCount = res.likeCount)
+                            } else {
+                                it
+                            }
+                        },
+                    )
+                }
+            },
+            onFailure = { handleFailure(it) },
+        )
+    }
+
+    /** sd19: イベントタブの共有切り替え。 */
+    suspend fun toggleEventShare(eventId: Long) {
+        val token = tokenStorage.load() ?: return expireSession()
+        runCatching { eventApi.toggleShare(token, eventId) }.fold(
+            onSuccess = { res ->
+                _state.update { s ->
+                    s.copy(
+                        events = s.events.map {
+                            if (it.eventId == res.eventId) {
+                                it.copy(sharedByMe = res.shared, shareCount = res.shareCount)
+                            } else {
+                                it
+                            }
+                        },
+                    )
+                }
+            },
+            onFailure = { handleFailure(it) },
+        )
+    }
+
+    /** sd19 ref イベントの削除(sd40): 自分のイベントを削除する。成功時 true。 */
+    suspend fun deleteEvent(eventId: Long): Boolean {
+        val token = tokenStorage.load()
+        if (token.isNullOrBlank()) {
+            expireSession()
+            return false
+        }
+        return runCatching { eventApi.deleteEvent(token, eventId) }.fold(
+            onSuccess = {
+                _state.update { s ->
+                    s.copy(
+                        events = s.events.filterNot { it.eventId == eventId },
+                        infoMessage = "イベントを削除しました",
+                    )
+                }
+                true
+            },
+            onFailure = {
+                handleFailure(it)
+                false
+            },
+        )
     }
 
     /** sd19-20〜24: 自分が共有した投稿一覧を取得する。 */
@@ -136,7 +235,7 @@ class ProfilePresenter(
             _state.update { it.copy(editValidationError = "本文を入力してください") }
             return false
         }
-        if (body.length > 300) {
+        if (body.codePointLength() > 300) {
             _state.update { it.copy(editValidationError = "本文は 300 文字以内で入力してください") }
             return false
         }

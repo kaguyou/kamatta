@@ -83,8 +83,10 @@ internal fun scheduleCategoryColor(categoryCode: Int): Color = when (categoryCod
 @Composable
 fun CalendarScreen(
     presenter: CalendarPresenter,
+    onBack: () -> Unit,
     onAddSchedule: (initialDate: String) -> Unit,
     onEditSchedule: (scheduleId: Long) -> Unit,
+    onOpenEventDetail: (eventId: Long) -> Unit,
     onSessionExpired: () -> Unit,
 ) {
     val state by presenter.state.collectAsState()
@@ -119,6 +121,63 @@ fun CalendarScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(KamattaColors.Background)) {
+        // sd11 上部バー(fragment_calendar.xml: 戻る + 個人/全体カレンダー切替 + 予定を追加)
+        Surface(color = KamattaColors.Surface) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onBack) {
+                        Text("戻る", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
+                    }
+                    // sd11-13: 個人カレンダー / 全体カレンダー切替プルダウン
+                    Box {
+                        OutlinedButton(
+                            onClick = { modeMenuExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, KamattaColors.Border),
+                        ) {
+                            Text(
+                                text = "${state.mode.label} ▼",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = KamattaColors.TextPrimary,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = modeMenuExpanded,
+                            onDismissRequest = { modeMenuExpanded = false },
+                        ) {
+                            CalendarMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = { Text(mode.label) },
+                                    onClick = {
+                                        modeMenuExpanded = false
+                                        scope.launch { presenter.selectMode(mode) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = { onAddSchedule(state.selectedDate.toIsoDate()) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KamattaColors.Primary,
+                            contentColor = KamattaColors.TextPrimary,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("予定を追加", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                HorizontalDivider(color = KamattaColors.Border)
+            }
+        }
+
         // 月表示は画面全体を縦に動かす。週表示は時刻の列だけを動かし、詳細を下から出す(レイアウト fragment_calendar_week*.xml)
         val contentScroll = rememberScrollState()
         Column(
@@ -129,52 +188,6 @@ fun CalendarScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // sd11-13: 個人カレンダー / 全体カレンダー切替プルダウン
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box {
-                    OutlinedButton(
-                        onClick = { modeMenuExpanded = true },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, KamattaColors.Border),
-                    ) {
-                        Text(
-                            text = "${state.mode.label} ▼",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.TextPrimary,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = modeMenuExpanded,
-                        onDismissRequest = { modeMenuExpanded = false },
-                    ) {
-                        CalendarMode.entries.forEach { mode ->
-                            DropdownMenuItem(
-                                text = { Text(mode.label) },
-                                onClick = {
-                                    modeMenuExpanded = false
-                                    scope.launch { presenter.selectMode(mode) }
-                                },
-                            )
-                        }
-                    }
-                }
-                Button(
-                    onClick = { onAddSchedule(state.selectedDate.toIsoDate()) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KamattaColors.Primary,
-                        contentColor = KamattaColors.TextPrimary,
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    Text("予定を追加", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
             // sd11-19〜21: 月 / 週 切り替えセグメント
             ViewTypeSegment(
                 selected = state.viewType,
@@ -223,7 +236,7 @@ fun CalendarScreen(
                             scrollState = timelineScroll,
                             onSelectDate = { d -> scope.launch { presenter.selectDate(d) } },
                             onTapSchedule = { id -> presenter.toggleScheduleDetail(id) },
-                            onTapEvent = { ev -> presenter.onEventTapped(ev) },
+                            onTapEvent = { ev -> presenter.onEventTapped(ev, onOpenEventDetail) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -250,29 +263,6 @@ fun CalendarScreen(
                         Text(msg, color = KamattaColors.ErrorDark, fontSize = 13.sp, modifier = Modifier.weight(1f))
                         TextButton(onClick = { scope.launch { presenter.load() } }) {
                             Text("再読み込み", color = KamattaColors.ErrorDark, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-            state.eventTapNotice?.let { notice ->
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = KamattaColors.PrimaryContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = notice,
-                            color = KamattaColors.OnPrimaryContainer,
-                            fontSize = 13.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { presenter.clearEventTapNotice() }) {
-                            Text("閉じる", color = KamattaColors.OnPrimaryContainer, fontSize = 12.sp)
                         }
                     }
                 }
@@ -317,7 +307,7 @@ fun CalendarScreen(
                             is CalendarDayEntry.Event -> {
                                 EventItemCard(
                                     item = entry.item,
-                                    onTap = { presenter.onEventTapped(entry.item) },
+                                    onTap = { presenter.onEventTapped(entry.item, onOpenEventDetail) },
                                 )
                             }
                         }

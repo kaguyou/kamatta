@@ -57,6 +57,9 @@ import kotlinx.coroutines.launch
 fun SearchScreen(
     presenter: SearchPresenter,
     onOpenPostDetail: (Long) -> Unit,
+    onOpenUserProfile: (Long) -> Unit,
+    onOpenEventDetail: (Long) -> Unit,
+    onReportPost: (Long) -> Unit,
     onStartDm: (Long) -> Unit,
     onOpenFilter: (PostFilter) -> Unit,
     onOpenNextSchedule: (NextScheduleItem) -> Unit,
@@ -190,6 +193,9 @@ fun SearchScreen(
                 state = state,
                 onSelectTab = { tab -> scope.launch { presenter.selectTab(tab) } },
                 onOpenPostDetail = onOpenPostDetail,
+                onOpenUserProfile = { userId -> presenter.openUser(userId, onOpenUserProfile) },
+                onOpenEventDetail = { eventId -> presenter.openEvent(eventId, onOpenEventDetail) },
+                onReportPost = onReportPost,
                 onToggleLike = { id -> scope.launch { presenter.toggleLike(id) } },
                 onToggleShare = { id -> scope.launch { presenter.toggleShare(id) } },
                 onVotePoll = { id, opt -> scope.launch { presenter.votePoll(id, opt) } },
@@ -393,6 +399,9 @@ private fun SearchResultsContent(
     state: SearchUiState,
     onSelectTab: (SearchTab) -> Unit,
     onOpenPostDetail: (Long) -> Unit,
+    onOpenUserProfile: (Long) -> Unit,
+    onOpenEventDetail: (Long) -> Unit,
+    onReportPost: (Long) -> Unit,
     onToggleLike: (Long) -> Unit,
     onToggleShare: (Long) -> Unit,
     onVotePoll: (Long, Int) -> Unit,
@@ -460,12 +469,18 @@ private fun SearchResultsContent(
                             PostCard(
                                 post = post,
                                 onClick = { onOpenPostDetail(post.postId) },
+                                onClickAuthor = onOpenUserProfile,
                                 onToggleLike = { onToggleLike(post.postId) },
                                 onToggleShare = { onToggleShare(post.postId) },
                                 onClickComment = { onOpenPostDetail(post.postId) },
                                 onVotePoll = { opt -> onVotePoll(post.postId, opt) },
                                 onDeleteConfirmed = if (post.canDelete) {
                                     { onDeletePost(post.postId) }
+                                } else {
+                                    null
+                                },
+                                onReport = if (!post.canDelete) {
+                                    { onReportPost(post.postId) }
                                 } else {
                                     null
                                 },
@@ -480,7 +495,11 @@ private fun SearchResultsContent(
                         }
                     } else {
                         items(state.users, key = { "user-${it.userId}" }) { user ->
-                            SearchUserCard(user = user, onStartDm = { onStartDm(user.userId) })
+                            SearchUserCard(
+                                user = user,
+                                onClick = { onOpenUserProfile(user.userId) },
+                                onStartDm = { onStartDm(user.userId) },
+                            )
                         }
                     }
                 }
@@ -491,7 +510,10 @@ private fun SearchResultsContent(
                         }
                     } else {
                         items(state.events, key = { "event-${it.eventId}" }) { ev ->
-                            SearchEventCard(ev)
+                            SearchEventCard(
+                                event = ev,
+                                onClick = { onOpenEventDetail(ev.eventId) },
+                            )
                         }
                     }
                 }
@@ -549,9 +571,11 @@ private fun SearchFacilityCard(facility: SearchFacilityItem) {
 @Composable
 private fun SearchUserCard(
     user: SearchUserItem,
+    onClick: () -> Unit,
     onStartDm: () -> Unit,
 ) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = KamattaColors.Surface,
         border = BorderStroke(1.dp, KamattaColors.Border),
@@ -627,8 +651,12 @@ private fun SearchUserCard(
 }
 
 @Composable
-private fun SearchEventCard(event: SearchEventItem) {
+private fun SearchEventCard(
+    event: SearchEventItem,
+    onClick: () -> Unit,
+) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = KamattaColors.Surface,
         border = BorderStroke(1.dp, KamattaColors.Border),

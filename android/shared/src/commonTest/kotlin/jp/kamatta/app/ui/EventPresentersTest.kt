@@ -159,6 +159,21 @@ private class FakeEventApi : EventApi {
         return EventListResponse(if (participatingOnly) emptyList() else events)
     }
 
+    override suspend fun listOwnEvents(token: String, limit: Int, offset: Int): EventListResponse {
+        check()
+        return EventListResponse(events)
+    }
+
+    override suspend fun listUserEvents(
+        token: String,
+        userId: Long,
+        limit: Int,
+        offset: Int,
+    ): EventListResponse {
+        check()
+        return EventListResponse(events)
+    }
+
     override suspend fun getEventDetail(token: String, eventId: Long): EventDetailDto {
         calls += "detail"
         check()
@@ -227,7 +242,17 @@ private class FakeEventApi : EventApi {
     override suspend fun createQuestion(token: String, eventId: Long, body: String): EventQuestionDto {
         check()
         calls += "question:$body"
-        return EventQuestionDto(50, eventId, 9, "鈴木", body, "2026-12-17T05:00:00Z", canDelete = true, canReply = true)
+        return EventQuestionDto(
+            questionId = 50,
+            eventId = eventId,
+            authorId = 9,
+            authorDisplayName = "鈴木",
+            isMine = true,
+            body = body,
+            postedAt = "2026-12-17T05:00:00Z",
+            canDelete = true,
+            canReply = true,
+        )
     }
 
     override suspend fun createQuestionReply(
@@ -237,7 +262,17 @@ private class FakeEventApi : EventApi {
         body: String,
     ): EventQuestionReplyDto {
         check()
-        return EventQuestionReplyDto(60, eventId, questionId, 7, "学生会", isOrganizer = true, body = body, postedAt = "2026-12-17T06:00:00Z")
+        return EventQuestionReplyDto(
+            questionId = 60,
+            eventId = eventId,
+            replyToId = questionId,
+            authorId = 7,
+            authorDisplayName = "学生会",
+            isOrganizer = true,
+            isMine = true,
+            body = body,
+            postedAt = "2026-12-17T06:00:00Z",
+        )
     }
 
     override suspend fun deleteQuestion(token: String, eventId: Long, questionId: Long): DeleteEventQuestionResponse {
@@ -649,5 +684,88 @@ class EventPresentersTest {
         assertEquals(0, postApi.countCalls)
         assertNull(p.state.value.matchingCount)
         assertEquals("ITカレッジ", p.state.value.toPostFilter().college)
+    }
+
+    @Test
+    fun sd08_通報コールバックは主催者以外のイベントと自分以外の質問や回答のIDだけを渡す() = runTest {
+        val api = FakeEventApi()
+        val otherQuestion = EventQuestionDto(
+            questionId = 88L,
+            eventId = 55L,
+            authorId = 9L,
+            authorDisplayName = "鈴木",
+            isMine = false,
+            body = "他人の質問",
+            postedAt = "2026-12-17T03:00:00Z",
+            replies = listOf(
+                EventQuestionReplyDto(
+                    questionId = 89L,
+                    eventId = 55L,
+                    replyToId = 88L,
+                    authorId = 7L,
+                    authorDisplayName = "学生会",
+                    isOrganizer = true,
+                    isMine = false,
+                    body = "主催者の回答",
+                    postedAt = "2026-12-17T04:00:00Z",
+                ),
+            ),
+        )
+        val myQuestion = EventQuestionDto(
+            questionId = 90L,
+            eventId = 55L,
+            authorId = 1L,
+            authorDisplayName = "自分",
+            isMine = true,
+            body = "自分の質問",
+            postedAt = "2026-12-17T03:30:00Z",
+            canDelete = true,
+            replies = listOf(
+                EventQuestionReplyDto(
+                    questionId = 91L,
+                    eventId = 55L,
+                    replyToId = 90L,
+                    authorId = 1L,
+                    authorDisplayName = "自分",
+                    isOrganizer = false,
+                    isMine = true,
+                    body = "自分の返信",
+                    postedAt = "2026-12-17T04:30:00Z",
+                    canDelete = true,
+                ),
+            ),
+        )
+        api.detail = detail(id = 55, isOrganizer = false, questions = listOf(otherQuestion, myQuestion))
+        val p = EventDetailPresenter(55, api, FakeEventTokenStorage())
+        p.load()
+
+        var reportedEventId: Long? = null
+        p.reportEvent { reportedEventId = it }
+        assertEquals(55L, reportedEventId)
+
+        // 他人の質問・回答は通報コールバックが呼ばれる
+        var reportedQuestionId: Long? = null
+        p.reportQuestion(88L) { reportedQuestionId = it }
+        assertEquals(88L, reportedQuestionId)
+
+        reportedQuestionId = null
+        p.reportQuestion(89L) { reportedQuestionId = it }
+        assertEquals(89L, reportedQuestionId)
+
+        // 自分の質問・回答は通報コールバックを呼ばない
+        reportedQuestionId = null
+        p.reportQuestion(90L) { reportedQuestionId = it }
+        assertNull(reportedQuestionId)
+
+        p.reportQuestion(91L) { reportedQuestionId = it }
+        assertNull(reportedQuestionId)
+
+        // 主催者自身はイベント通報コールバックを呼ばない
+        api.detail = detail(id = 55, isOrganizer = true)
+        val host = EventDetailPresenter(55, api, FakeEventTokenStorage())
+        host.load()
+        var hostReported: Long? = null
+        host.reportEvent { hostReported = it }
+        assertNull(hostReported)
     }
 }

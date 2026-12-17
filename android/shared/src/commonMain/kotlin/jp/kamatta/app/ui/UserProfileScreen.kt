@@ -1,6 +1,6 @@
 package jp.kamatta.app.ui
 
-// sd22 ユーザープロフィール画面(他の人のプロフィール・フォローする/フォロー中・通知ベル・投稿タブ・通報・フォロー一覧へ)。
+// sd22 ユーザープロフィール画面(他の人のプロフィール・フォローする/フォロー中・通知ベル・投稿/イベントタブ・DM・通報・フォロー一覧へ)。
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,8 +48,13 @@ fun UserProfileScreen(
     onBack: () -> Unit,
     onOpenFollowList: (Long, FollowListTab) -> Unit,
     onOpenPostDetail: (Long) -> Unit,
+    onOpenEventDetail: (Long) -> Unit,
+    onEditEvent: (Long) -> Unit,
+    onOpenDm: (Long) -> Unit,
     onOpenReportUser: (Long) -> Unit,
     onOpenReportPost: (Long) -> Unit,
+    onOpenReportEvent: (Long) -> Unit,
+    onEventDeleted: () -> Unit = {},
     onSessionExpired: () -> Unit,
 ) {
     val ui by presenter.state.collectAsState()
@@ -260,9 +265,9 @@ fun UserProfileScreen(
                                             Text("フォローする", fontWeight = FontWeight.Bold)
                                         }
                                     }
-                                    // sd22-54〜55: DM トーク画面は DM の画面ができてからつなぐ(#152)
+                                    // sd22-54〜55: DM トーク画面(sd18)へ遷移する
                                     OutlinedButton(
-                                        onClick = { presenter.showDmNotReadyNotice() },
+                                        onClick = { presenter.openDm(onOpenDm) },
                                         modifier = Modifier.weight(1f),
                                     ) {
                                         Text("DMを送る", color = KamattaColors.TextPrimary)
@@ -289,7 +294,7 @@ fun UserProfileScreen(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (selected) KamattaColors.Surface else KamattaColors.SurfaceVariant)
-                                        .clickable { presenter.selectTab(tab) }
+                                        .clickable { scope.launch { presenter.selectTab(tab) } }
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -312,14 +317,45 @@ fun UserProfileScreen(
                     }
 
                     if (ui.selectedTab == UserProfileTab.EVENTS) {
-                        // sd22-20〜25: イベントタブはイベントの画面ができてからつなぐ(#152)
-                        item {
-                            Text(
-                                text = "イベント一覧はイベント機能の実装後に表示されます。",
-                                fontSize = 13.sp,
-                                color = KamattaColors.TextSecondary,
-                                modifier = Modifier.padding(24.dp),
-                            )
+                        // sd22-20〜25: そのユーザーの公開範囲内イベントを日付順に表示する
+                        if (ui.isLoading && !ui.eventsLoaded) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        } else if (ui.events.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "表示できるイベントはまだありません。",
+                                    fontSize = 13.sp,
+                                    color = KamattaColors.TextSecondary,
+                                    modifier = Modifier.padding(24.dp),
+                                )
+                            }
+                        } else {
+                            items(ui.events, key = { "event-${it.eventId}" }) { ev ->
+                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    EventCard(
+                                        event = ev,
+                                        onClick = { onOpenEventDetail(ev.eventId) },
+                                        onToggleLike = { scope.launch { presenter.toggleEventLike(ev.eventId) } },
+                                        onToggleShare = { scope.launch { presenter.toggleEventShare(ev.eventId) } },
+                                        onEdit = { onEditEvent(ev.eventId) },
+                                        onDeleteConfirmed = {
+                                            scope.launch {
+                                                if (presenter.deleteEvent(ev.eventId)) {
+                                                    onEventDeleted()
+                                                }
+                                            }
+                                        },
+                                        onReport = { onOpenReportEvent(ev.eventId) },
+                                    )
+                                }
+                            }
                         }
                     } else if (ui.posts.isEmpty()) {
                         item {

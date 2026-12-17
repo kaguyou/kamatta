@@ -227,15 +227,13 @@ class CalendarPresentersTest {
         presenter.selectCategory(null)
         assertEquals(3, presenter.state.value.entriesForDate(fixedToday).size)
 
-        // 予定タップで詳細開閉、イベントタップで案内表示
+        // 予定タップで詳細開閉、イベントタップでイベント詳細遷移(sd11-39)
         presenter.toggleScheduleDetail(1L)
         assertEquals(1L, presenter.state.value.expandedScheduleId)
-        presenter.toggleScheduleDetail(1L)
+        var openedEventId: Long? = null
+        presenter.onEventTapped(sampleEvent(id = 200)) { openedEventId = it }
+        assertEquals(200L, openedEventId)
         assertNull(presenter.state.value.expandedScheduleId)
-        presenter.onEventTapped(sampleEvent(id = 200))
-        assertNotNull(presenter.state.value.eventTapNotice)
-        presenter.clearEventTapNotice()
-        assertNull(presenter.state.value.eventTapNotice)
 
         // 予定削除(sd11-43〜49)
         assertTrue(presenter.deleteSchedule(1L))
@@ -273,6 +271,35 @@ class CalendarPresentersTest {
         assertTrue(presenter.state.value.schedules.isEmpty())
         assertTrue(presenter.state.value.events.isEmpty())
         assertFalse(presenter.state.value.sessionExpired)
+    }
+
+    @Test
+    fun sd11_openOnDateで個人カレンダー月表示の指定日と予定詳細を開く() = runTest {
+        val api = FakeCalendarApi()
+        val presenter = CalendarPresenter(api, FakeCalendarTokenStorage()) { fixedToday }
+        presenter.selectMode(CalendarMode.ALL)
+        presenter.selectViewType(CalendarViewType.WEEK)
+
+        // 検索の「次の予定」から 2027-01-15 の予定(id=42)を開く
+        presenter.openOnDate(JstDate(2027, 1, 15), expandScheduleId = 42L)
+
+        val st = presenter.state.value
+        assertEquals(CalendarMode.PERSONAL, st.mode)
+        assertEquals(CalendarViewType.MONTH, st.viewType)
+        assertEquals(2027, st.displayYear)
+        assertEquals(1, st.displayMonth)
+        assertEquals(JstDate(2027, 1, 15), st.selectedDate)
+        assertNull(st.selectedCategory)
+        assertEquals(42L, st.expandedScheduleId)
+        assertEquals(
+            "personal:2026-12-31T15:00:00Z..2027-01-31T15:00:00Z",
+            api.recordedCalls.last(),
+        )
+        // ホームの下部タブはレイアウト通りの 5 タブ(カレンダーの仮タブは無い)
+        assertEquals(
+            listOf(HomeTab.TIMELINE, HomeTab.EVENTS, HomeTab.MAP, HomeTab.SEARCH, HomeTab.DM),
+            HomeTab.entries,
+        )
     }
 
     @Test

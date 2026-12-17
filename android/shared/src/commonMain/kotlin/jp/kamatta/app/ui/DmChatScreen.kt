@@ -1,8 +1,7 @@
 package jp.kamatta.app.ui
 
-// sd18 DMトーク画面(1対1チャット・写真/動画添付・5秒ポーリング: ADR-0092)。
+// sd18 DMトーク画面(1対1チャット・写真/動画添付・メッセージ通報・5秒ポーリング: ADR-0092)。
 // レイアウト参照: docs/references/android-layout/.../fragment_dm_chat.xml
-// 通報(sd06)のメッセージメニューは S3 担当のため未接続(#152)。
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,7 +35,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +55,7 @@ import kotlinx.coroutines.launch
 fun DmChatScreen(
     presenter: DmChatPresenter,
     onBack: () -> Unit,
+    onReportMessage: (Long) -> Unit,
     onSessionExpired: () -> Unit,
 ) {
     val state by presenter.state.collectAsState()
@@ -258,7 +263,10 @@ fun DmChatScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(state.messages, key = { it.messageId }) { msg ->
-                        DmMessageBubble(msg)
+                        DmMessageBubble(
+                            message = msg,
+                            onReport = { presenter.reportMessage(msg, onReportMessage) },
+                        )
                     }
                 }
             }
@@ -267,42 +275,72 @@ fun DmChatScreen(
 }
 
 @Composable
-private fun DmMessageBubble(message: DmMessageItem) {
+private fun DmMessageBubble(
+    message: DmMessageItem,
+    onReport: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (message.isMine) KamattaColors.Avatar else KamattaColors.Surface,
-            border = if (message.isMine) null else BorderStroke(1.dp, KamattaColors.Border),
-            modifier = Modifier.widthIn(max = 280.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                message.body?.takeIf { it.isNotBlank() }?.let { text ->
-                    Text(
-                        text = text,
-                        fontSize = 14.sp,
-                        color = KamattaColors.TextPrimary,
-                    )
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (message.isMine) KamattaColors.Avatar else KamattaColors.Surface,
+                border = if (message.isMine) null else BorderStroke(1.dp, KamattaColors.Border),
+                modifier = Modifier.widthIn(max = 280.dp),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    message.body?.takeIf { it.isNotBlank() }?.let { text ->
+                        Text(
+                            text = text,
+                            fontSize = 14.sp,
+                            color = KamattaColors.TextPrimary,
+                        )
+                    }
+                    if (message.media.isNotEmpty()) {
+                        if (!message.body.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        // 写真・動画の実画像表示は #152(PostCard と同じ)
+                        val firstKind = message.media.first().fileKind
+                        val label = if (firstKind == "video") {
+                            "添付: 動画 1件"
+                        } else {
+                            "添付: 写真 ${message.media.size}枚"
+                        }
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = KamattaColors.OnPrimaryContainer,
+                        )
+                    }
                 }
-                if (message.media.isNotEmpty()) {
-                    if (!message.body.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
+            }
+            if (!message.isMine) {
+                // product-specs/通報.md: DM メッセージごとのメニューから通報画面(sd06)へ
+                Box {
+                    TextButton(
+                        onClick = { menuOpen = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text("…", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KamattaColors.TextSecondary)
                     }
-                    // 写真・動画の実画像表示は #152(PostCard と同じ)
-                    val firstKind = message.media.first().fileKind
-                    val label = if (firstKind == "video") {
-                        "添付: 動画 1件"
-                    } else {
-                        "添付: 写真 ${message.media.size}枚"
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("このメッセージを通報") },
+                            onClick = {
+                                menuOpen = false
+                                onReport()
+                            },
+                        )
                     }
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.OnPrimaryContainer,
-                    )
                 }
             }
         }

@@ -414,4 +414,92 @@ class SearchDmPresentersTest {
         assertEquals(3L, api.afterIds.last())
         assertEquals(listOf(1L, 2L, 3L), presenter.state.value.messages.map { it.messageId })
     }
+
+    @Test
+    fun sd15_検索結果と次の予定からプロフィールとイベント詳細とカレンダーへ正しいIDと日付を渡す() = runTest {
+        val presenter = SearchPresenter(
+            FakeSearchApi(),
+            StubPostApi(),
+            SearchDmTokenStorage(),
+        )
+        var openedUserId: Long? = null
+        presenter.openUser(42L) { openedUserId = it }
+        assertEquals(42L, openedUserId)
+
+        var openedEventId: Long? = null
+        presenter.openEvent(77L) { openedEventId = it }
+        assertEquals(77L, openedEventId)
+
+        // ユーザー予定(UTC 2026-12-17T16:00:00Z = JST 2026-12-18 01:00) → JST 2026-12-18 + scheduleId
+        var calDate: jp.kamatta.app.util.JstDate? = null
+        var calScheduleId: Long? = null
+        var nextEventId: Long? = null
+        presenter.openNextSchedule(
+            item = NextScheduleItem(
+                kind = "user_schedule",
+                id = 91L,
+                title = "データベース演習",
+                startsAt = "2026-12-17T16:00:00Z",
+                endsAt = "2026-12-17T17:30:00Z",
+            ),
+            onOpenEventDetail = { nextEventId = it },
+            onOpenCalendar = { date, scheduleId ->
+                calDate = date
+                calScheduleId = scheduleId
+            },
+        )
+        assertNull(nextEventId)
+        assertEquals(jp.kamatta.app.util.JstDate(2026, 12, 18), calDate)
+        assertEquals(91L, calScheduleId)
+
+        // イベントの次の予定はイベント詳細(sd08)を直接開き、カレンダーは開かない
+        calDate = null
+        calScheduleId = null
+        presenter.openNextSchedule(
+            item = NextScheduleItem(
+                kind = "event",
+                id = 12L,
+                title = "新歓イベント",
+                startsAt = "2026-12-20T01:00:00Z",
+                endsAt = "2026-12-20T03:00:00Z",
+            ),
+            onOpenEventDetail = { nextEventId = it },
+            onOpenCalendar = { date, scheduleId ->
+                calDate = date
+                calScheduleId = scheduleId
+            },
+        )
+        assertEquals(12L, nextEventId)
+        assertNull(calDate)
+        assertNull(calScheduleId)
+    }
+
+    @Test
+    fun sd18_DMメッセージ通報は相手のメッセージIDだけを通報画面へ渡す() = runTest {
+        val api = FakeDmApi()
+        val presenter = DmChatPresenter(
+            initialRoomId = 1,
+            initialPartnerUserId = null,
+            api = api,
+            tokenStorage = SearchDmTokenStorage(),
+            mediaPicker = SearchDmMediaPicker(),
+        )
+        val partnerMsg = DmMessageItem(
+            messageId = 501L,
+            roomId = 1L,
+            senderId = 2L,
+            isMine = false,
+            body = "不適切なメッセージ",
+            sentAt = "2026-12-17T04:00:00Z",
+            isRead = true,
+        )
+        val myMsg = partnerMsg.copy(messageId = 502L, senderId = 1L, isMine = true)
+
+        var reportedId: Long? = null
+        presenter.reportMessage(myMsg) { reportedId = it }
+        assertNull(reportedId)
+
+        presenter.reportMessage(partnerMsg) { reportedId = it }
+        assertEquals(501L, reportedId)
+    }
 }

@@ -105,6 +105,25 @@ class EventModelsTest {
     }
 
     @Test
+    fun イベント質問と回答のis_mineをJSONから読める() {
+        val rawQuestion = """
+            {
+              "question_id": 10, "event_id": 5, "author_id": 9, "author_display_name": "鈴木",
+              "is_mine": true, "body": "持ち物は？", "posted_at": "2026-12-17T03:00:00Z",
+              "can_delete": true, "can_reply": true,
+              "replies": [
+                { "question_id": 11, "event_id": 5, "reply_to_id": 10, "author_id": 7,
+                  "author_display_name": "学生会", "is_organizer": true, "is_mine": false,
+                  "body": "不要です", "posted_at": "2026-12-17T04:00:00Z", "can_delete": false }
+              ]
+            }
+        """.trimIndent()
+        val q = json.decodeFromString<EventQuestionDto>(rawQuestion)
+        assertTrue(q.isMine)
+        assertFalse(q.replies.single().isMine)
+    }
+
+    @Test
     fun 投稿と編集の送信はbackendの項目名で書く() {
         val create = json.encodeToJsonElement(
             CreateEventRequest.serializer(),

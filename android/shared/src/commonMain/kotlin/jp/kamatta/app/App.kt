@@ -69,6 +69,7 @@ import jp.kamatta.app.ui.ProfileEditPresenter
 import jp.kamatta.app.ui.ProfileEditScreen
 import jp.kamatta.app.ui.ProfilePresenter
 import jp.kamatta.app.ui.ProfileScreen
+import jp.kamatta.app.ui.ProfileTab
 import jp.kamatta.app.ui.RegisterPresenter
 import jp.kamatta.app.ui.RegisterScreen
 import jp.kamatta.app.ui.ReportPresenter
@@ -85,6 +86,7 @@ import jp.kamatta.app.ui.TimelinePresenter
 import jp.kamatta.app.ui.TimelineTab
 import jp.kamatta.app.ui.UserProfilePresenter
 import jp.kamatta.app.ui.UserProfileScreen
+import jp.kamatta.app.ui.UserProfileTab
 import kotlinx.coroutines.launch
 
 private sealed interface AppScreen {
@@ -96,20 +98,26 @@ private sealed interface AppScreen {
     data class PostDetail(val postId: Long, val returnTo: AppScreen? = null) : AppScreen
 
     // 交流(sd19・20・21・22・16・06)。returnTo は「戻る」で戻る画面
-    data object Profile : AppScreen
+    data class Profile(val initialTab: ProfileTab = ProfileTab.POSTS) : AppScreen
     data object ProfileEdit : AppScreen
     data class FollowList(val userId: Long, val tab: FollowListTab, val returnTo: AppScreen) : AppScreen
-    data class UserProfile(val userId: Long, val returnTo: AppScreen) : AppScreen
+    data class UserProfile(
+        val userId: Long,
+        val returnTo: AppScreen,
+        val initialTab: UserProfileTab = UserProfileTab.POSTS,
+    ) : AppScreen
     data object Notifications : AppScreen
     data class Report(val kind: ReportTargetKind, val targetId: Long, val returnTo: AppScreen) : AppScreen
     data class Filter(val tab: TimelineTab, val initialFilter: PostFilter) : AppScreen
     data object Settings : AppScreen
-    /** sd08 イベント詳細。returnTab は戻る先のホームのタブ(イベント一覧かマップ)。 */
-    data class EventDetail(val eventId: Long, val returnTab: HomeTab) : AppScreen
+    /** sd08 イベント詳細。returnTo は「戻る」で戻る画面。 */
+    data class EventDetail(val eventId: Long, val returnTo: AppScreen) : AppScreen
     /** sd09 イベント投稿・編集。eventId が null なら新規。 */
-    data class EventEditor(val eventId: Long?, val returnTab: HomeTab) : AppScreen
+    data class EventEditor(val eventId: Long?, val returnTo: AppScreen) : AppScreen
     /** sd10 絞り込み(イベント一覧から: sd07-29〜30)。 */
     data class EventFilter(val initialFilter: PostFilter) : AppScreen
+    /** sd11 カレンダー画面(イベント一覧の上部または検索の「次の予定」から開く)。 */
+    data class Calendar(val returnTo: AppScreen = AppScreen.Home(HomeTab.EVENTS)) : AppScreen
     data class FacilityPost(
         val initialOutdoor: Boolean = false,
         val initialBuildingId: Long? = null,
@@ -119,11 +127,12 @@ private sealed interface AppScreen {
     data class DmChat(
         val roomId: Long? = null,
         val partnerUserId: Long? = null,
-        val returnTab: HomeTab = HomeTab.DM,
+        val returnTo: AppScreen = AppScreen.Home(HomeTab.DM),
     ) : AppScreen
     data class ScheduleEditor(
         val scheduleId: Long? = null,
         val initialDate: String,
+        val returnTo: AppScreen = AppScreen.Calendar(),
     ) : AppScreen
 }
 
@@ -248,11 +257,17 @@ fun App(
                             onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId) },
                             onSessionExpired = { screen = AppScreen.Login() },
                             initialTab = current.initialTab,
-                            onOpenProfile = { screen = AppScreen.Profile },
+                            onOpenProfile = { screen = AppScreen.Profile() },
                             onOpenNotifications = { screen = AppScreen.Notifications },
-                            onOpenUserProfile = { userId -> screen = AppScreen.UserProfile(userId, current) },
+                            onOpenUserProfile = { userId ->
+                                screen = AppScreen.UserProfile(userId, AppScreen.Home(HomeTab.TIMELINE))
+                            },
                             onReportPost = { postId ->
-                                screen = AppScreen.Report(ReportTargetKind.POST, postId, current)
+                                screen = AppScreen.Report(
+                                    ReportTargetKind.POST,
+                                    postId,
+                                    AppScreen.Home(HomeTab.TIMELINE),
+                                )
                             },
                             mapTabContent = {
                                 CampusMapScreen(
@@ -265,8 +280,12 @@ fun App(
                                         )
                                     },
                                     onSessionExpired = { screen = AppScreen.Login() },
-                                    onOpenEventDetail = { id -> screen = AppScreen.EventDetail(id, HomeTab.MAP) },
-                                    onEditEvent = { id -> screen = AppScreen.EventEditor(id, HomeTab.MAP) },
+                                    onOpenEventDetail = { id ->
+                                        screen = AppScreen.EventDetail(id, AppScreen.Home(HomeTab.MAP))
+                                    },
+                                    onEditEvent = { id ->
+                                        screen = AppScreen.EventEditor(id, AppScreen.Home(HomeTab.MAP))
+                                    },
                                     // sd13 ref イベントの削除(sd40)。結果はマップに出し、予定を読み直す
                                     onDeleteEvent = { id ->
                                         scope.launch {
@@ -284,24 +303,20 @@ fun App(
                                     presenter = eventListPresenter,
                                     refreshSignal = eventListRefreshSignal,
                                     onOpenFilter = { filter -> screen = AppScreen.EventFilter(filter) },
-                                    onOpenDetail = { id -> screen = AppScreen.EventDetail(id, HomeTab.EVENTS) },
-                                    onOpenEditor = { id -> screen = AppScreen.EventEditor(id, HomeTab.EVENTS) },
-                                    onSessionExpired = { screen = AppScreen.Login() },
-                                )
-                            },
-                            calendarTabContent = {
-                                CalendarScreen(
-                                    presenter = calendarPresenter,
-                                    onAddSchedule = { initialDate ->
-                                        screen = AppScreen.ScheduleEditor(
-                                            scheduleId = null,
-                                            initialDate = initialDate,
-                                        )
+                                    onOpenDetail = { id ->
+                                        screen = AppScreen.EventDetail(id, AppScreen.Home(HomeTab.EVENTS))
                                     },
-                                    onEditSchedule = { scheduleId ->
-                                        screen = AppScreen.ScheduleEditor(
-                                            scheduleId = scheduleId,
-                                            initialDate = calendarPresenter.state.value.selectedDate.toIsoDate(),
+                                    onOpenEditor = { id ->
+                                        screen = AppScreen.EventEditor(id, AppScreen.Home(HomeTab.EVENTS))
+                                    },
+                                    onOpenCalendar = {
+                                        screen = AppScreen.Calendar(returnTo = AppScreen.Home(HomeTab.EVENTS))
+                                    },
+                                    onReportEvent = { id ->
+                                        screen = AppScreen.Report(
+                                            ReportTargetKind.EVENT,
+                                            id,
+                                            AppScreen.Home(HomeTab.EVENTS),
                                         )
                                     },
                                     onSessionExpired = { screen = AppScreen.Login() },
@@ -310,17 +325,45 @@ fun App(
                             searchTabContent = {
                                 SearchScreen(
                                     presenter = searchPresenter,
-                                    onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId) },
+                                    onOpenPostDetail = { postId ->
+                                        screen = AppScreen.PostDetail(postId, AppScreen.Home(HomeTab.SEARCH))
+                                    },
+                                    onOpenUserProfile = { userId ->
+                                        screen = AppScreen.UserProfile(userId, AppScreen.Home(HomeTab.SEARCH))
+                                    },
+                                    onOpenEventDetail = { eventId ->
+                                        screen = AppScreen.EventDetail(eventId, AppScreen.Home(HomeTab.SEARCH))
+                                    },
+                                    onReportPost = { postId ->
+                                        screen = AppScreen.Report(
+                                            ReportTargetKind.POST,
+                                            postId,
+                                            AppScreen.Home(HomeTab.SEARCH),
+                                        )
+                                    },
                                     onStartDm = { partnerId ->
                                         screen = AppScreen.DmChat(
                                             partnerUserId = partnerId,
-                                            returnTab = HomeTab.SEARCH,
+                                            returnTo = AppScreen.Home(HomeTab.SEARCH),
                                         )
                                     },
                                     onOpenFilter = { filter -> screen = AppScreen.SearchFilter(filter) },
                                     onOpenNextSchedule = { next ->
-                                        // カレンダー画面(sd11)は S5 担当のため遷移接続は #152
-                                        searchPresenter.showInfoMessage("次の予定「${next.title}」をカレンダーで開く機能は準備中です")
+                                        searchPresenter.openNextSchedule(
+                                            item = next,
+                                            onOpenEventDetail = { eventId ->
+                                                screen = AppScreen.EventDetail(
+                                                    eventId,
+                                                    AppScreen.Home(HomeTab.SEARCH),
+                                                )
+                                            },
+                                            onOpenCalendar = { date, scheduleId ->
+                                                scope.launch {
+                                                    calendarPresenter.openOnDate(date, scheduleId)
+                                                }
+                                                screen = AppScreen.Calendar(returnTo = AppScreen.Home(HomeTab.SEARCH))
+                                            },
+                                        )
                                     },
                                     onSessionExpired = { screen = AppScreen.Login() },
                                 )
@@ -330,7 +373,10 @@ fun App(
                                     presenter = dmListPresenter,
                                     refreshSignal = dmRefreshSignal,
                                     onOpenRoom = { roomId ->
-                                        screen = AppScreen.DmChat(roomId = roomId, returnTab = HomeTab.DM)
+                                        screen = AppScreen.DmChat(
+                                            roomId = roomId,
+                                            returnTo = AppScreen.Home(HomeTab.DM),
+                                        )
                                     },
                                     onUnreadDmChanged = onUnreadDmChanged,
                                     onSessionExpired = { screen = AppScreen.Login() },
@@ -405,18 +451,36 @@ fun App(
                         val presenter = remember(current.eventId) {
                             EventDetailPresenter(current.eventId, eventApi, tokenStorage)
                         }
-                        val backToHome = {
+                        val backFromDetail: () -> Unit = {
                             eventListRefreshSignal++
-                            screen = AppScreen.Home(current.returnTab)
-                            if (current.returnTab == HomeTab.MAP) {
+                            screen = current.returnTo
+                            if (current.returnTo == AppScreen.Home(HomeTab.MAP)) {
                                 scope.launch { campusMapPresenter.refreshCurrentSchedules() }
+                            } else if (current.returnTo is AppScreen.Calendar) {
+                                scope.launch { calendarPresenter.refresh() }
+                            } else if (
+                                current.returnTo == AppScreen.Home(HomeTab.SEARCH) &&
+                                !searchPresenter.state.value.isShowingResults
+                            ) {
+                                scope.launch { searchPresenter.loadDiscover() }
                             }
                         }
                         EventDetailScreen(
                             presenter = presenter,
-                            onBack = backToHome,
-                            onOpenEditor = { id -> screen = AppScreen.EventEditor(id, current.returnTab) },
-                            onDeleted = backToHome,
+                            onBack = backFromDetail,
+                            onOpenEditor = { id -> screen = AppScreen.EventEditor(id, current) },
+                            onReportEvent = { id ->
+                                screen = AppScreen.Report(ReportTargetKind.EVENT, id, current)
+                            },
+                            onReportQuestion = { questionId ->
+                                screen = AppScreen.Report(ReportTargetKind.QUESTION, questionId, current)
+                            },
+                            onDeleted = {
+                                if (current.returnTo !is AppScreen.Calendar) {
+                                    scope.launch { calendarPresenter.refresh() }
+                                }
+                                backFromDetail()
+                            },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
@@ -431,23 +495,49 @@ fun App(
                                 mediaPicker = mediaPicker,
                             )
                         }
-                        // sd09-65: 前の画面へ戻る(編集は詳細へ、新規は一覧へ)
+                        // sd09-65: 前の画面へ戻る
                         val back = {
-                            screen = if (current.eventId != null) {
-                                AppScreen.EventDetail(current.eventId, current.returnTab)
-                            } else {
-                                AppScreen.Home(current.returnTab)
-                            }
+                            screen = current.returnTo
                         }
                         EventEditorScreen(
                             presenter = presenter,
                             onBack = back,
                             onSaved = {
                                 eventListRefreshSignal++
-                                if (current.returnTab == HomeTab.MAP) {
+                                val dest = current.returnTo
+                                if (dest == AppScreen.Home(HomeTab.MAP)) {
                                     scope.launch { campusMapPresenter.refreshCurrentSchedules() }
+                                } else if (
+                                    dest is AppScreen.Calendar ||
+                                    (dest as? AppScreen.EventDetail)?.returnTo is AppScreen.Calendar
+                                ) {
+                                    scope.launch { calendarPresenter.refresh() }
                                 }
                                 back()
+                            },
+                            onSessionExpired = { screen = AppScreen.Login() },
+                        )
+                    }
+                    is AppScreen.Calendar -> {
+                        CalendarScreen(
+                            presenter = calendarPresenter,
+                            onBack = { screen = current.returnTo },
+                            onAddSchedule = { initialDate ->
+                                screen = AppScreen.ScheduleEditor(
+                                    scheduleId = null,
+                                    initialDate = initialDate,
+                                    returnTo = current,
+                                )
+                            },
+                            onEditSchedule = { scheduleId ->
+                                screen = AppScreen.ScheduleEditor(
+                                    scheduleId = scheduleId,
+                                    initialDate = calendarPresenter.state.value.selectedDate.toIsoDate(),
+                                    returnTo = current,
+                                )
+                            },
+                            onOpenEventDetail = { eventId ->
+                                screen = AppScreen.EventDetail(eventId, current)
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
@@ -514,7 +604,17 @@ fun App(
                             presenter = presenter,
                             onBack = {
                                 dmRefreshSignal++
-                                screen = AppScreen.Home(current.returnTab)
+                                screen = current.returnTo
+                            },
+                            onReportMessage = { messageId ->
+                                val returnScreen = current.copy(
+                                    roomId = presenter.state.value.roomId ?: current.roomId,
+                                )
+                                screen = AppScreen.Report(
+                                    ReportTargetKind.DIRECT_MESSAGE,
+                                    messageId,
+                                    returnScreen,
+                                )
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
@@ -530,16 +630,25 @@ fun App(
                         }
                         ScheduleEditorScreen(
                             presenter = presenter,
-                            onClose = { screen = AppScreen.Home(HomeTab.CALENDAR) },
+                            onClose = { screen = current.returnTo },
                             onSavedOrDeleted = {
-                                screen = AppScreen.Home(HomeTab.CALENDAR)
+                                screen = current.returnTo
                                 scope.launch { calendarPresenter.refresh() }
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
-                    AppScreen.Profile -> {
-                        val presenter = remember { ProfilePresenter(socialApi, postApi, tokenStorage) }
+                    is AppScreen.Profile -> {
+                        val presenter = remember(current) {
+                            ProfilePresenter(
+                                socialApi = socialApi,
+                                postApi = postApi,
+                                eventApi = eventApi,
+                                tokenStorage = tokenStorage,
+                                initialTab = current.initialTab,
+                            )
+                        }
+                        val profileReturnTarget = { AppScreen.Profile(presenter.state.value.selectedTab) }
                         ProfileScreen(
                             presenter = presenter,
                             refreshSignal = 0,
@@ -547,11 +656,30 @@ fun App(
                             onOpenSettings = { screen = AppScreen.Settings },
                             onOpenProfileEdit = { screen = AppScreen.ProfileEdit },
                             onOpenFollowList = { userId, tab ->
-                                screen = AppScreen.FollowList(userId, tab, AppScreen.Profile)
+                                screen = AppScreen.FollowList(userId, tab, profileReturnTarget())
                             },
-                            onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId, AppScreen.Profile) },
+                            onOpenPostDetail = { postId ->
+                                screen = AppScreen.PostDetail(postId, profileReturnTarget())
+                            },
                             onOpenUserProfile = { userId ->
-                                screen = AppScreen.UserProfile(userId, AppScreen.Profile)
+                                screen = AppScreen.UserProfile(userId, profileReturnTarget())
+                            },
+                            onOpenEventDetail = { eventId ->
+                                screen = AppScreen.EventDetail(eventId, AppScreen.Profile(ProfileTab.EVENTS))
+                            },
+                            onEditEvent = { eventId ->
+                                screen = AppScreen.EventEditor(eventId, AppScreen.Profile(ProfileTab.EVENTS))
+                            },
+                            onReportEvent = { eventId ->
+                                screen = AppScreen.Report(
+                                    ReportTargetKind.EVENT,
+                                    eventId,
+                                    AppScreen.Profile(ProfileTab.EVENTS),
+                                )
+                            },
+                            onEventDeleted = {
+                                eventListRefreshSignal++
+                                scope.launch { calendarPresenter.refresh() }
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
@@ -560,9 +688,9 @@ fun App(
                         val presenter = remember { ProfileEditPresenter(socialApi, tokenStorage, mediaPicker) }
                         ProfileEditScreen(
                             presenter = presenter,
-                            onBack = { screen = AppScreen.Profile },
+                            onBack = { screen = AppScreen.Profile() },
                             // sd20-27: 保存したらプロフィール画面へ
-                            onSaved = { screen = AppScreen.Profile },
+                            onSaved = { screen = AppScreen.Profile() },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
@@ -579,20 +707,69 @@ fun App(
                     }
                     is AppScreen.UserProfile -> {
                         val presenter = remember(current) {
-                            UserProfilePresenter(current.userId, socialApi, postApi, tokenStorage)
+                            UserProfilePresenter(
+                                targetUserId = current.userId,
+                                socialApi = socialApi,
+                                postApi = postApi,
+                                eventApi = eventApi,
+                                tokenStorage = tokenStorage,
+                                initialTab = current.initialTab,
+                            )
+                        }
+                        val userProfileReturnTarget = {
+                            current.copy(initialTab = presenter.state.value.selectedTab)
                         }
                         UserProfileScreen(
                             presenter = presenter,
                             onBack = { screen = current.returnTo },
                             onOpenFollowList = { userId, tab ->
-                                screen = AppScreen.FollowList(userId, tab, current)
+                                screen = AppScreen.FollowList(userId, tab, userProfileReturnTarget())
                             },
-                            onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId, current) },
+                            onOpenPostDetail = { postId ->
+                                screen = AppScreen.PostDetail(postId, userProfileReturnTarget())
+                            },
+                            onOpenEventDetail = { eventId ->
+                                screen = AppScreen.EventDetail(
+                                    eventId,
+                                    current.copy(initialTab = UserProfileTab.EVENTS),
+                                )
+                            },
+                            onEditEvent = { eventId ->
+                                screen = AppScreen.EventEditor(
+                                    eventId,
+                                    current.copy(initialTab = UserProfileTab.EVENTS),
+                                )
+                            },
+                            onOpenDm = { userId ->
+                                screen = AppScreen.DmChat(
+                                    partnerUserId = userId,
+                                    returnTo = userProfileReturnTarget(),
+                                )
+                            },
                             onOpenReportUser = { userId ->
-                                screen = AppScreen.Report(ReportTargetKind.USER, userId, current)
+                                screen = AppScreen.Report(
+                                    ReportTargetKind.USER,
+                                    userId,
+                                    userProfileReturnTarget(),
+                                )
                             },
                             onOpenReportPost = { postId ->
-                                screen = AppScreen.Report(ReportTargetKind.POST, postId, current)
+                                screen = AppScreen.Report(
+                                    ReportTargetKind.POST,
+                                    postId,
+                                    userProfileReturnTarget(),
+                                )
+                            },
+                            onOpenReportEvent = { eventId ->
+                                screen = AppScreen.Report(
+                                    ReportTargetKind.EVENT,
+                                    eventId,
+                                    current.copy(initialTab = UserProfileTab.EVENTS),
+                                )
+                            },
+                            onEventDeleted = {
+                                eventListRefreshSignal++
+                                scope.launch { calendarPresenter.refresh() }
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
@@ -607,6 +784,9 @@ fun App(
                             },
                             onOpenUserProfile = { userId ->
                                 screen = AppScreen.UserProfile(userId, AppScreen.Notifications)
+                            },
+                            onOpenEventDetail = { eventId ->
+                                screen = AppScreen.EventDetail(eventId, AppScreen.Notifications)
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )

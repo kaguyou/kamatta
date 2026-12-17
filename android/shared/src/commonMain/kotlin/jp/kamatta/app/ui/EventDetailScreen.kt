@@ -50,6 +50,8 @@ fun EventDetailScreen(
     presenter: EventDetailPresenter,
     onBack: () -> Unit,
     onOpenEditor: (Long) -> Unit,
+    onReportEvent: (Long) -> Unit,
+    onReportQuestion: (Long) -> Unit,
     onDeleted: () -> Unit,
     onSessionExpired: () -> Unit,
 ) {
@@ -60,7 +62,6 @@ fun EventDetailScreen(
     var showCancelEventDialog by remember { mutableStateOf(false) }
     var confirmDeleteEvent by remember { mutableStateOf(false) }
     var deleteQuestionId by remember { mutableStateOf<Long?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(presenter) { presenter.load() }
     LaunchedEffect(ui.sessionExpired) { if (ui.sessionExpired) onSessionExpired() }
@@ -173,10 +174,10 @@ fun EventDetailScreen(
                                         confirmDeleteEvent = true
                                     })
                                 } else {
-                                    // sd08-22・141〜142: 通報(sd06 通報画面は #152)
+                                    // sd08-22・141〜142: 通報画面(sd06)へ遷移する
                                     DropdownMenuItem(text = { Text("このイベントを通報") }, onClick = {
                                         menuOpen = false
-                                        notice = "通報画面はまだありません"
+                                        presenter.reportEvent(onReportEvent)
                                     })
                                 }
                             }
@@ -211,7 +212,6 @@ fun EventDetailScreen(
             else -> EventDetailBody(
                 ui = ui,
                 ev = ev,
-                notice = notice,
                 presenter = presenter,
                 onJoin = { scope.launch { presenter.join() } },
                 onCancelParticipation = { confirmCancelParticipation = true },
@@ -219,11 +219,8 @@ fun EventDetailScreen(
                 onPostQuestion = { scope.launch { presenter.postQuestion() } },
                 onPostReply = { qid -> scope.launch { presenter.postReply(qid) } },
                 onDeleteQuestion = { qid -> deleteQuestionId = qid },
-                onReport = { notice = "通報画面はまだありません" },
-                onDismissMessages = {
-                    notice = null
-                    presenter.dismissMessages()
-                },
+                onReportQuestion = { qid -> presenter.reportQuestion(qid, onReportQuestion) },
+                onDismissMessages = { presenter.dismissMessages() },
             )
         }
     }
@@ -233,7 +230,6 @@ fun EventDetailScreen(
 private fun EventDetailBody(
     ui: EventDetailUiState,
     ev: EventDetailDto,
-    notice: String?,
     presenter: EventDetailPresenter,
     onJoin: () -> Unit,
     onCancelParticipation: () -> Unit,
@@ -241,14 +237,14 @@ private fun EventDetailBody(
     onPostQuestion: () -> Unit,
     onPostReply: (Long) -> Unit,
     onDeleteQuestion: (Long) -> Unit,
-    onReport: () -> Unit,
+    onReportQuestion: (Long) -> Unit,
     onDismissMessages: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val message = ui.errorMessage ?: ui.validationError ?: ui.infoMessage ?: notice
+        val message = ui.errorMessage ?: ui.validationError ?: ui.infoMessage
         if (message != null) {
             val isError = ui.errorMessage != null || ui.validationError != null
             Surface(
@@ -376,7 +372,7 @@ private fun EventDetailBody(
                 presenter = presenter,
                 onPostReply = onPostReply,
                 onDeleteQuestion = onDeleteQuestion,
-                onReport = onReport,
+                onReportQuestion = onReportQuestion,
             )
         }
     }
@@ -389,7 +385,7 @@ private fun QuestionBlock(
     presenter: EventDetailPresenter,
     onPostReply: (Long) -> Unit,
     onDeleteQuestion: (Long) -> Unit,
-    onReport: () -> Unit,
+    onReportQuestion: (Long) -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -403,8 +399,9 @@ private fun QuestionBlock(
                 body = q.body,
                 isOrganizer = false,
                 canDelete = q.canDelete,
+                canReport = !q.isMine,
                 onDelete = { onDeleteQuestion(q.questionId) },
-                onReport = onReport,
+                onReport = { onReportQuestion(q.questionId) },
             )
             // sd08-24・126〜127: 回答が 4 件以上なら最初と最新の 1 件だけ出してたたむ
             val expanded = q.questionId in ui.expandedQuestionIds
@@ -422,8 +419,9 @@ private fun QuestionBlock(
                         body = r.body,
                         isOrganizer = r.isOrganizer,
                         canDelete = r.canDelete,
+                        canReport = !r.isMine,
                         onDelete = { onDeleteQuestion(r.questionId) },
-                        onReport = onReport,
+                        onReport = { onReportQuestion(r.questionId) },
                     )
                 }
                 if (!expanded && replies.size >= 4 && index == 0) {
@@ -453,6 +451,7 @@ private fun MessageLine(
     body: String,
     isOrganizer: Boolean,
     canDelete: Boolean,
+    canReport: Boolean,
     onDelete: () -> Unit,
     onReport: () -> Unit,
 ) {
@@ -470,20 +469,24 @@ private fun MessageLine(
                 color = KamattaColors.TextSecondary,
                 modifier = Modifier.weight(1f),
             )
-            // sd08-128・139: 質問・回答の … から削除・通報
-            Box {
-                TextButton(onClick = { menuOpen = true }) { Text("…", color = KamattaColors.TextSecondary) }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (canDelete) {
-                        DropdownMenuItem(text = { Text("削除", color = KamattaColors.Error) }, onClick = {
-                            menuOpen = false
-                            onDelete()
-                        })
+            // sd08-128・139: 質問・回答の … から削除・通報(自分の投稿には通報を出さない)
+            if (canDelete || canReport) {
+                Box {
+                    TextButton(onClick = { menuOpen = true }) { Text("…", color = KamattaColors.TextSecondary) }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (canDelete) {
+                            DropdownMenuItem(text = { Text("削除", color = KamattaColors.Error) }, onClick = {
+                                menuOpen = false
+                                onDelete()
+                            })
+                        }
+                        if (canReport) {
+                            DropdownMenuItem(text = { Text("通報") }, onClick = {
+                                menuOpen = false
+                                onReport()
+                            })
+                        }
                     }
-                    DropdownMenuItem(text = { Text("通報") }, onClick = {
-                        menuOpen = false
-                        onReport()
-                    })
                 }
             }
         }

@@ -67,8 +67,19 @@ class NotificationsPresenter(
         load()
     }
 
-    fun showEventNotReadyNotice() {
-        _state.update { it.copy(infoMessage = "イベント詳細画面はイベント機能実装後に開けます") }
+    /** sd16-11〜16: 通知を押したときの行き先コールバックを呼ぶ。 */
+    fun openNotification(
+        item: NotificationItem,
+        onOpenPostDetail: (Long) -> Unit,
+        onOpenUserProfile: (Long) -> Unit,
+        onOpenEventDetail: (Long) -> Unit,
+    ) {
+        when (val dest = notificationDestination(item)) {
+            is NotificationDestination.PostDetail -> onOpenPostDetail(dest.postId)
+            is NotificationDestination.UserProfile -> onOpenUserProfile(dest.userId)
+            is NotificationDestination.EventDetail -> onOpenEventDetail(dest.eventId)
+            NotificationDestination.None -> Unit
+        }
     }
 
     private fun expireSession() {

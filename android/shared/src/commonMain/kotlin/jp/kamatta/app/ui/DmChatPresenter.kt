@@ -292,6 +292,13 @@ class DmChatPresenter(
         )
     }
 
+    /** product-specs/通報.md: 相手のメッセージのメニューから通報画面(sd06)へ移る。 */
+    fun reportMessage(message: DmMessageItem, onReportMessage: (Long) -> Unit) {
+        if (!message.isMine) {
+            onReportMessage(message.messageId)
+        }
+    }
+
     private fun handleFailure(err: Throwable) {
         if (err is ApiException && err.statusCode == 401) {
             expireSession()
