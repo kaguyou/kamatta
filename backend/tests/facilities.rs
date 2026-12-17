@@ -50,8 +50,7 @@ use kamatta_backend::domain::permission_request::{
 };
 use kamatta_backend::domain::profile::{ProfileRepo, ProfileSummary};
 use kamatta_backend::domain::user::{
-    NewUser, SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserId,
-    UserRecord, UserRepo,
+    NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
 };
 use kamatta_backend::domain::user_operation_log::{
     UserOperation, UserOperationLogEntry, UserOperationLogRepo,
@@ -137,8 +136,8 @@ impl UserRepo for MemRepos {
     async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
         Ok(vec![])
     }
-    async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
-        Ok(UnsuspendOutcome::NotFound)
+    async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<bool> {
+        Ok(false)
     }
 }
 
@@ -185,6 +184,17 @@ impl NotificationTypeSettingRepo for MemRepos {
 
 #[async_trait]
 impl AccountLifecycleRepo for MemRepos {
+    async fn create_user_with_profile(
+        &self,
+        new_user: &NewUser,
+        display_name: &str,
+        department_id: Option<DepartmentId>,
+    ) -> DomainResult<UserId> {
+        let user_id = UserRepo::insert(self, new_user).await?;
+        ProfileRepo::create(self, user_id, display_name, department_id).await?;
+        Ok(user_id)
+    }
+
     async fn soft_delete_user_data(
         &self,
         _user_id: UserId,
@@ -783,7 +793,6 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             google_accounts: repos.clone(),
             users: repos.clone(),
             departments: repos.clone(),
-            profiles: repos.clone(),
             account_lifecycle: repos.clone(),
             auto_login_tokens: repos.clone(),
             user_operation_logs: repos.clone(),
