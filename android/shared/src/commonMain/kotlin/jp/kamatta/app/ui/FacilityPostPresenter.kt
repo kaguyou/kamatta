@@ -7,6 +7,7 @@ import jp.kamatta.app.data.FacilityApi
 import jp.kamatta.app.data.FacilityDto
 import jp.kamatta.app.data.USE_PLAN_COMMENT_MAX_LENGTH
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.todayJst
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +28,7 @@ data class FacilityPostUiState(
     val selectedFloor: Int? = null,
     val facilities: List<FacilityDto> = emptyList(),
     val selectedFacilityId: Long? = null,
-    val dateText: String = "2026-12-17",
+    val dateText: String = "",
     val startTimeText: String = "11:00",
     val endTimeText: String = "13:00",
     val comment: String = "",
@@ -43,10 +44,13 @@ class FacilityPostPresenter(
     private val initialOutdoor: Boolean = false,
     private val initialBuildingId: Long? = null,
     private val initialFloorNumber: Int? = null,
+    /** 日付の初期値(日本時間の今日)。テストでは固定の日付を渡す。 */
+    private val today: String = todayJst(),
 ) {
     private val _state = MutableStateFlow(
         FacilityPostUiState(
             placeMode = if (initialOutdoor) PlaceMode.OUTDOOR else PlaceMode.INDOOR,
+            dateText = today,
         ),
     )
     val state: StateFlow<FacilityPostUiState> = _state.asStateFlow()

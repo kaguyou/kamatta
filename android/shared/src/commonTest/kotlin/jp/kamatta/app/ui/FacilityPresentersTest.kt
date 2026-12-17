@@ -223,6 +223,7 @@ class FacilityPresentersTest {
             tokenStorage = FakeFacilityTokenStorage(),
             initialBuildingId = 1L,
             initialFloorNumber = 3,
+            today = "2026-12-17",
         )
 
         presenter.loadInitial()
