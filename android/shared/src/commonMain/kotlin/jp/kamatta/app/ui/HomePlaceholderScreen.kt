@@ -1,8 +1,9 @@
 package jp.kamatta.app.ui
 
-// ログイン後の仮ホーム画面(sd03・sd07・sd13・sd15・sd17 は後続スライスで埋める)。設定(sd23)への入口を持つ。
+// ホーム画面(下部タブのタイムラインタブに sd03 タイムライン画面を組み込み、DM タブに未読目印を表示する)。
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -23,9 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import jp.kamatta.app.data.PostFilter
 
 /** 下部タブ一覧(docs/references/android-layout/.../menu/menu_bottom_nav.xml に一致)。 */
 enum class HomeTab(val label: String, val shortMark: String) {
@@ -38,9 +43,16 @@ enum class HomeTab(val label: String, val shortMark: String) {
 
 @Composable
 fun HomePlaceholderScreen(
+    timelinePresenter: TimelinePresenter,
+    timelineRefreshSignal: Int,
     onOpenSettings: () -> Unit,
+    onOpenFilter: (TimelineTab, PostFilter) -> Unit,
+    onOpenComposer: () -> Unit,
+    onOpenPostDetail: (Long) -> Unit,
+    onSessionExpired: () -> Unit,
 ) {
     var selectedTab by remember { mutableStateOf(HomeTab.TIMELINE) }
+    var hasUnreadDm by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = KamattaColors.Background,
@@ -78,11 +90,23 @@ fun HomePlaceholderScreen(
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
                         icon = {
-                            Text(
-                                text = tab.shortMark,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                            )
+                            Box {
+                                Text(
+                                    text = tab.shortMark,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                )
+                                // sd03-9: 未読のダイレクトメッセージがある場合は DM タブに目印を付ける
+                                if (tab == HomeTab.DM && hasUnreadDm) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(KamattaColors.Error)
+                                            .align(Alignment.TopEnd),
+                                    )
+                                }
+                            }
                         },
                         label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) },
                     )
@@ -90,26 +114,39 @@ fun HomePlaceholderScreen(
             }
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = "${selectedTab.label}（準備中）",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = KamattaColors.TextPrimary,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "右上の「設定」から通知設定・ログアウト・アカウント削除を開けます。",
-                fontSize = 13.sp,
-                color = KamattaColors.TextSecondary,
-            )
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            if (selectedTab == HomeTab.TIMELINE) {
+                TimelineScreen(
+                    presenter = timelinePresenter,
+                    refreshSignal = timelineRefreshSignal,
+                    onOpenFilter = onOpenFilter,
+                    onOpenComposer = onOpenComposer,
+                    onOpenPostDetail = onOpenPostDetail,
+                    onUnreadDmChanged = { hasUnreadDm = it },
+                    onSessionExpired = onSessionExpired,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "${selectedTab.label}（準備中）",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = KamattaColors.TextPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "右上の「設定」から通知設定・ログアウト・アカウント削除を開けます。",
+                        fontSize = 13.sp,
+                        color = KamattaColors.TextSecondary,
+                    )
+                }
+            }
         }
     }
 }

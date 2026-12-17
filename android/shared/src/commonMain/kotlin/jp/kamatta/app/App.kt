@@ -8,37 +8,54 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import jp.kamatta.app.data.HttpAccountApi
+import jp.kamatta.app.data.HttpPostApi
+import jp.kamatta.app.data.PostFilter
 import jp.kamatta.app.platform.PlatformContext
 import jp.kamatta.app.platform.createGoogleSignInProvider
+import jp.kamatta.app.platform.createMediaPicker
 import jp.kamatta.app.platform.createTokenStorage
+import jp.kamatta.app.ui.FilterPresenter
+import jp.kamatta.app.ui.FilterScreen
 import jp.kamatta.app.ui.HomePlaceholderScreen
 import jp.kamatta.app.ui.KamattaTheme
 import jp.kamatta.app.ui.LoginPresenter
 import jp.kamatta.app.ui.LoginScreen
+import jp.kamatta.app.ui.PostComposerPresenter
+import jp.kamatta.app.ui.PostComposerScreen
+import jp.kamatta.app.ui.PostDetailPresenter
+import jp.kamatta.app.ui.PostDetailScreen
 import jp.kamatta.app.ui.RegisterPresenter
 import jp.kamatta.app.ui.RegisterScreen
 import jp.kamatta.app.ui.SessionPresenter
 import jp.kamatta.app.ui.SessionStartResult
 import jp.kamatta.app.ui.SettingsPresenter
 import jp.kamatta.app.ui.SettingsScreen
+import jp.kamatta.app.ui.TimelinePresenter
+import jp.kamatta.app.ui.TimelineTab
+import kotlinx.coroutines.launch
 
 private sealed interface AppScreen {
     data object CheckingSession : AppScreen
     data class Login(val initialMessage: String? = null) : AppScreen
     data object Register : AppScreen
     data object Home : AppScreen
+    data object PostComposer : AppScreen
+    data class PostDetail(val postId: Long) : AppScreen
+    data class Filter(val tab: TimelineTab, val initialFilter: PostFilter) : AppScreen
     data object Settings : AppScreen
 }
 
 /**
  * Android / iOS で共有するアプリの起点。
- * 起動時に GET /auth/session を確認し、ログイン済みなら仮ホーム、未ログイン/停止中なら sd01 ログイン画面へ進む。
+ * 起動時に GET /auth/session を確認し、ログイン済みならホーム(タイムライン)、未ログイン/停止中なら sd01 ログイン画面へ進む。
  */
 @Composable
 fun App(
@@ -46,13 +63,18 @@ fun App(
     platformContext: PlatformContext,
     isDebug: Boolean = false,
 ) {
-    val api = remember(apiBaseUrl) { HttpAccountApi(apiBaseUrl) }
+    val accountApi = remember(apiBaseUrl) { HttpAccountApi(apiBaseUrl) }
+    val postApi = remember(apiBaseUrl) { HttpPostApi(apiBaseUrl) }
     val tokenStorage = remember(platformContext) { createTokenStorage(platformContext) }
     val googleSignIn = remember(platformContext) { createGoogleSignInProvider(platformContext) }
+    val mediaPicker = remember(platformContext) { createMediaPicker(platformContext) }
+    val timelinePresenter = remember(postApi, tokenStorage) { TimelinePresenter(postApi, tokenStorage) }
+    var timelineRefreshSignal by remember { mutableIntStateOf(0) }
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.CheckingSession) }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(api, tokenStorage) {
-        val presenter = SessionPresenter(api, tokenStorage)
+    LaunchedEffect(accountApi, tokenStorage) {
+        val presenter = SessionPresenter(accountApi, tokenStorage)
         screen = when (val result = presenter.checkInitialSession()) {
             is SessionStartResult.LoggedIn -> AppScreen.Home
             is SessionStartResult.RequireLogin -> AppScreen.Login(result.initialMessage)
@@ -69,34 +91,91 @@ fun App(
                 }
                 is AppScreen.Login -> {
                     val presenter = remember(current) {
-                        LoginPresenter(api, tokenStorage, googleSignIn, current.initialMessage)
+                        LoginPresenter(accountApi, tokenStorage, googleSignIn, current.initialMessage)
                     }
                     LoginScreen(
                         presenter = presenter,
                         isDebug = isDebug,
-                        onLoginSuccess = { screen = AppScreen.Home },
+                        onLoginSuccess = {
+                            timelineRefreshSignal++
+                            screen = AppScreen.Home
+                        },
                         onNavigateToRegister = { screen = AppScreen.Register },
                     )
                 }
                 AppScreen.Register -> {
                     val presenter = remember {
-                        RegisterPresenter(api, tokenStorage, googleSignIn)
+                        RegisterPresenter(accountApi, tokenStorage, googleSignIn)
                     }
                     RegisterScreen(
                         presenter = presenter,
                         isDebug = isDebug,
-                        onRegisterSuccess = { screen = AppScreen.Home },
+                        onRegisterSuccess = {
+                            timelineRefreshSignal++
+                            screen = AppScreen.Home
+                        },
                         onBackToLogin = { screen = AppScreen.Login() },
                     )
                 }
                 AppScreen.Home -> {
                     HomePlaceholderScreen(
+                        timelinePresenter = timelinePresenter,
+                        timelineRefreshSignal = timelineRefreshSignal,
                         onOpenSettings = { screen = AppScreen.Settings },
+                        onOpenFilter = { tab, filter -> screen = AppScreen.Filter(tab, filter) },
+                        onOpenComposer = { screen = AppScreen.PostComposer },
+                        onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId) },
+                        onSessionExpired = { screen = AppScreen.Login() },
+                    )
+                }
+                AppScreen.PostComposer -> {
+                    val presenter = remember {
+                        PostComposerPresenter(postApi, tokenStorage, mediaPicker)
+                    }
+                    PostComposerScreen(
+                        presenter = presenter,
+                        onClose = { screen = AppScreen.Home },
+                        onPublished = {
+                            timelineRefreshSignal++
+                            screen = AppScreen.Home
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
+                    )
+                }
+                is AppScreen.PostDetail -> {
+                    val presenter = remember(current.postId) {
+                        PostDetailPresenter(current.postId, postApi, tokenStorage)
+                    }
+                    PostDetailScreen(
+                        presenter = presenter,
+                        onBack = {
+                            timelineRefreshSignal++
+                            screen = AppScreen.Home
+                        },
+                        onPostDeleted = {
+                            timelineRefreshSignal++
+                            screen = AppScreen.Home
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
+                    )
+                }
+                is AppScreen.Filter -> {
+                    val presenter = remember(current) {
+                        FilterPresenter(postApi, tokenStorage, current.tab, current.initialFilter)
+                    }
+                    FilterScreen(
+                        presenter = presenter,
+                        onClose = { screen = AppScreen.Home },
+                        onApply = { filter ->
+                            screen = AppScreen.Home
+                            scope.launch { timelinePresenter.applyFilter(filter) }
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
                     )
                 }
                 AppScreen.Settings -> {
                     val presenter = remember {
-                        SettingsPresenter(api, tokenStorage)
+                        SettingsPresenter(accountApi, tokenStorage)
                     }
                     SettingsScreen(
                         presenter = presenter,
