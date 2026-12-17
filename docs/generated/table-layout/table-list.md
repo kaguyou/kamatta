@@ -1,13 +1,13 @@
 <!-- 自動生成。手で編集しない。元は docs/design-docs/er-diagram.md。再生成: make gen-docs -->
 # テーブル一覧
 
-テーブル 44、列 249。名前を押すと、[テーブルレイアウト](table-layout.md)の詳細に移る。
+テーブル 44、列 250。名前を押すと、[テーブルレイアウト](table-layout.md)の詳細に移る。
 
 ## アカウント・管理
 
 | No. | テーブル名 | 物理名 | 列数 | 主キー | 説明 |
 |---:|---|---|---:|---|---|
-| 1 | [Googleアカウント](table-layout.md#google_accounts) | `google_accounts` | 5 | GoogleアカウントID | ログインに使う大学のGoogleアカウント。利用停止の状態もここに持つ |
+| 1 | [Googleアカウント](table-layout.md#google_accounts) | `google_accounts` | 6 | GoogleアカウントID | ログインに使う大学のGoogleアカウント。利用停止の状態もここに持つ |
 | 2 | [ユーザー](table-layout.md#users) | `users` | 9 | ユーザーID | アプリの利用者(学生・教職員)。退会後の再登録は世代番号で区別する |
 | 3 | [プロフィール](table-layout.md#profiles) | `profiles` | 9 | ユーザーID | ユーザーの表示名・学科・自己紹介などの公開情報 |
 | 4 | [所属学科](table-layout.md#departments) | `departments` | 3 | 学科ID | カレッジと学科の一覧 |

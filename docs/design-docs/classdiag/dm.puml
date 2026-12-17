@@ -11,22 +11,23 @@ hide <<entity>> members
 left to right direction
 
 package "アカウント" {
+  ' ID トークンから分かるのは Google識別子(sub)。シーケンス図では「GoogleアカウントID」と書いている(ADR-0087)
   class "GoogleアカウントDM" as D01 {
-    + Googleアカウントを取得する(GoogleアカウントID : String)
+    + Googleアカウントを取得する(Google識別子 : String)
     - SELECT文を実行する()
-    + Googleアカウントを登録する(GoogleアカウントID : String, メールアドレス : String)
+    + Googleアカウントを登録する(Google識別子 : String, メールアドレス : String)
     - INSERT文を実行する()
   }
   ' ユーザーの利用状態・停止(停止理由・停止日時)は Googleアカウント の表に持つ(ADR-0050)。メソッドはシーケンス図のままにし、ユーザーDM が読み書きする
   class "ユーザーDM" as D02 {
     + ユーザーの利用状態を取得する(ユーザーID : int)
     - SELECT文を実行する()
-    + 最新の世代のアカウントを取得する(GoogleアカウントID : String)
-    + アカウントを登録する(GoogleアカウントID : String, 世代番号 : int, 区分 : int, 学籍番号 : String)
+    + 最新の世代のアカウントを取得する(GoogleアカウントID : int)
+    + アカウントを登録する(GoogleアカウントID : int, 世代番号 : int, 区分 : int, 学籍番号 : String)
     - INSERT文を実行する()
     + アカウントを元に戻す(削除日時 : Date)
     - UPDATE文を実行する()
-    + 新しい世代のアカウントを登録する(GoogleアカウントID : String, 世代番号 : int, 学籍番号 : String)
+    + 新しい世代のアカウントを登録する(GoogleアカウントID : int, 世代番号 : int, 学籍番号 : String)
     + ユーザーを取得する(ユーザーID : int)
     + 通知のオン・オフを更新する()
     + アカウントを論理削除する()
@@ -421,10 +422,10 @@ package "管理" {
     + イベントの通報の有無を取得する()
   }
   class "管理者DM" as D29 {
-    + 管理者を取得する(GoogleアカウントID : String)
+    + 管理者を取得する(GoogleアカウントID : int)
     - SELECT文を実行する()
     + 追加済みでまだ紐づいていない管理者を取得する(メールアドレス : String)
-    + Googleアカウントを紐づける(管理者ID : int, GoogleアカウントID : String)
+    + Googleアカウントを紐づける(管理者ID : int, GoogleアカウントID : int)
     - UPDATE文を実行する()
     + 登録済みのメールアドレスか確認する(メールアドレス : String)
     + 管理者アカウントを登録する(名前 : String, メールアドレス : String)

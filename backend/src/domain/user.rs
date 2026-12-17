@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 
 use crate::domain::error::{DomainError, DomainResult};
-use crate::domain::google_account::UserStatus;
+use crate::domain::google_account::{GoogleAccountId, UserStatus};
 
 /// 削除したアカウントを復元できる日数(sd02・ARCHITECTURE.md §5)。
 pub const ACCOUNT_RESTORE_DAYS: i64 = 30;
@@ -122,7 +122,7 @@ impl UserAccount {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserRecord {
     pub user_id: UserId,
-    pub google_account_id: String,
+    pub google_account_id: GoogleAccountId,
     pub generation: i32,
     pub user_type: UserType,
     pub student_number: Option<String>,
@@ -132,7 +132,7 @@ pub struct UserRecord {
 /// 新規登録する ユーザー の情報(sd02-18・82)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewUser {
-    pub google_account_id: String,
+    pub google_account_id: GoogleAccountId,
     pub generation: i32,
     pub user_type: UserType,
     pub student_number: Option<String>,
@@ -162,7 +162,7 @@ pub trait UserRepo: Send + Sync {
     /// sd01-25・sd02-11: 最新の世代のアカウントを取得する(GoogleアカウントID)。
     async fn find_latest_by_google_account(
         &self,
-        google_account_id: &str,
+        google_account_id: GoogleAccountId,
     ) -> DomainResult<Option<UserAccount>>;
 
     /// sd23-3: ユーザーを取得する(ユーザーID)。
