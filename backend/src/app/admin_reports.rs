@@ -197,12 +197,12 @@ pub async fn suspend_user_from_report(
 
     let now = deps.clock.now();
     // sd26-28〜30: Googleアカウントを利用停止中にする(ADR-0050)
-    if !tx.suspend_google_account(&locked.target_google_account_id, &reason, now).await? {
+    if !tx.suspend_google_account(locked.target_google_account_id, &reason, now).await? {
         return Err(DomainError::Conflict("このアカウントはすでに利用停止中です".into()));
     }
 
     // 停止した人の全世代ユーザーの自動ログイントークンを即時失効させる(管理者トークンは残す)
-    tx.revoke_user_tokens(&locked.target_google_account_id).await?;
+    tx.revoke_user_tokens(locked.target_google_account_id).await?;
 
     // sd26-31〜33: 通報を対応済みにする(対応: アカウント停止)
     let action_detail = "アカウント停止";
@@ -262,6 +262,7 @@ mod tests {
 
     use super::*;
     use crate::domain::admin_browsing::AdminUserState;
+    use crate::domain::google_account::GoogleAccountId;
     use crate::domain::media::{IssuedUploadUrl, MediaKind, StoredObjectInfo};
     use crate::domain::post::{PostId, PostVisibility};
     use crate::domain::report::{
@@ -327,8 +328,8 @@ mod tests {
         locked: Option<LockedReportForAction>,
         suspend_returns: Option<bool>,
         mark_resolved_returns: Option<bool>,
-        suspended_accounts: Vec<(String, String)>,
-        revoked_accounts: Vec<String>,
+        suspended_accounts: Vec<(GoogleAccountId, String)>,
+        revoked_accounts: Vec<GoogleAccountId>,
         resolved_reports: Vec<(ReportId, String)>,
         logs: Vec<(AdminId, AdminOperation, i64, Option<String>)>,
         committed: bool,
@@ -346,7 +347,7 @@ mod tests {
         }
         async fn suspend_google_account(
             &mut self,
-            google_account_id: &str,
+            google_account_id: GoogleAccountId,
             reason: &str,
             _suspended_at: DateTime<Utc>,
         ) -> DomainResult<bool> {
@@ -354,11 +355,14 @@ mod tests {
             if let Some(ret) = s.suspend_returns {
                 return Ok(ret);
             }
-            s.suspended_accounts.push((google_account_id.into(), reason.into()));
+            s.suspended_accounts.push((google_account_id, reason.into()));
             Ok(true)
         }
-        async fn revoke_user_tokens(&mut self, google_account_id: &str) -> DomainResult<u64> {
-            self.0.lock().expect("lock").revoked_accounts.push(google_account_id.into());
+        async fn revoke_user_tokens(
+            &mut self,
+            google_account_id: GoogleAccountId,
+        ) -> DomainResult<u64> {
+            self.0.lock().expect("lock").revoked_accounts.push(google_account_id);
             Ok(2)
         }
         async fn mark_report_resolved(
@@ -545,7 +549,7 @@ mod tests {
                 target_id: 50,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: "sub-5".into(),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Active,
             }),
             ..Default::default()
@@ -575,7 +579,7 @@ mod tests {
                 target_id: 50,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: "sub-5".into(),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Active,
             }),
             ..Default::default()
@@ -600,7 +604,7 @@ mod tests {
                 target_id: 50,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: "sub-5".into(),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Active,
             }),
             ..Default::default()
@@ -653,7 +657,7 @@ mod tests {
                 target_id: 5,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: "sub-5".into(),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Active,
             }),
             ..Default::default()
@@ -685,8 +689,11 @@ mod tests {
 
         let s = store.lock().expect("lock");
         assert!(s.committed);
-        assert_eq!(s.suspended_accounts, vec![("sub-5".into(), "嫌がらせ・誹謗中傷のため".into())]);
-        assert_eq!(s.revoked_accounts, vec!["sub-5".to_string()]);
+        assert_eq!(
+            s.suspended_accounts,
+            vec![(GoogleAccountId(500), "嫌がらせ・誹謗中傷のため".into())]
+        );
+        assert_eq!(s.revoked_accounts, vec![GoogleAccountId(500)]);
         assert_eq!(s.resolved_reports, vec![(ReportId(20), "アカウント停止".into())]);
         assert_eq!(
             s.logs,
@@ -709,7 +716,7 @@ mod tests {
                 target_id: 50,
                 target_is_deleted: false,
                 target_user_id: UserId(5),
-                target_google_account_id: "sub-5".into(),
+                target_google_account_id: GoogleAccountId(500),
                 target_user_status: UserStatus::Suspended,
             }),
             ..Default::default()
@@ -741,7 +748,7 @@ mod tests {
             target_id: 50,
             target_is_deleted,
             target_user_id: UserId(5),
-            target_google_account_id: "sub-5".into(),
+            target_google_account_id: GoogleAccountId(500),
             target_user_status: UserStatus::Active,
         }
     }

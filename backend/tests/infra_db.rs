@@ -2674,7 +2674,7 @@ async fn 実db経由でsd25_sd26の5種別通報と閉じる・投稿削除再�
 
     // Googleアカウント・ユーザー(対象ユーザーは2世代あり、同じGoogleアカウントで管理者でもある: ADR-0050)
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
          VALUES ('sub-rep', 'a024c0001@g.neec.ac.jp', 1),
                 ('sub-bad', 'a024c0002@g.neec.ac.jp', 1),
                 ('sub-adm', 'dev-admin@g.neec.ac.jp', 1)",
@@ -2693,7 +2693,7 @@ async fn 実db経由でsd25_sd26の5種別通報と閉じる・投稿削除再�
 
     let (reporter_id,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-rep', 1, 1, 'a024c0001', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-rep'), 1, 1, 'a024c0001', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2709,7 +2709,7 @@ async fn 実db経由でsd25_sd26の5種別通報と閉じる・投稿削除再�
     // sub-bad: 世代1(削除済み) + 世代2(利用中)
     let (bad_gen1,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
-         VALUES ('sub-bad', 1, 1, 'a024c0002', true, $1, true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-bad'), 1, 1, 'a024c0002', true, $1, true, $1) RETURNING user_id",
     )
     .bind(now - TimeDelta::days(5))
     .fetch_one(&pool)
@@ -2717,7 +2717,7 @@ async fn 実db経由でsd25_sd26の5種別通報と閉じる・投稿削除再�
     .expect("bad gen1");
     let (bad_gen2,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-bad', 2, 1, 'a024c0002', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-bad'), 2, 1, 'a024c0002', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2733,7 +2733,7 @@ async fn 実db経由でsd25_sd26の5種別通報と閉じる・投稿削除再�
     // 管理者(操作する管理者 + sub-bad に紐づく管理者: ユーザー停止でも管理者トークンは残る確認用)
     let (admin_id,): (i64,) = sqlx::query_as(
         "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
-         VALUES ('sub-adm', 'dev-admin@g.neec.ac.jp', '管理者A', 1, $1) RETURNING admin_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-adm'), 'dev-admin@g.neec.ac.jp', '管理者A', 1, $1) RETURNING admin_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2741,7 +2741,7 @@ async fn 実db経由でsd25_sd26の5種別通報と閉じる・投稿削除再�
     .expect("admin");
     let (bad_admin_id,): (i64,) = sqlx::query_as(
         "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
-         VALUES ('sub-bad', 'a024c0002@g.neec.ac.jp', '兼任管理者', 1, $1) RETURNING admin_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-bad'), 'a024c0002@g.neec.ac.jp', '兼任管理者', 1, $1) RETURNING admin_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -3064,7 +3064,7 @@ async fn 実db経由でsd27_sd28_sd36_sd38の管理者検索とタイムライ�
     let now = fixed_time();
 
     sqlx::query(
-        "INSERT INTO google_accounts (google_account_id, google_email, user_status, suspend_reason, suspended_at)
+        "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
          VALUES ('sub-u1', 'a024c0010@g.neec.ac.jp', 1, NULL, NULL),
                 ('sub-u2', 'a024c0020@g.neec.ac.jp', 2, '規約違反', $1),
                 ('sub-u3', 'a024c0030@g.neec.ac.jp', 1, NULL, NULL),
@@ -3085,7 +3085,7 @@ async fn 実db経由でsd27_sd28_sd36_sd38の管理者検索とタイムライ�
 
     let (u1,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-u1', 1, 1, 'a024c0010', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-u1'), 1, 1, 'a024c0010', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -3093,7 +3093,7 @@ async fn 実db経由でsd27_sd28_sd36_sd38の管理者検索とタイムライ�
     .expect("u1");
     let (u2,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('sub-u2', 1, 1, 'a024c0020', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-u2'), 1, 1, 'a024c0020', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -3102,7 +3102,7 @@ async fn 実db経由でsd27_sd28_sd36_sd38の管理者検索とタイムライ�
     // 削除済みユーザー(sd27 検索に出ない)
     let (u3_del,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at, is_deleted, deleted_at)
-         VALUES ('sub-u3', 1, 1, 'a024c0030', true, $1, true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-u3'), 1, 1, 'a024c0030', true, $1, true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -3115,7 +3115,7 @@ async fn 実db経由でsd27_sd28_sd36_sd38の管理者検索とタイムライ�
 
     let (admin_id,): (i64,) = sqlx::query_as(
         "INSERT INTO admins (google_account_id, admin_email, admin_name, admin_status, created_at)
-         VALUES ('sub-a1', 'dev-admin@g.neec.ac.jp', '管理者A', 1, $1) RETURNING admin_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-a1'), 'dev-admin@g.neec.ac.jp', '管理者A', 1, $1) RETURNING admin_id",
     )
     .bind(now)
     .fetch_one(&pool)
