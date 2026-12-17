@@ -22,7 +22,7 @@ use kamatta_backend::domain::calendar::{
 };
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::{DomainError, DomainResult};
-use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo};
+use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountId, GoogleAccountRepo};
 use kamatta_backend::domain::user::{
     NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
 };
@@ -65,14 +65,17 @@ struct MemRepos(Arc<Mutex<Store>>);
 
 #[async_trait]
 impl GoogleAccountRepo for MemRepos {
-    async fn find_by_id(&self, _id: &str) -> DomainResult<Option<GoogleAccount>> {
+    async fn find_by_id(&self, _id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
         Ok(None)
     }
-    async fn insert(&self, _id: &str, _email: &str) -> DomainResult<()> {
-        Ok(())
+    async fn find_by_sub(&self, _sub: &str) -> DomainResult<Option<GoogleAccount>> {
+        Ok(None)
     }
-    async fn insert_if_absent(&self, _id: &str, _email: &str) -> DomainResult<()> {
-        Ok(())
+    async fn insert(&self, _sub: &str, _email: &str) -> DomainResult<GoogleAccountId> {
+        Ok(GoogleAccountId(101))
+    }
+    async fn insert_if_absent(&self, _sub: &str, _email: &str) -> DomainResult<GoogleAccountId> {
+        Ok(GoogleAccountId(101))
     }
 }
 
@@ -84,7 +87,7 @@ impl UserRepo for MemRepos {
     }
     async fn find_latest_by_google_account(
         &self,
-        _google_account_id: &str,
+        _google_account_id: GoogleAccountId,
     ) -> DomainResult<Option<UserAccount>> {
         Ok(None)
     }
@@ -113,7 +116,7 @@ impl AdminRepo for MemRepos {
     async fn find_by_id(&self, _admin_id: AdminId) -> DomainResult<Option<Admin>> {
         Ok(None)
     }
-    async fn find_by_google_account(&self, _id: &str) -> DomainResult<Option<Admin>> {
+    async fn find_by_google_account(&self, _id: GoogleAccountId) -> DomainResult<Option<Admin>> {
         Ok(None)
     }
     async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
@@ -125,7 +128,7 @@ impl AdminRepo for MemRepos {
     async fn list_all(&self) -> DomainResult<Vec<Admin>> {
         Ok(Vec::new())
     }
-    async fn link_google_account(&self, _id: AdminId, _ga: &str) -> DomainResult<()> {
+    async fn link_google_account(&self, _id: AdminId, _ga: GoogleAccountId) -> DomainResult<()> {
         Ok(())
     }
     async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
