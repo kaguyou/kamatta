@@ -94,17 +94,6 @@ private sealed interface AppScreen {
     data class Home(val initialTab: HomeTab = HomeTab.TIMELINE) : AppScreen
     data object PostComposer : AppScreen
     data class PostDetail(val postId: Long, val returnTo: AppScreen? = null) : AppScreen
-    data class Filter(val tab: TimelineTab, val initialFilter: PostFilter) : AppScreen
-    data object Settings : AppScreen
-    data class FacilityPost(
-        val initialOutdoor: Boolean = false,
-        val initialBuildingId: Long? = null,
-        val initialFloorNumber: Int? = null,
-    ) : AppScreen
-    data class ScheduleEditor(
-        val scheduleId: Long? = null,
-        val initialDate: String,
-    ) : AppScreen
 
     // 交流(sd19・20・21・22・16・06)。returnTo は「戻る」で戻る画面
     data object Profile : AppScreen
