@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::domain::auto_login_token::AdminId;
 use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::google_account::GoogleAccountId;
 
 /// 管理者の状態(`admins.admin_status`: 1 = 利用中、2 = 停止中)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -37,7 +38,7 @@ impl TryFrom<i32> for AdminStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admin {
     pub admin_id: AdminId,
-    pub google_account_id: Option<String>,
+    pub google_account_id: Option<GoogleAccountId>,
     pub admin_email: String,
     pub admin_name: String,
     pub image_url: Option<String>,
@@ -193,7 +194,10 @@ pub trait AdminRepo: Send + Sync {
     async fn find_status(&self, admin_id: AdminId) -> DomainResult<Option<AdminStatus>>;
 
     /// sd24-7: 管理者を取得する(GoogleアカウントID)。
-    async fn find_by_google_account(&self, google_account_id: &str) -> DomainResult<Option<Admin>>;
+    async fn find_by_google_account(
+        &self,
+        google_account_id: GoogleAccountId,
+    ) -> DomainResult<Option<Admin>>;
 
     /// sd24-10: 追加済みでまだ紐づいていない管理者を取得する(メールアドレス)。
     async fn find_unlinked_by_email(&self, email: &str) -> DomainResult<Option<Admin>>;
@@ -208,7 +212,7 @@ pub trait AdminRepo: Send + Sync {
     async fn link_google_account(
         &self,
         admin_id: AdminId,
-        google_account_id: &str,
+        google_account_id: GoogleAccountId,
     ) -> DomainResult<()>;
 
     /// sd24: 最終ログイン日時を更新する。

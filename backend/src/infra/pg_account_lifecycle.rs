@@ -49,7 +49,7 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
              VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING user_id",
         )
-        .bind(&new_user.google_account_id)
+        .bind(new_user.google_account_id.0)
         .bind(new_user.generation)
         .bind(new_user.user_type.code())
         .bind(&new_user.student_number)

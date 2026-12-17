@@ -41,7 +41,9 @@ use kamatta_backend::domain::facility::{
     CongestionSummary, Facility, FacilityEventRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
     FacilityUsePlanItem, FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
 };
-use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
+use kamatta_backend::domain::google_account::{
+    GoogleAccount, GoogleAccountId, GoogleAccountRepo, UserStatus,
+};
 use kamatta_backend::domain::notification_setting::{
     NotificationKind, NotificationTypeSettingRepo,
 };
@@ -106,23 +108,31 @@ impl IdTokenVerifier for FakeVerifier {
 struct InMemoryGoogleAccounts(Mutex<HashMap<String, GoogleAccount>>);
 #[async_trait]
 impl GoogleAccountRepo for InMemoryGoogleAccounts {
-    async fn find_by_id(&self, google_account_id: &str) -> DomainResult<Option<GoogleAccount>> {
-        Ok(self.0.lock().expect("ga").get(google_account_id).cloned())
+    async fn find_by_id(&self, id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
+        Ok(self.0.lock().expect("ga").values().find(|g| g.google_account_id == id).cloned())
     }
-    async fn insert(&self, google_account_id: &str, google_email: &str) -> DomainResult<()> {
-        self.insert_if_absent(google_account_id, google_email).await
+    async fn find_by_sub(&self, google_sub: &str) -> DomainResult<Option<GoogleAccount>> {
+        Ok(self.0.lock().expect("ga").get(google_sub).cloned())
+    }
+    async fn insert(&self, google_sub: &str, google_email: &str) -> DomainResult<GoogleAccountId> {
+        self.insert_if_absent(google_sub, google_email).await
     }
     async fn insert_if_absent(
         &self,
-        google_account_id: &str,
+        google_sub: &str,
         google_email: &str,
-    ) -> DomainResult<()> {
-        self.0.lock().expect("ga").entry(google_account_id.to_string()).or_insert(GoogleAccount {
-            google_account_id: google_account_id.to_string(),
+    ) -> DomainResult<GoogleAccountId> {
+        let mut guard = self.0.lock().expect("ga");
+        let accounts = &mut guard;
+        // ユーザーID・管理者ID と取り違えたらテストが落ちるように、101 から付ける
+        let next = GoogleAccountId(101 + accounts.len() as i64);
+        let account = accounts.entry(google_sub.to_string()).or_insert_with(|| GoogleAccount {
+            google_account_id: next,
+            google_sub: google_sub.to_string(),
             google_email: google_email.to_string(),
             user_status: UserStatus::Active,
         });
-        Ok(())
+        Ok(account.google_account_id)
     }
 }
 
@@ -144,12 +154,13 @@ impl InMemoryUsers {
         Self { google_accounts, next_id: Mutex::new(1), rows: Mutex::new(HashMap::new()) }
     }
 
-    fn status_of(&self, ga_id: &str) -> UserStatus {
+    fn status_of(&self, id: GoogleAccountId) -> UserStatus {
         self.google_accounts
             .0
             .lock()
             .expect("ga")
-            .get(ga_id)
+            .values()
+            .find(|g| g.google_account_id == id)
             .map(|g| g.user_status)
             .unwrap_or(UserStatus::Active)
     }
@@ -160,13 +171,13 @@ impl UserRepo for InMemoryUsers {
     async fn find_state(&self, user_id: UserId) -> DomainResult<Option<UserAccountState>> {
         let row = self.rows.lock().expect("u").get(&user_id).cloned();
         Ok(row.map(|u| {
-            UserAccountState::from_flags(self.status_of(&u.record.google_account_id), u.is_deleted)
+            UserAccountState::from_flags(self.status_of(u.record.google_account_id), u.is_deleted)
         }))
     }
 
     async fn find_latest_by_google_account(
         &self,
-        google_account_id: &str,
+        google_account_id: GoogleAccountId,
     ) -> DomainResult<Option<UserAccount>> {
         let rows = self.rows.lock().expect("u");
         let latest = rows
@@ -201,7 +212,7 @@ impl UserRepo for InMemoryUsers {
             StoredUser {
                 record: UserRecord {
                     user_id: id,
-                    google_account_id: new_user.google_account_id.clone(),
+                    google_account_id: new_user.google_account_id,
                     generation: new_user.generation,
                     user_type: new_user.user_type,
                     student_number: new_user.student_number.clone(),
@@ -396,7 +407,7 @@ impl AdminRepo for NoopAdminRepos {
     async fn find_status(&self, _admin_id: AdminId) -> DomainResult<Option<AdminStatus>> {
         Ok(None)
     }
-    async fn find_by_google_account(&self, _sub: &str) -> DomainResult<Option<Admin>> {
+    async fn find_by_google_account(&self, _sub: GoogleAccountId) -> DomainResult<Option<Admin>> {
         Ok(None)
     }
     async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
@@ -408,7 +419,7 @@ impl AdminRepo for NoopAdminRepos {
     async fn list_all(&self) -> DomainResult<Vec<Admin>> {
         Ok(vec![])
     }
-    async fn link_google_account(&self, _id: AdminId, _sub: &str) -> DomainResult<()> {
+    async fn link_google_account(&self, _id: AdminId, _sub: GoogleAccountId) -> DomainResult<()> {
         Ok(())
     }
     async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
