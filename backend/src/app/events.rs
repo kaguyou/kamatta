@@ -2124,6 +2124,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn 公開範囲外の人はお知らせ質問返信削除取消中止編集削除がすべて404で何も書かない() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+        // 学科 1 だけに公開。UserId(3) は学科 2 なので範囲外(product-specs/イベント.md)
+        let created = create_event(&deps, UserId(1), sample_create_cmd()).await.expect("create");
+        let eid = created.event_id;
+        let q = create_question(&deps, UserId(2), eid, "持ち物は？").await.expect("question");
+        let (notif_before, logs_before) = {
+            let st = repos.0.lock().expect("lock");
+            (st.notifications.len(), st.user_logs.len())
+        };
+
+        let outsider = UserId(3);
+        let cmd = sample_create_cmd();
+        let update_cmd = UpdateEventCommand {
+            title: cmd.title.clone(),
+            organizer_display_name: None,
+            cover_image_path: None,
+            clear_cover_image: false,
+            starts_at: cmd.starts_at,
+            ends_at: cmd.ends_at,
+            doors_open_at: cmd.doors_open_at,
+            venue_type: cmd.venue_type,
+            facility_id: cmd.facility_id,
+            place: None,
+            visibility: cmd.visibility,
+            department_ids: cmd.department_ids.clone(),
+            capacity: cmd.capacity,
+            entry_deadline: cmd.entry_deadline,
+            description: None,
+        };
+        assert!(matches!(
+            cancel_participation(&deps, outsider, eid).await,
+            Err(DomainError::NotFound)
+        ));
+        assert!(matches!(toggle_share(&deps, outsider, eid).await, Err(DomainError::NotFound)));
+        assert!(matches!(
+            create_announcement(&deps, outsider, eid, "お知らせ").await,
+            Err(DomainError::NotFound)
+        ));
+        assert!(matches!(
+            create_question(&deps, outsider, eid, "質問").await,
+            Err(DomainError::NotFound)
+        ));
+        assert!(matches!(
+            create_question_reply(&deps, outsider, eid, q.question_id, "返信").await,
+            Err(DomainError::NotFound)
+        ));
+        assert!(matches!(
+            delete_question(&deps, outsider, eid, q.question_id).await,
+            Err(DomainError::NotFound)
+        ));
+        assert!(matches!(
+            cancel_event(&deps, outsider, eid, "理由").await,
+            Err(DomainError::NotFound)
+        ));
+        assert!(matches!(
+            update_event(&deps, outsider, eid, update_cmd).await,
+            Err(DomainError::NotFound)
+        ));
+        assert!(matches!(
+            delete_event(&deps, Principal::User(outsider), eid).await,
+            Err(DomainError::NotFound)
+        ));
+
+        let st = repos.0.lock().expect("lock");
+        assert_eq!(st.notifications.len(), notif_before);
+        assert_eq!(st.user_logs.len(), logs_before);
+    }
+
+    #[tokio::test]
     async fn sd09_カバー画像の署名url発行と未アップロード拒否と一覧での署名失敗耐性() {
         let repos = FakeRepos::new();
         let deps = make_deps(&repos, now_t(), None);
