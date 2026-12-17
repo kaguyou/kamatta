@@ -290,9 +290,21 @@ impl NotificationTypeSettingRepo for InMemoryNotificationTypes {
 
 struct InMemoryLifecycle {
     users: Arc<InMemoryUsers>,
+    profiles: Arc<InMemoryProfiles>,
 }
 #[async_trait]
 impl AccountLifecycleRepo for InMemoryLifecycle {
+    async fn create_user_with_profile(
+        &self,
+        new_user: &NewUser,
+        display_name: &str,
+        department_id: Option<DepartmentId>,
+    ) -> DomainResult<UserId> {
+        let user_id = self.users.insert(new_user).await?;
+        self.profiles.create(user_id, display_name, department_id).await?;
+        Ok(user_id)
+    }
+
     async fn soft_delete_user_data(
         &self,
         user_id: UserId,
@@ -483,8 +495,10 @@ impl TestEnv {
         let token_gen: Arc<dyn TokenGenerator> = Arc::new(SeqTokenGenerator(Mutex::new(0)));
         let token_hasher: Arc<dyn kamatta_backend::domain::auto_login_token::TokenHasher> =
             Arc::new(Sha256TokenHasher);
-        let lifecycle: Arc<dyn AccountLifecycleRepo> =
-            Arc::new(InMemoryLifecycle { users: self.users.clone() });
+        let lifecycle: Arc<dyn AccountLifecycleRepo> = Arc::new(InMemoryLifecycle {
+            users: self.users.clone(),
+            profiles: self.profiles.clone(),
+        });
         let noop_admin = Arc::new(NoopAdminRepos);
         let auth = AuthDeps {
             verifier: self.verifier.clone(),
@@ -503,7 +517,6 @@ impl TestEnv {
             google_accounts: self.google_accounts.clone(),
             users: self.users.clone(),
             departments: Arc::new(InMemoryDepartments),
-            profiles: self.profiles.clone(),
             account_lifecycle: lifecycle.clone(),
             auto_login_tokens: self.tokens.clone(),
             user_operation_logs: self.logs.clone(),

@@ -299,6 +299,14 @@ impl NotificationTypeSettingRepo for MemRepos {
 
 #[async_trait]
 impl AccountLifecycleRepo for MemRepos {
+    async fn create_user_with_profile(
+        &self,
+        _new_user: &NewUser,
+        _display_name: &str,
+        _department_id: Option<DepartmentId>,
+    ) -> DomainResult<UserId> {
+        Ok(UserId(1))
+    }
     async fn soft_delete_user_data(
         &self,
         _user_id: UserId,
@@ -722,7 +730,6 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             google_accounts: repos.clone(),
             users: repos.clone(),
             departments: repos.clone(),
-            profiles: repos.clone(),
             account_lifecycle: repos.clone(),
             auto_login_tokens: repos.clone(),
             user_operation_logs: repos.clone(),

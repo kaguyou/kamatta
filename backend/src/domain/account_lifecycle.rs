@@ -1,10 +1,13 @@
-//! アカウント削除(sd23-51〜104)と 30 日以内のアカウント復活(sd02-34〜81)の横断データ操作 trait。
-//! 複数テーブルへの論理削除・復元と件数更新(ADR-0009・ADR-0011)を 1 トランザクションで行う。
+//! アカウントの登録(sd02-18〜23・82〜87)・削除(sd23-51〜104)・30 日以内の復活(sd02-34〜81)の横断データ操作 trait。
+//! 複数テーブルへの作成・論理削除・復元と件数更新(ADR-0009・ADR-0011)を 1 トランザクションで行う(ADR-0086 形 1)。
+//! 図(classdiag/dm.puml)ではユーザーDM・プロフィールDM・投稿DM・いいねDM・フォローDM などを ctl が順に呼ぶが、
+//! 途中で失敗して表どうしが食い違わないよう、ユースケースごとに 1 メソッドにまとめている。
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
+use crate::domain::department::DepartmentId;
 use crate::domain::error::DomainResult;
-use crate::domain::user::UserId;
+use crate::domain::user::{NewUser, UserId};
 
 /// sd23-51〜104 の論理削除で更新した件数の要約。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,6 +24,16 @@ pub struct AccountRestoreSummary {
 /// アカウント削除・復活のトランザクション境界。実装は infra に置く。
 #[async_trait]
 pub trait AccountLifecycleRepo: Send + Sync {
+    /// sd02-18〜23・82〜87: アカウント(ユーザーDM「アカウントを登録する」)とプロフィール
+    /// (プロフィールDM「プロフィールを作成する」)を 1 トランザクションで作る(ADR-0086)。
+    /// どちらかが失敗したら両方とも残さない。同じ Googleアカウント・世代が既にあれば `Conflict`。
+    async fn create_user_with_profile(
+        &self,
+        new_user: &NewUser,
+        display_name: &str,
+        department_id: Option<DepartmentId>,
+    ) -> DomainResult<UserId>;
+
     /// sd23-51〜104: ユーザーに紐づく全データを同じ `deleted_at` で論理削除し、
     /// 関連する投稿/イベント/相手の件数を減算し、開催前・未中止イベントの参加者に中止通知を送る。
     async fn soft_delete_user_data(

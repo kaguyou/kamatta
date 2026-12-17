@@ -19,6 +19,8 @@ pub struct ProfileSummary {
 #[async_trait]
 pub trait ProfileRepo: Send + Sync {
     /// sd02-21・85: プロフィールを作成する(氏名・学科ID)。
+    /// 登録のユースケースはユーザーも一緒に作るので、これではなく
+    /// `AccountLifecycleRepo::create_user_with_profile` を使う(ADR-0086)。
     async fn create(
         &self,
         user_id: UserId,

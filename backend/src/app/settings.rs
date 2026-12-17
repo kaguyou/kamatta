@@ -262,6 +262,14 @@ mod tests {
     struct FakeAccountLifecycleRepo(Mutex<Vec<(UserId, DateTime<Utc>)>>);
     #[async_trait]
     impl AccountLifecycleRepo for FakeAccountLifecycleRepo {
+        async fn create_user_with_profile(
+            &self,
+            _new_user: &NewUser,
+            _display_name: &str,
+            _department_id: Option<DepartmentId>,
+        ) -> DomainResult<UserId> {
+            Err(DomainError::Internal("sd23 では登録しない".into()))
+        }
         async fn soft_delete_user_data(
             &self,
             user_id: UserId,

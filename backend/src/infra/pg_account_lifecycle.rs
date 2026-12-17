@@ -1,5 +1,5 @@
-//! アカウント削除(sd23-51〜104)と 30 日以内のアカウント復活(sd02-34〜81)の PostgreSQL 実装。
-//! すべての論理削除・復元と件数更新(ADR-0009・ADR-0011)を 1 トランザクションで行う。
+//! アカウントの登録(sd02-18〜23・82〜87)・削除(sd23-51〜104)・30 日以内の復活(sd02-34〜81)の PostgreSQL 実装。
+//! どのメソッドも、作成・論理削除・復元と件数更新(ADR-0009・ADR-0011)を 1 トランザクションで行う(ADR-0086 形 1)。
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
@@ -7,8 +7,9 @@ use sqlx::PgPool;
 use crate::domain::account_lifecycle::{
     AccountDeletionSummary, AccountLifecycleRepo, AccountRestoreSummary,
 };
-use crate::domain::error::DomainResult;
-use crate::domain::user::UserId;
+use crate::domain::department::DepartmentId;
+use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::user::{NewUser, UserId};
 use crate::infra::db_err;
 
 /// 通知種別 10: イベントの中止(常に届く。er-diagram.md・product-specs/通知.md)。
@@ -34,6 +35,55 @@ struct UpcomingParticipantRow {
 
 #[async_trait]
 impl AccountLifecycleRepo for PgAccountLifecycleRepo {
+    async fn create_user_with_profile(
+        &self,
+        new_user: &NewUser,
+        display_name: &str,
+        department_id: Option<DepartmentId>,
+    ) -> DomainResult<UserId> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+
+        // sd02-18〜20・82〜84(ユーザーDM): アカウントを登録する(世代番号・区分・学籍番号)
+        let res: Result<(i64,), sqlx::Error> = sqlx::query_as(
+            "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING user_id",
+        )
+        .bind(&new_user.google_account_id)
+        .bind(new_user.generation)
+        .bind(new_user.user_type.code())
+        .bind(&new_user.student_number)
+        .bind(new_user.notify_on)
+        .bind(new_user.created_at)
+        .fetch_one(&mut *tx)
+        .await;
+        let user_id = match res {
+            Ok((id,)) => id,
+            Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505") => {
+                return Err(DomainError::Conflict(
+                    "登録が競合しました。もう一度お試しください".into(),
+                ));
+            }
+            Err(e) => return Err(db_err(e)),
+        };
+
+        // sd02-21〜23・85〜87(プロフィールDM): プロフィールを作成する(氏名・学科ID)。
+        // ここで失敗したら tx は commit されずに落ち、ユーザーの行も残らない
+        sqlx::query(
+            "INSERT INTO profiles (user_id, display_name, department_id)
+             VALUES ($1, $2, $3)",
+        )
+        .bind(user_id)
+        .bind(display_name)
+        .bind(department_id.map(|d| d.0))
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        tx.commit().await.map_err(db_err)?;
+        Ok(UserId(user_id))
+    }
+
     async fn soft_delete_user_data(
         &self,
         user_id: UserId,

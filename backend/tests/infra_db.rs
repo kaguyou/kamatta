@@ -819,6 +819,74 @@ async fn アカウント削除の論理削除と中止通知と件数減算お�
 
 #[tokio::test]
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 登録はユーザーとプロフィールを1つのトランザクションで作りプロフィールが失敗したらユーザーも残さない()
+ {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::domain::department::DepartmentId;
+    use kamatta_backend::domain::error::DomainError;
+    use kamatta_backend::domain::user::{NewUser, UserType};
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    sqlx::query(
+        "INSERT INTO google_accounts (google_account_id, google_email)
+         VALUES ('g-ok', 'a024c0001@g.neec.ac.jp'), ('g-ng', 'a024c0002@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("ga");
+    let new_user = |ga: &str, num: &str| NewUser {
+        google_account_id: ga.into(),
+        generation: 1,
+        user_type: UserType::Student,
+        student_number: Some(num.into()),
+        notify_on: true,
+        created_at: now,
+    };
+
+    // 1. 失敗: 存在しない学科 ID でプロフィールの INSERT が外部キー違反になる → ユーザーの行も残らない
+    let res = repo
+        .create_user_with_profile(
+            &new_user("g-ng", "a024c0002"),
+            "失敗する人",
+            Some(DepartmentId(999_999)),
+        )
+        .await;
+    assert!(matches!(res, Err(DomainError::Internal(_))), "外部キー違反はエラー: {res:?}");
+    let (users_ng,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM users WHERE google_account_id = 'g-ng'")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+    let (profiles_all,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM profiles").fetch_one(&pool).await.expect("count");
+    assert_eq!((users_ng, profiles_all), (0, 0), "ユーザーだけが残ってはいけない");
+
+    // 2. 成功: ユーザーとプロフィールが両方できる
+    let uid = repo
+        .create_user_with_profile(&new_user("g-ok", "a024c0001"), "山田 花子", None)
+        .await
+        .expect("create");
+    let (name,): (String,) = sqlx::query_as("SELECT display_name FROM profiles WHERE user_id = $1")
+        .bind(uid.0)
+        .fetch_one(&pool)
+        .await
+        .expect("profile");
+    assert_eq!(name, "山田 花子");
+
+    // 3. 同じ Googleアカウント・世代の 2 回目は Conflict(409)で、プロフィールも増えない
+    let dup = repo.create_user_with_profile(&new_user("g-ok", "a024c0001"), "二重", None).await;
+    assert!(matches!(dup, Err(DomainError::Conflict(_))), "重複は Conflict: {dup:?}");
+    let (profiles_all,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM profiles").fetch_one(&pool).await.expect("count");
+    assert_eq!(profiles_all, 1);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し過去世代idでも停止解除できる() {
     let pool = connect_test_db().await;
     reset_admin_tables(&pool).await;

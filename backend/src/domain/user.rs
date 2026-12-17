@@ -177,6 +177,8 @@ pub trait UserRepo: Send + Sync {
     async fn find_by_id(&self, user_id: UserId) -> DomainResult<Option<UserRecord>>;
 
     /// sd02-18・82: アカウントを登録する(世代番号・区分・学籍番号)。
+    /// 登録のユースケースはプロフィールも一緒に作るので、これではなく
+    /// `AccountLifecycleRepo::create_user_with_profile` を使う(ADR-0086)。
     async fn insert(&self, new_user: &NewUser) -> DomainResult<UserId>;
 
     /// sd23-21: 通知のオン・オフ(全体)を更新する。
