@@ -12,6 +12,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# DB(PostgreSQL)。クエリは実行時検査の query_as を使い、コンパイル時に DB を要求しない
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "migrate"] }
+# 日時(DB の TIMESTAMPTZ と JSON の ISO 8601)
+chrono = { version = "0.4", features = ["serde"] }
+# domain の回復可能なエラー型
+thiserror = "2"
+# domain のリポジトリ trait を async にする
+async-trait = "0.1"
+# Google の ID トークン(RS256)の署名・期限・aud・iss 検証(12 から暗号バックエンドの指定が必須)
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
+# Google の公開鍵(JWKS)を取得する HTTP クライアント
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+# 自動ログイントークンの SHA-256 ハッシュ(ADR-0042)
+sha2 = "0.10"
+# 自動ログイントークンの 32 バイト乱数生成(CSPRNG、ADR-0042)
+getrandom = "0.3"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

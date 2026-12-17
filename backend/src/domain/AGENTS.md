@@ -6,7 +6,7 @@
 型、不変条件、純粋な計算、リポジトリの trait。シーケンス図の「○○」(DM の付かないエンティティ)がここの型。
 
 ## 依存
-- 依存してよい: 標準ライブラリ、serde(型の表現)、thiserror(エラー型)
+- 依存してよい: 標準ライブラリ、serde(型の表現)、thiserror(エラー型)、chrono(日時の型。時刻の取得は `Clock` で注入)、async-trait(DM の trait)。これ以外を足すときは ADR と ARCHITECTURE.md §2 も直す(ADR-0059)
 - 依存してはいけない: `app` `infra` `entry`、DB クライアント、HTTP、時刻の直接取得
 
 ## ルール

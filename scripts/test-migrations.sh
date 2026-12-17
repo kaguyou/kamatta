@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# マイグレーションのテスト。make test-db(make test、make check)から呼ばれる。
+# マイグレーションと DB(infra/DM)のテスト。make test-db(make test、make check)から呼ばれる。
 #   1. 使い捨ての PostgreSQL 17(compose.yaml・本番の Supabase と同じメジャー版)をコンテナで立てる
 #   2. backend/migrations/*.sql を番号の順に全部流す。1 本でも失敗したら落とす
-#      (sqlx migrate run と同じく 1 本を 1 トランザクションで流す。sqlx はまだ入っていないので psql で流す)
 #   3. backend/db-tests/*.sql を流す(RLS が無効な表が無いこと、制約ごとに違反する書き込みが弾かれること)
+#   4. 同じコンテナ内に新しい DB を作り、Rust の infra DB テスト(`backend/tests/infra_db.rs`)を回す
 #
-# 手元の DB(make db-up)には触らない。ポートも開けない(psql はコンテナの中のものを使う)。
+# 手元の DB(make db-up)には触らない。ホスト側は 127.0.0.1 の空きポートを自動で借りる。
 # コンテナの道具(docker / podman)が無いときは、手元では大きく言って飛ばし、
 # LINT_REQUIRE_TOOLS=1(CI の check.yml だけが立てる)では落とす(scripts/lint-repo.sh と同じ決まり)。
 set -u
@@ -31,7 +31,7 @@ name="kamatta-test-db-$$"
 # 終わったら(落ちても)コンテナを消す
 trap '"$runtime" rm -f "$name" >/dev/null 2>&1' EXIT
 
-"$runtime" run -d --rm --name "$name" -e POSTGRES_PASSWORD=test "$image" >/dev/null || {
+"$runtime" run -d --rm --name "$name" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=test "$image" >/dev/null || {
   echo "[test-db] PostgreSQL のコンテナを起動できなかった($runtime run $image)" >&2
   exit 1
 }
@@ -68,4 +68,22 @@ for f in backend/db-tests/*.sql; do
     status=1
   fi
 done
+
+if [ "$status" -eq 0 ]; then
+  host_port=$("$runtime" port "$name" 5432/tcp 2>/dev/null | awk -F: 'NR==1 {print $NF}')
+  if [ -z "$host_port" ]; then
+    echo "[test-db] コンテナのポートを取得できなかった($runtime port $name 5432/tcp)" >&2
+    exit 1
+  fi
+  if ! psql -c "CREATE DATABASE kamatta_infra_test;" >/dev/null 2>&1; then
+    echo "[test-db] infra テスト用の DB を作れなかった" >&2
+    exit 1
+  fi
+  echo "[test-db] infra DB テストを実行する(127.0.0.1:${host_port}/kamatta_infra_test)"
+  if ! (cd backend && KAMATTA_TEST_DATABASE_URL="postgresql://postgres:test@127.0.0.1:${host_port}/kamatta_infra_test" \
+        cargo test --test infra_db -- --ignored --test-threads=1); then
+    echo "[test-db] infra DB テストが落ちた" >&2
+    status=1
+  fi
+fi
 exit "$status"
