@@ -80,7 +80,7 @@ pub async fn list_timeline(
     let viewer = deps.posts.find_viewer(viewer_id).await?.ok_or(DomainError::Unauthorized)?;
     // sd03-3〜5: 公開範囲内の投稿を取得する
     let stored = deps.posts.list_timeline(&viewer, &filter, limit, offset).await?;
-    let posts = sign_post_list(deps, viewer_id, stored).await?;
+    let posts = sign_post_list(deps, viewer_id, stored).await;
     // sd03-6〜8: 未読のダイレクトメッセージがあるかを取得する
     let has_unread_dm = deps.direct_messages.has_unread(viewer_id).await?;
     Ok(TimelineOutcome { posts, has_unread_dm })
@@ -104,7 +104,7 @@ pub async fn list_following_timeline(
     // sd03-17〜19: 公開範囲内のフォロー中ユーザーの投稿を取得する
     let stored =
         deps.posts.list_following_timeline(&viewer, &followee_ids, &filter, limit, offset).await?;
-    let posts = sign_post_list(deps, viewer_id, stored).await?;
+    let posts = sign_post_list(deps, viewer_id, stored).await;
     Ok(FollowingTimelineOutcome { posts })
 }
 
@@ -286,7 +286,7 @@ pub async fn get_post_detail(
     let mut combined = Vec::with_capacity(1 + stored_comments.len());
     combined.push(stored_post);
     combined.extend(stored_comments);
-    let mut signed = sign_post_list(deps, viewer_id, combined).await?;
+    let mut signed = sign_post_list(deps, viewer_id, combined).await;
     let post = signed.remove(0);
     Ok(PostDetailOutcome { post, comments: signed })
 }
@@ -524,19 +524,19 @@ async fn sign_post(
     stored: StoredPostItem,
 ) -> DomainResult<PostItem> {
     sign_post_list(deps, viewer_id, vec![stored])
-        .await?
+        .await
         .pop()
         .ok_or_else(|| DomainError::Internal("署名した投稿が空".into()))
 }
 
 /// 投稿の一覧に添付と投稿者アイコン(`profiles/...`)の署名付き閲覧 URL を付ける。
-/// 1 ページ分をまとめて 1 回で署名し、発行できなかった添付・アイコン(無いファイルなど)はその項目だけ外して
-/// 投稿は返す(1 件の失敗で一覧全体を 500 にしない)。
+/// 1 ページ分をまとめて 1 回で署名し、1 件または全体の署名に失敗しても一覧全体を 500 にせず、
+/// 失敗した添付は外しアイコンは `None` で返す(`social.rs`・`events.rs` と同じ方針)。
 async fn sign_post_list(
     deps: &PostsDeps,
     viewer_id: UserId,
     stored_list: Vec<StoredPostItem>,
-) -> DomainResult<Vec<PostItem>> {
+) -> Vec<PostItem> {
     let mut paths = Vec::new();
     for s in &stored_list {
         for m in &s.media {
@@ -551,13 +551,11 @@ async fn sign_post_list(
     let urls = if paths.is_empty() {
         Vec::new()
     } else {
-        deps.media_storage.issue_download_urls(&paths).await?
+        match deps.media_storage.issue_download_urls(&paths).await {
+            Ok(urls) if urls.len() == paths.len() => urls,
+            _ => vec![None; paths.len()],
+        }
     };
-    if urls.len() != paths.len() {
-        return Err(DomainError::Internal(
-            "署名付き閲覧 URL の件数が保存先の件数と合わない".into(),
-        ));
-    }
     let mut urls = urls.into_iter();
     let mut out = Vec::with_capacity(stored_list.len());
     for mut stored in stored_list {
@@ -576,7 +574,7 @@ async fn sign_post_list(
         }
         out.push(stored.into_post_item(viewer_id, media));
     }
-    Ok(out)
+    out
 }
 
 fn notification_preview(prefix: &str, body: &str) -> String {
@@ -708,6 +706,7 @@ mod tests {
         unsignable: HashSet<String>,
         objects: HashMap<String, Option<StoredObjectInfo>>,
         download_calls: Mutex<usize>,
+        fail_download: bool,
     }
     #[async_trait]
     impl MediaStorage for FakeMediaStorage {
@@ -730,6 +729,9 @@ mod tests {
             storage_paths: &[String],
         ) -> DomainResult<Vec<Option<String>>> {
             *self.download_calls.lock().expect("lock") += 1;
+            if self.fail_download {
+                return Err(DomainError::Internal("storage unavailable".into()));
+            }
             Ok(storage_paths
                 .iter()
                 .map(|p| {
@@ -1791,6 +1793,57 @@ mod tests {
             detail.post.author.icon_url.as_deref(),
             Some("https://storage.test/signed/profiles/1/icon.png")
         );
+        assert_eq!(detail.comments[0].author.icon_url, None);
+    }
+
+    #[tokio::test]
+    async fn sd03_sd05_一括署名自体が失敗しても一覧と詳細を500にせず画像なしで返す() {
+        let (mut deps, _, _, _) = setup();
+        let posts_repo = Arc::new(FakePostRepo::new(vec![
+            PostViewer {
+                user_id: UserId(1),
+                user_type: UserType::Student,
+                department_id: Some(DepartmentId(1)),
+            },
+            PostViewer {
+                user_id: UserId(2),
+                user_type: UserType::Student,
+                department_id: Some(DepartmentId(1)),
+            },
+        ]));
+        {
+            let mut icons = posts_repo.author_icons.lock().expect("lock");
+            icons.insert(UserId(1), "profiles/1/icon.png".into());
+            icons.insert(UserId(2), "profiles/2/icon.png".into());
+        }
+        deps.posts = posts_repo;
+        deps.media_storage =
+            Arc::new(FakeMediaStorage { fail_download: true, ..Default::default() });
+
+        let p1 = create_post(&deps, UserId(1), photo_post(&["posts/1/a.jpg"]))
+            .await
+            .expect("create_post ok even when download signing fails");
+        assert!(p1.media.is_empty());
+        assert_eq!(p1.author.icon_url, None);
+
+        let c1 = create_comment(&deps, UserId(2), p1.post_id, "署名失敗コメント")
+            .await
+            .expect("create_comment ok");
+        assert_eq!(c1.author.icon_url, None);
+
+        let tl = list_timeline(&deps, UserId(1), PostFilter::default(), None, None)
+            .await
+            .expect("list_timeline falls back instead of 500");
+        assert_eq!(tl.posts.len(), 1);
+        assert!(tl.posts[0].media.is_empty());
+        assert_eq!(tl.posts[0].author.icon_url, None);
+
+        let detail = get_post_detail(&deps, UserId(1), p1.post_id)
+            .await
+            .expect("get_post_detail falls back instead of 500");
+        assert!(detail.post.media.is_empty());
+        assert_eq!(detail.post.author.icon_url, None);
+        assert_eq!(detail.comments.len(), 1);
         assert_eq!(detail.comments[0].author.icon_url, None);
     }
 }

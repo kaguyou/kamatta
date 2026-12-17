@@ -121,7 +121,7 @@ pub async fn search(
                 .posts
                 .search_visible_posts(&viewer, &keyword, sort, &cmd.filter, limit, offset)
                 .await?;
-            let posts = sign_post_list(deps, viewer_id, stored_posts).await?;
+            let posts = sign_post_list(deps, viewer_id, stored_posts).await;
 
             Ok(SearchOutcome {
                 keyword,
@@ -182,12 +182,12 @@ fn normalize_pagination(limit: Option<i64>, offset: Option<i64>) -> DomainResult
 }
 
 /// 検索結果の投稿一覧に添付と投稿者アイコン(`profiles/...`)の署名付き閲覧 URL を 1 回の一括署名で付与する(ADR-0069)。
-/// 1 件の署名失敗で一覧全体を 500 にせず、失敗した添付は外しアイコンは `None` で投稿を返す。
+/// 1 件または全体の署名失敗で一覧全体を 500 にせず、失敗した添付は外しアイコンは `None` で投稿を返す(`social.rs` と同じ方針)。
 async fn sign_post_list(
     deps: &SearchDeps,
     viewer_id: UserId,
     stored_list: Vec<StoredPostItem>,
-) -> DomainResult<Vec<PostItem>> {
+) -> Vec<PostItem> {
     let mut paths = Vec::new();
     for s in &stored_list {
         for m in &s.media {
@@ -202,13 +202,11 @@ async fn sign_post_list(
     let urls = if paths.is_empty() {
         Vec::new()
     } else {
-        deps.media_storage.issue_download_urls(&paths).await?
+        match deps.media_storage.issue_download_urls(&paths).await {
+            Ok(urls) if urls.len() == paths.len() => urls,
+            _ => vec![None; paths.len()],
+        }
     };
-    if urls.len() != paths.len() {
-        return Err(DomainError::Internal(
-            "署名付き閲覧 URL の件数が保存先の件数と合わない".into(),
-        ));
-    }
     let mut urls = urls.into_iter();
     let mut out = Vec::with_capacity(stored_list.len());
     for mut stored in stored_list {
@@ -227,7 +225,7 @@ async fn sign_post_list(
         }
         out.push(stored.into_post_item(viewer_id, media));
     }
-    Ok(out)
+    out
 }
 
 /// ユーザー検索結果のアイコン(`profiles/...`)を 1 回の一括署名で URL に変換する(ADR-0069)。
@@ -536,6 +534,7 @@ mod tests {
 
     struct FakeMediaStorage {
         missing_paths: Vec<String>,
+        fail_download: bool,
     }
 
     #[async_trait]
@@ -553,6 +552,9 @@ mod tests {
             &self,
             storage_paths: &[String],
         ) -> DomainResult<Vec<Option<String>>> {
+            if self.fail_download {
+                return Err(DomainError::Internal("storage unavailable".into()));
+            }
             Ok(storage_paths
                 .iter()
                 .map(|p| {
@@ -707,7 +709,10 @@ mod tests {
                 }],
                 today_counts: HashMap::from([(FacilityId(5), 2)]),
             }),
-            media_storage: Arc::new(FakeMediaStorage { missing_paths: missing_media }),
+            media_storage: Arc::new(FakeMediaStorage {
+                missing_paths: missing_media,
+                fail_download: false,
+            }),
             clock: Arc::new(FixedClock(now)),
         }
     }
@@ -1016,6 +1021,7 @@ mod tests {
             }),
             media_storage: Arc::new(FakeMediaStorage {
                 missing_paths: vec!["profiles/3/missing.png".into(), "events/3/missing.png".into()],
+                fail_download: false,
             }),
             clock: Arc::new(FixedClock(now)),
         };
@@ -1080,5 +1086,124 @@ mod tests {
             Some("https://signed.example/events/2/cover.png")
         );
         assert_eq!(events.events[1].cover_image_url, None);
+    }
+
+    #[tokio::test]
+    async fn sd15_検索の一括署名自体が失敗しても500にせず画像なしで結果を返す() {
+        let now = utc(2026, 12, 17, 4, 0);
+        let mut p1 = sample_post(
+            101,
+            2,
+            "図書館の投稿",
+            PostVisibility::WholeCampus,
+            vec![],
+            3,
+            utc(2026, 12, 17, 3, 0),
+            vec!["posts/2/photo.jpg"],
+        );
+        p1.author.icon_url = Some("profiles/2/icon.png".into());
+
+        let mut viewers = HashMap::new();
+        viewers.insert(
+            UserId(1),
+            PostViewer {
+                user_id: UserId(1),
+                user_type: UserType::Student,
+                department_id: Some(DepartmentId(1)),
+            },
+        );
+        let deps = SearchDeps {
+            search_histories: Arc::new(FakeHistoryRepo::new(vec![])),
+            facilities: Arc::new(FakeFacilityQueryRepo { facilities: vec![] }),
+            posts: Arc::new(FakePostQueryRepo { viewers, posts: vec![p1] }),
+            users: Arc::new(FakeUserQueryRepo {
+                users: vec![SearchUserItem {
+                    user_id: UserId(2),
+                    display_name: "山田 花子".into(),
+                    user_type: UserType::Student,
+                    college: None,
+                    department_name: None,
+                    grade: Some(2),
+                    bio: None,
+                    icon_url: Some("profiles/2/icon.png".into()),
+                }],
+            }),
+            events: Arc::new(FakeEventQueryRepo {
+                schedules: vec![],
+                upcoming_events: vec![],
+                events: vec![SearchEventItem {
+                    event_id: 201,
+                    event_title: "図書館イベント".into(),
+                    organizer_id: UserId(2),
+                    organizer_display_name: "山田 花子".into(),
+                    cover_image_url: Some("events/2/cover.png".into()),
+                    starts_at: utc(2026, 12, 17, 7, 0),
+                    ends_at: utc(2026, 12, 17, 9, 0),
+                    venue_type: 1,
+                    facility_name: None,
+                    event_place: None,
+                    event_status: 1,
+                    visibility: PostVisibility::WholeCampus,
+                }],
+                today_counts: HashMap::new(),
+            }),
+            media_storage: Arc::new(FakeMediaStorage {
+                missing_paths: vec![],
+                fail_download: true,
+            }),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        let posts = search(
+            &deps,
+            UserId(1),
+            SearchCommand {
+                query: "図書館".into(),
+                tab: SearchTab::Popular,
+                filter: PostFilter::default(),
+                record_history: false,
+                limit: None,
+                offset: None,
+            },
+        )
+        .await
+        .expect("posts search falls back instead of 500");
+        assert_eq!(posts.posts.len(), 1);
+        assert!(posts.posts[0].media.is_empty());
+        assert_eq!(posts.posts[0].author.icon_url, None);
+
+        let users = search(
+            &deps,
+            UserId(1),
+            SearchCommand {
+                query: "山田".into(),
+                tab: SearchTab::Users,
+                filter: PostFilter::default(),
+                record_history: false,
+                limit: None,
+                offset: None,
+            },
+        )
+        .await
+        .expect("users search falls back instead of 500");
+        assert_eq!(users.users.len(), 1);
+        assert_eq!(users.users[0].icon_url, None);
+
+        let events = search(
+            &deps,
+            UserId(1),
+            SearchCommand {
+                query: "図書館".into(),
+                tab: SearchTab::Events,
+                filter: PostFilter::default(),
+                record_history: false,
+                limit: None,
+                offset: None,
+            },
+        )
+        .await
+        .expect("events search falls back instead of 500");
+        assert_eq!(events.events.len(), 1);
+        assert_eq!(events.events[0].cover_image_url, None);
     }
 }

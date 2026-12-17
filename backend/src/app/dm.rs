@@ -57,7 +57,7 @@ pub async fn open_room(
 
     // すでにルームがあれば、相手が後から退会・停止していても過去履歴の閲覧用に返す
     if let Some(mut existing) = deps.rooms.find_room_by_members(members, user_id).await? {
-        sign_partner_icon(deps, &mut existing.partner.icon_url).await;
+        sign_partner_icon(deps, &mut existing.partner).await;
         return Ok(OpenDmRoomOutcome {
             room_id: existing.room_id,
             partner: existing.partner,
@@ -75,7 +75,7 @@ pub async fn open_room(
     // sd18-3〜5: ダイレクトメッセージルームを作成する
     let now = deps.clock.now();
     let (mut access, created) = deps.rooms.create_room(members, user_id, now).await?;
-    sign_partner_icon(deps, &mut access.partner.icon_url).await;
+    sign_partner_icon(deps, &mut access.partner).await;
     Ok(OpenDmRoomOutcome { room_id: access.room_id, partner: access.partner, created })
 }
 
@@ -118,9 +118,16 @@ pub async fn list_messages(
         }
     }
 
-    let messages =
-        sign_messages_and_partner_icon(deps, viewer_id, stored, Some(&mut access.partner.icon_url))
-            .await?;
+    // 差分ポーリング(after_id あり)では相手アイコンを再署名しない(アプリが前の iconUrl を保つ)。
+    // 退会済み・利用停止中の相手も署名せず None にする(product-specs/投稿とDM.md)。
+    let partner_icon_slot = if after_id.is_some() || should_hide_partner_icon(&access.partner) {
+        access.partner.icon_url = None;
+        None
+    } else {
+        Some(&mut access.partner.icon_url)
+    };
+
+    let messages = sign_messages_and_partner_icon(deps, viewer_id, stored, partner_icon_slot).await;
     Ok(DmMessagesOutcome { room_id: access.room_id, partner: access.partner, messages })
 }
 
@@ -198,17 +205,27 @@ pub async fn send_message(
         .await?;
 
     sign_messages_and_partner_icon(deps, sender_id, vec![stored], None)
-        .await?
+        .await
         .pop()
         .ok_or_else(|| DomainError::Internal("署名したメッセージが空".into()))
 }
 
+/// 退会済み・利用停止中(送信できない相手)のアイコンは署名せず隠す(product-specs/投稿とDM.md)。
+fn should_hide_partner_icon(partner: &crate::domain::dm::DmPartner) -> bool {
+    partner.is_deleted || !partner.can_send
+}
+
 /// DM 一覧の相手アイコン(`profiles/...`)を 1 回の一括署名で URL に変換する(ADR-0069)。
+/// 退会済み・利用停止中の相手は署名せず `None` にする。
 /// 1 件の署名失敗で一覧全体を 500 にせず、そのアイコンだけ `None` にする。
 async fn sign_room_partner_icons(deps: &DmDeps, rooms: &mut [crate::domain::dm::DmRoomSummary]) {
     let mut paths = Vec::new();
     let mut indices = Vec::new();
-    for (idx, room) in rooms.iter().enumerate() {
+    for (idx, room) in rooms.iter_mut().enumerate() {
+        if should_hide_partner_icon(&room.partner) {
+            room.partner.icon_url = None;
+            continue;
+        }
         if let Some(icon) = room.partner.icon_url.as_deref()
             && is_profile_storage_path(icon)
         {
@@ -229,8 +246,13 @@ async fn sign_room_partner_icons(deps: &DmDeps, rooms: &mut [crate::domain::dm::
 }
 
 /// 相手 1 人分のプロフィールアイコン(`profiles/...`)を署名付き閲覧 URL に変換する。
-async fn sign_partner_icon(deps: &DmDeps, icon_url: &mut Option<String>) {
-    let Some(raw) = icon_url.as_deref() else {
+/// 退会済み・利用停止中の相手は署名せず `None` にする(product-specs/投稿とDM.md)。
+async fn sign_partner_icon(deps: &DmDeps, partner: &mut crate::domain::dm::DmPartner) {
+    if should_hide_partner_icon(partner) {
+        partner.icon_url = None;
+        return;
+    }
+    let Some(raw) = partner.icon_url.as_deref() else {
         return;
     };
     if !is_profile_storage_path(raw) {
@@ -243,17 +265,17 @@ async fn sign_partner_icon(deps: &DmDeps, icon_url: &mut Option<String>) {
         .ok()
         .and_then(|mut v| v.pop())
         .flatten();
-    *icon_url = resolved;
+    partner.icon_url = resolved;
 }
 
 /// DM 一覧の添付と相手アイコン(`profiles/...`)を 1 回の一括署名で閲覧 URL に変換する(ADR-0069)。
-/// 1 件の署名失敗でトーク全体を 500 にせず、失敗した添付は外しアイコンは `None` で返す。
+/// 1 件または全体の署名失敗でトーク全体を 500 にせず、失敗した添付は外しアイコンは `None` で返す。
 async fn sign_messages_and_partner_icon(
     deps: &DmDeps,
     viewer_id: UserId,
     stored_list: Vec<StoredDmMessage>,
     partner_icon_url: Option<&mut Option<String>>,
-) -> DomainResult<Vec<DmMessageItem>> {
+) -> Vec<DmMessageItem> {
     let mut paths: Vec<String> =
         stored_list.iter().flat_map(|m| m.media.iter().map(|f| f.storage_path.clone())).collect();
     let sign_partner =
@@ -264,13 +286,11 @@ async fn sign_messages_and_partner_icon(
     let urls = if paths.is_empty() {
         Vec::new()
     } else {
-        deps.media_storage.issue_download_urls(&paths).await?
+        match deps.media_storage.issue_download_urls(&paths).await {
+            Ok(urls) if urls.len() == paths.len() => urls,
+            _ => vec![None; paths.len()],
+        }
     };
-    if urls.len() != paths.len() {
-        return Err(DomainError::Internal(
-            "署名付き閲覧 URL の件数が保存先の件数と合わない".into(),
-        ));
-    }
     let mut urls = urls.into_iter();
     let mut out = Vec::with_capacity(stored_list.len());
     for stored in stored_list {
@@ -289,7 +309,7 @@ async fn sign_messages_and_partner_icon(
     if sign_partner && let Some(slot) = partner_icon_url {
         *slot = urls.next().flatten();
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -334,6 +354,13 @@ mod tests {
     struct FakeMediaStorage {
         objects: HashMap<String, StoredObjectInfo>,
         missing_sign: Vec<String>,
+        signed_calls: Mutex<Vec<Vec<String>>>,
+    }
+
+    impl FakeMediaStorage {
+        fn new(objects: HashMap<String, StoredObjectInfo>, missing_sign: Vec<String>) -> Self {
+            Self { objects, missing_sign, signed_calls: Mutex::new(Vec::new()) }
+        }
     }
 
     #[async_trait]
@@ -357,6 +384,7 @@ mod tests {
             &self,
             storage_paths: &[String],
         ) -> DomainResult<Vec<Option<String>>> {
+            self.signed_calls.lock().expect("lock").push(storage_paths.to_vec());
             Ok(storage_paths
                 .iter()
                 .map(|p| {
@@ -621,7 +649,7 @@ mod tests {
         let deps = DmDeps {
             rooms,
             messages: Arc::new(FakeMessageRepo { messages, logs: logs.clone() }),
-            media_storage: Arc::new(FakeMediaStorage { objects, missing_sign }),
+            media_storage: Arc::new(FakeMediaStorage::new(objects, missing_sign)),
             token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
             clock: Arc::new(FixedClock(now)),
         };
@@ -820,7 +848,7 @@ mod tests {
             StoredDmMessage {
                 message_id: DirectMessageId(2),
                 room_id: DirectMessageRoomId(2),
-                sender_id: UserId(3),
+                sender_id: UserId(6),
                 body: Some("過去メッセージ".into()),
                 sent_at: utc(2026, 12, 16, 10, 0),
                 is_read: true,
@@ -829,15 +857,15 @@ mod tests {
         ]));
         let mut p2 = partner(2, "山田 花子", false, false);
         p2.icon_url = Some("profiles/2/icon.png".into());
-        let mut p3 = partner(3, "退会 ユーザー", true, false);
-        p3.icon_url = Some("profiles/3/missing.png".into());
+        let mut p6 = partner(6, "佐藤 健", false, false);
+        p6.icon_url = Some("profiles/6/missing.png".into());
         let mut p5 = partner(5, "新規 相手", false, false);
         p5.icon_url = Some("profiles/5/icon.png".into());
 
         let mut partners = HashMap::new();
         partners.insert(UserId(1), partner(1, "田中 太郎", false, false));
         partners.insert(UserId(2), p2);
-        partners.insert(UserId(3), p3);
+        partners.insert(UserId(6), p6);
         partners.insert(UserId(5), p5);
 
         let rooms = Arc::new(FakeRoomRepo {
@@ -850,7 +878,7 @@ mod tests {
                 },
                 FakeRoom {
                     room_id: DirectMessageRoomId(2),
-                    members: RoomMembers::new(UserId(1), UserId(3)).expect("ordered"),
+                    members: RoomMembers::new(UserId(1), UserId(6)).expect("ordered"),
                     last_message_at: Some(utc(2026, 12, 16, 10, 0)),
                 },
             ]),
@@ -860,10 +888,10 @@ mod tests {
         let deps = DmDeps {
             rooms,
             messages: Arc::new(FakeMessageRepo { messages, logs }),
-            media_storage: Arc::new(FakeMediaStorage {
-                objects: HashMap::new(),
-                missing_sign: vec!["profiles/3/missing.png".into()],
-            }),
+            media_storage: Arc::new(FakeMediaStorage::new(
+                HashMap::new(),
+                vec!["profiles/6/missing.png".into()],
+            )),
             token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
             clock: Arc::new(FixedClock(now)),
         };
@@ -890,5 +918,164 @@ mod tests {
             Some("https://signed.example/profiles/2/icon.png")
         );
         assert_eq!(talk.messages[0].media[0].url, "https://signed.example/dm/2/ok.jpg");
+    }
+
+    #[tokio::test]
+    async fn sd17_sd18_退会済みと利用停止中の相手アイコンは署名せずnoneを返す() {
+        let now = utc(2026, 12, 17, 4, 0);
+        let messages = Arc::new(Mutex::new(vec![
+            StoredDmMessage {
+                message_id: DirectMessageId(1),
+                room_id: DirectMessageRoomId(1),
+                sender_id: UserId(3),
+                body: Some("退会前のメッセージ".into()),
+                sent_at: utc(2026, 12, 16, 10, 0),
+                is_read: true,
+                media: vec![],
+            },
+            StoredDmMessage {
+                message_id: DirectMessageId(2),
+                room_id: DirectMessageRoomId(2),
+                sender_id: UserId(4),
+                body: Some("停止前のメッセージ".into()),
+                sent_at: utc(2026, 12, 16, 11, 0),
+                is_read: true,
+                media: vec![],
+            },
+        ]));
+        let mut p3 = partner(3, "退会 ユーザー", true, false);
+        p3.icon_url = Some("profiles/3/icon.png".into());
+        let mut p4 = partner(4, "停止 ユーザー", false, true);
+        p4.icon_url = Some("profiles/4/icon.png".into());
+
+        let mut partners = HashMap::new();
+        partners.insert(UserId(1), partner(1, "田中 太郎", false, false));
+        partners.insert(UserId(3), p3);
+        partners.insert(UserId(4), p4);
+
+        let rooms = Arc::new(FakeRoomRepo {
+            partners,
+            rooms: Mutex::new(vec![
+                FakeRoom {
+                    room_id: DirectMessageRoomId(1),
+                    members: RoomMembers::new(UserId(1), UserId(3)).expect("ordered"),
+                    last_message_at: Some(utc(2026, 12, 16, 10, 0)),
+                },
+                FakeRoom {
+                    room_id: DirectMessageRoomId(2),
+                    members: RoomMembers::new(UserId(1), UserId(4)).expect("ordered"),
+                    last_message_at: Some(utc(2026, 12, 16, 11, 0)),
+                },
+            ]),
+            messages: messages.clone(),
+        });
+        let storage = Arc::new(FakeMediaStorage::new(HashMap::new(), vec![]));
+        let logs: LoggedOps = Arc::new(Mutex::new(Vec::new()));
+        let deps = DmDeps {
+            rooms,
+            messages: Arc::new(FakeMessageRepo { messages, logs }),
+            media_storage: storage.clone(),
+            token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        // ルーム一覧
+        let listed = list_rooms(&deps, UserId(1)).await.expect("list_rooms ok");
+        assert_eq!(listed.rooms.len(), 2);
+        assert!(listed.rooms.iter().all(|r| r.partner.icon_url.is_none()));
+
+        // 既存ルームを開く(退会済み・利用停止中)
+        let opened_deleted = open_room(&deps, UserId(1), UserId(3)).await.expect("open deleted ok");
+        assert_eq!(opened_deleted.partner.icon_url, None);
+        let opened_suspended =
+            open_room(&deps, UserId(1), UserId(4)).await.expect("open suspended ok");
+        assert_eq!(opened_suspended.partner.icon_url, None);
+
+        // メッセージ取得(退会済み・利用停止中)
+        let talk_deleted = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None)
+            .await
+            .expect("talk deleted ok");
+        assert_eq!(talk_deleted.partner.icon_url, None);
+        let talk_suspended = list_messages(&deps, UserId(1), DirectMessageRoomId(2), None, None)
+            .await
+            .expect("talk suspended ok");
+        assert_eq!(talk_suspended.partner.icon_url, None);
+
+        assert!(
+            storage.signed_calls.lock().expect("lock").is_empty(),
+            "退会済み・利用停止中の相手アイコンは一度も署名しない"
+        );
+    }
+
+    #[tokio::test]
+    async fn sd18_差分ポーリングafter_idありでは相手アイコンを署名せずnoneを返す() {
+        let now = utc(2026, 12, 17, 4, 0);
+        let messages = Arc::new(Mutex::new(vec![StoredDmMessage {
+            message_id: DirectMessageId(1),
+            room_id: DirectMessageRoomId(1),
+            sender_id: UserId(2),
+            body: Some("最初のメッセージ".into()),
+            sent_at: utc(2026, 12, 17, 3, 50),
+            is_read: true,
+            media: vec![],
+        }]));
+        let mut p2 = partner(2, "山田 花子", false, false);
+        p2.icon_url = Some("profiles/2/icon.png".into());
+
+        let mut partners = HashMap::new();
+        partners.insert(UserId(1), partner(1, "田中 太郎", false, false));
+        partners.insert(UserId(2), p2);
+
+        let rooms = Arc::new(FakeRoomRepo {
+            partners,
+            rooms: Mutex::new(vec![FakeRoom {
+                room_id: DirectMessageRoomId(1),
+                members: RoomMembers::new(UserId(1), UserId(2)).expect("ordered"),
+                last_message_at: Some(utc(2026, 12, 17, 3, 50)),
+            }]),
+            messages: messages.clone(),
+        });
+        let storage = Arc::new(FakeMediaStorage::new(HashMap::new(), vec![]));
+        let logs: LoggedOps = Arc::new(Mutex::new(Vec::new()));
+        let deps = DmDeps {
+            rooms,
+            messages: Arc::new(FakeMessageRepo { messages: messages.clone(), logs }),
+            media_storage: storage.clone(),
+            token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        // 新着なしのポーリング: 相手アイコンは None で、署名も一切呼ばれない
+        let polled_empty = list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(1), None)
+            .await
+            .expect("poll empty ok");
+        assert_eq!(polled_empty.partner.icon_url, None);
+        assert!(polled_empty.messages.is_empty());
+        assert!(storage.signed_calls.lock().expect("lock").is_empty());
+
+        // 写真付き新着が届いたポーリング: 新着添付だけ署名し、相手アイコンは署名せず None
+        messages.lock().expect("lock").push(StoredDmMessage {
+            message_id: DirectMessageId(2),
+            room_id: DirectMessageRoomId(1),
+            sender_id: UserId(2),
+            body: Some("新着です".into()),
+            sent_at: utc(2026, 12, 17, 3, 55),
+            is_read: false,
+            media: vec![StoredDmMedia {
+                sort_order: 1,
+                file_kind: MediaKind::Photo,
+                storage_path: "dm/2/new.jpg".into(),
+            }],
+        });
+        let polled_new = list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(1), None)
+            .await
+            .expect("poll new ok");
+        assert_eq!(polled_new.partner.icon_url, None);
+        assert_eq!(polled_new.messages.len(), 1);
+        assert_eq!(polled_new.messages[0].media[0].url, "https://signed.example/dm/2/new.jpg");
+        assert_eq!(
+            *storage.signed_calls.lock().expect("lock"),
+            vec![vec!["dm/2/new.jpg".to_string()]]
+        );
     }
 }
