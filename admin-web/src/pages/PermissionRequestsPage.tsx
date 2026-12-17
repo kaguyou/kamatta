@@ -20,14 +20,19 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
   const [requests, setRequests] = useState<PermissionRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // 一覧の取得の失敗(表を隠す)と、承認の失敗(表は残して上に出す)を分ける
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 増やすと一覧を取り直す(承認が 409 のとき。表は出したまま裏で取り直す)
+  const [reloadTick, setReloadTick] = useState(0);
 
   function selectScope(next: RequestScope) {
     if (next === scope) return;
     setScope(next);
     setLoading(true);
-    setError(null);
+    setLoadError(null);
+    setActionError(null);
   }
 
   useEffect(() => {
@@ -37,6 +42,7 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
       (list) => {
         if (!active) return;
         setRequests(list);
+        setLoadError(null);
         setLoading(false);
       },
       (e: unknown) => {
@@ -45,7 +51,7 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
           onUnauthorized?.();
           return;
         }
-        setError(e instanceof Error ? e.message : "申請一覧の取得に失敗しました。");
+        setLoadError(e instanceof Error ? e.message : "申請一覧の取得に失敗しました。");
         setLoading(false);
       },
     );
@@ -53,11 +59,11 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
     return () => {
       active = false;
     };
-  }, [scope, onUnauthorized]);
+  }, [scope, onUnauthorized, reloadTick]);
 
   async function handleApprove(item: PermissionRequestItem) {
     setBusyId(item.request_id);
-    setError(null);
+    setActionError(null);
     setNotice(null);
     try {
       const outcome = await approvePermissionRequest(item.request_id);
@@ -83,7 +89,11 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
         onUnauthorized?.();
         return;
       }
-      setError(e instanceof Error ? e.message : "承認に失敗しました。");
+      setActionError(e instanceof Error ? e.message : "承認に失敗しました。");
+      // 409 = ほかの管理者が先に承認して実行済みになった等。手元の一覧が古いので取り直す
+      if (e instanceof ApiClientError && e.status === 409) {
+        setReloadTick((t) => t + 1);
+      }
     } finally {
       setBusyId(null);
     }
@@ -144,14 +154,19 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
           {notice}
         </p>
       )}
-      {error && (
+      {loadError && (
         <p role="alert" className="alert-error">
-          {error}
+          {loadError}
+        </p>
+      )}
+      {actionError && (
+        <p role="alert" className="alert-error">
+          {actionError}
         </p>
       )}
       {loading && <p>読み込み中...</p>}
 
-      {!loading && !error && (
+      {!loading && !loadError && (
         <table className="data-table">
           <thead>
             <tr>
