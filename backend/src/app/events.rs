@@ -2166,6 +2166,7 @@ mod tests {
             cancel_participation(&deps, outsider, eid).await,
             Err(DomainError::NotFound)
         ));
+        assert!(matches!(toggle_like(&deps, outsider, eid).await, Err(DomainError::NotFound)));
         assert!(matches!(toggle_share(&deps, outsider, eid).await, Err(DomainError::NotFound)));
         assert!(matches!(
             create_announcement(&deps, outsider, eid, "お知らせ").await,
@@ -2765,5 +2766,35 @@ mod tests {
             r#"Conflict("開始日時を過ぎたイベントは中止できません")"#
         );
         assert_eq!(repos.0.lock().expect("lock").events[0].status, EventStatus::Scheduled);
+    }
+
+    #[tokio::test]
+    async fn sd08_定員到達の通知は最後の1人が参加したときだけ主催者へ送る() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+        let mut cmd = sample_create_cmd();
+        cmd.capacity = Some(2);
+        let ev = create_event(&deps, UserId(1), cmd).await.expect("create");
+        let full_count = |repos: &FakeRepos| {
+            repos
+                .0
+                .lock()
+                .expect("lock")
+                .notifications
+                .iter()
+                .filter(|n| {
+                    n.0 == UserId(1)
+                        && n.3 == NOTIFICATION_KIND_EVENT_PARTICIPATION
+                        && n.4.starts_with("イベントが定員に達しました")
+                })
+                .count()
+        };
+
+        // 1 人目(残り 1): 参加の通知だけで、定員到達は出ない
+        join_event(&deps, UserId(2), ev.event_id).await.expect("join 2");
+        assert_eq!(full_count(&repos), 0);
+        // 2 人目で定員に達する → 定員到達を 1 件
+        join_event(&deps, UserId(4), ev.event_id).await.expect("join 4");
+        assert_eq!(full_count(&repos), 1);
     }
 }
