@@ -2688,7 +2688,7 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
         ("ev-u4", "teacher@g.neec.ac.jp"),
     ] {
         sqlx::query(
-            "INSERT INTO google_accounts (google_account_id, google_email, user_status)
+            "INSERT INTO google_accounts (google_sub, google_email, user_status)
              VALUES ($1, $2, 1)",
         )
         .bind(sub)
@@ -2699,7 +2699,7 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
     }
     let (u1,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ev-u1', 1, 1, 'a024c1001', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-u1'), 1, 1, 'a024c1001', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2707,7 +2707,7 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
     .expect("u1");
     let (u2,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ev-u2', 1, 1, 'a024c1002', false, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-u2'), 1, 1, 'a024c1002', false, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2715,7 +2715,7 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
     .expect("u2");
     let (u3,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ev-u3', 1, 1, 'a024c1003', true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-u3'), 1, 1, 'a024c1003', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2723,7 +2723,7 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
     .expect("u3");
     let (u4,): (i64,) = sqlx::query_as(
         "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-         VALUES ('ev-u4', 1, 2, NULL, true, $1) RETURNING user_id",
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'ev-u4'), 1, 2, NULL, true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
@@ -2999,7 +2999,7 @@ async fn pg_events_範囲外の参照と主催者以外の編集と中止後の�
     for (i, dept) in [(1, depts[0]), (2, depts[0]), (3, depts[1])] {
         let sub = format!("guard-u{i}");
         sqlx::query(
-            "INSERT INTO google_accounts (google_account_id, google_email, user_status) VALUES ($1, $2, 1)",
+            "INSERT INTO google_accounts (google_sub, google_email, user_status) VALUES ($1, $2, 1)",
         )
         .bind(&sub)
         .bind(format!("a024c400{i}@g.neec.ac.jp"))
@@ -3008,7 +3008,7 @@ async fn pg_events_範囲外の参照と主催者以外の編集と中止後の�
         .expect("ga");
         let (uid,): (i64,) = sqlx::query_as(
             "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-             VALUES ($1, 1, 1, $2, true, $3) RETURNING user_id",
+             VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 1, $2, true, $3) RETURNING user_id",
         )
         .bind(&sub)
         .bind(format!("a024c400{i}"))
@@ -3178,7 +3178,7 @@ async fn pg_events_定員1名のイベントへの同時参加で排他ロック
         let sub = format!("conc-u{i}");
         let email = format!("a024c200{i}@g.neec.ac.jp");
         sqlx::query(
-            "INSERT INTO google_accounts (google_account_id, google_email, user_status) VALUES ($1, $2, 1)",
+            "INSERT INTO google_accounts (google_sub, google_email, user_status) VALUES ($1, $2, 1)",
         )
         .bind(&sub)
         .bind(&email)
@@ -3187,7 +3187,7 @@ async fn pg_events_定員1名のイベントへの同時参加で排他ロック
         .expect("ga");
         let (uid,): (i64,) = sqlx::query_as(
             "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-             VALUES ($1, 1, 1, $2, true, $3) RETURNING user_id",
+             VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 1, $2, true, $3) RETURNING user_id",
         )
         .bind(&sub)
         .bind(format!("a024c200{i}"))
@@ -3302,7 +3302,7 @@ async fn pg_events_sd42_前日のお知らせはjst翌日開催のみ通知設�
     for (i, notify_on) in [(1, true), (2, true), (3, false), (4, true)] {
         let sub = format!("sd42-u{i}");
         sqlx::query(
-            "INSERT INTO google_accounts (google_account_id, google_email, user_status) VALUES ($1, $2, 1)",
+            "INSERT INTO google_accounts (google_sub, google_email, user_status) VALUES ($1, $2, 1)",
         )
         .bind(&sub)
         .bind(format!("a024c300{i}@g.neec.ac.jp"))
@@ -3311,7 +3311,7 @@ async fn pg_events_sd42_前日のお知らせはjst翌日開催のみ通知設�
         .expect("ga");
         let (uid,): (i64,) = sqlx::query_as(
             "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
-             VALUES ($1, 1, 1, $2, $3, $4) RETURNING user_id",
+             VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 1, $2, $3, $4) RETURNING user_id",
         )
         .bind(&sub)
         .bind(format!("a024c300{i}"))
