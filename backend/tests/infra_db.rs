@@ -5582,3 +5582,1200 @@ async fn pg_events_sd42_前日のお知らせはjst翌日開催のみ通知設�
             .expect("json");
     assert_eq!(b2["notified_count"], 0);
 }
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_social_フォロー一覧と共有一覧と通報対象5種と通知タブと同時フォローを実dbで検証する() {
+    use kamatta_backend::domain::department::DepartmentId;
+    use kamatta_backend::domain::post::{PostId, PostViewer};
+    use kamatta_backend::domain::social::{
+        CreateReportInput, FollowFilter, FollowRepo, FollowTab, NotificationFilter,
+        NotificationRepo, ReportReason, ReportRepo, ReportTargetType, SocialProfileRepo,
+    };
+    use kamatta_backend::domain::user::UserType;
+    use kamatta_backend::infra::pg_social::PgSocialRepo;
+
+    let pool = connect_test_db().await;
+    sqlx::query(
+        "TRUNCATE TABLE post_reports, user_reports, event_reports, question_reports,
+                        direct_message_reports, reports, notifications,
+                        user_notification_settings, notification_type_settings,
+                        follows, post_shares, post_likes, post_visibility_targets,
+                        post_media_files, poll_votes, poll_options, posts,
+                        direct_messages, direct_message_rooms,
+                        event_questions, event_announcements, event_participations,
+                        event_visibility_targets, events,
+                        user_operation_logs, auto_login_tokens, profiles,
+                        users, google_accounts, departments
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(&pool)
+    .await
+    .expect("truncate social 2");
+
+    let now = fixed_time();
+    let (dept1,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name)
+         VALUES ('ITカレッジ', 'AIシステム科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept1");
+    let (dept2,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name)
+         VALUES ('デザインカレッジ', 'デザイン科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept2");
+
+    // u1(AI科 2年)・u2(デザイン科 1年)・u3(削除済み)・u4(AI科 3年)・u5(DM の部外者)
+    let mut ids = Vec::new();
+    for (i, dept, grade, name) in [
+        (1, dept1, 2, "田中 太郎"),
+        (2, dept2, 1, "山田 花子"),
+        (3, dept1, 1, "削除 済子"),
+        (4, dept1, 3, "佐藤 健"),
+        (5, dept2, 4, "鈴木 美咲"),
+    ] {
+        let sub = format!("sub-f{i}");
+        sqlx::query(
+            "INSERT INTO google_accounts (google_sub, google_email, user_status)
+             VALUES ($1, $2, 1)",
+        )
+        .bind(&sub)
+        .bind(format!("a024c010{i}@g.neec.ac.jp"))
+        .execute(&pool)
+        .await
+        .expect("gacc");
+        let (uid,): (i64,) = sqlx::query_as(
+            "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+             VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 1, $2, true, $3) RETURNING user_id",
+        )
+        .bind(&sub)
+        .bind(format!("a024c010{i}"))
+        .bind(now)
+        .fetch_one(&pool)
+        .await
+        .expect("user");
+        sqlx::query(
+            "INSERT INTO profiles (user_id, display_name, department_id, grade) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(uid)
+        .bind(name)
+        .bind(dept)
+        .bind(grade)
+        .execute(&pool)
+        .await
+        .expect("profile");
+        ids.push(uid);
+    }
+    let (u1, u2, u3, u4, u5) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
+
+    // u2→u1・u3→u1・u1→u2 のフォロー(件数も合わせる)。その後 u3 を削除済みにする
+    for (follower, followee) in [(u2, u1), (u3, u1), (u1, u2)] {
+        sqlx::query(
+            "INSERT INTO follows (followee_id, follower_id, followed_at) VALUES ($1, $2, $3)",
+        )
+        .bind(followee)
+        .bind(follower)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("follow");
+    }
+    sqlx::query("UPDATE profiles SET follower_count = 2, following_count = 1 WHERE user_id = $1")
+        .bind(u1)
+        .execute(&pool)
+        .await
+        .expect("u1 counts");
+    sqlx::query("UPDATE profiles SET follower_count = 1, following_count = 1 WHERE user_id = $1")
+        .bind(u2)
+        .execute(&pool)
+        .await
+        .expect("u2 counts");
+    sqlx::query("UPDATE users SET is_deleted = true, deleted_at = $2 WHERE user_id = $1")
+        .bind(u3)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("delete u3");
+
+    let repo = PgSocialRepo::new(pool.clone());
+
+    // sd21: フォロワー一覧は削除済みの u3 を出さず、u2 は相互フォロー
+    let followers = repo
+        .list_follows(UserId(u1), UserId(u1), FollowTab::Followers, &FollowFilter::default(), 20, 0)
+        .await
+        .expect("followers");
+    assert_eq!(followers.len(), 1);
+    assert_eq!(followers[0].user_id, UserId(u2));
+    assert!(followers[0].is_following && followers[0].is_followed_by);
+    assert_eq!(followers[0].college.as_deref(), Some("デザインカレッジ"));
+
+    let following = repo
+        .list_follows(UserId(u1), UserId(u1), FollowTab::Following, &FollowFilter::default(), 20, 0)
+        .await
+        .expect("following");
+    assert_eq!(following.iter().map(|f| f.user_id).collect::<Vec<_>>(), vec![UserId(u2)]);
+
+    // 名前で探す・所属で絞り込む(LIKE の % はエスケープされて文字として探す)
+    let by_name = FollowFilter::normalized(Some("花子"), None, None, None).expect("filter");
+    assert_eq!(
+        repo.list_follows(UserId(u1), UserId(u1), FollowTab::Followers, &by_name, 20, 0)
+            .await
+            .expect("by name")
+            .len(),
+        1
+    );
+    let percent = FollowFilter::normalized(Some("%"), None, None, None).expect("filter %");
+    assert!(
+        repo.list_follows(UserId(u1), UserId(u1), FollowTab::Followers, &percent, 20, 0)
+            .await
+            .expect("percent")
+            .is_empty()
+    );
+    let by_college =
+        FollowFilter::normalized(None, Some("ITカレッジ"), None, None).expect("filter college");
+    assert!(
+        repo.list_follows(UserId(u1), UserId(u1), FollowTab::Followers, &by_college, 20, 0)
+            .await
+            .expect("college")
+            .is_empty()
+    );
+    let by_dept_grade =
+        FollowFilter::normalized(None, None, Some(dept2), Some(1)).expect("filter dept grade");
+    assert_eq!(
+        repo.list_follows(UserId(u1), UserId(u1), FollowTab::Followers, &by_dept_grade, 20, 0)
+            .await
+            .expect("dept grade")
+            .len(),
+        1
+    );
+    assert_eq!(
+        repo.find_relationship(UserId(u1), UserId(u2)).await.expect("relationship"),
+        (true, true)
+    );
+    // 削除済みのユーザーのプロフィールは取れない(404 の元)
+    assert!(repo.find_active_profile(UserId(u3)).await.expect("deleted profile").is_none());
+
+    // sd21・sd22: 同じ相手へのフォロー切り替えが同時に 2 回来ても、行と件数が食い違わない
+    let (a, b) = tokio::join!(
+        repo.toggle_follow(UserId(u1), UserId(u4), now),
+        repo.toggle_follow(UserId(u1), UserId(u4), now)
+    );
+    let a = a.expect("toggle a");
+    let b = b.expect("toggle b");
+    assert_ne!(a.following, b.following, "片方が登録、もう片方が解除になる");
+    let (rows,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM follows WHERE follower_id = $1 AND followee_id = $2")
+            .bind(u1)
+            .bind(u4)
+            .fetch_one(&pool)
+            .await
+            .expect("rows");
+    let (u4_followers, u1_following): (i32, i32) = sqlx::query_as(
+        "SELECT (SELECT follower_count FROM profiles WHERE user_id = $1),
+                (SELECT following_count FROM profiles WHERE user_id = $2)",
+    )
+    .bind(u4)
+    .bind(u1)
+    .fetch_one(&pool)
+    .await
+    .expect("counts");
+    assert_eq!(rows, 0);
+    assert_eq!(u4_followers, 0);
+    assert_eq!(u1_following, 1);
+
+    // 利用停止中(google_accounts.user_status = 2)の u6 と、あとで削除する u7 を作る。
+    // u6 ⇄ u1 は相互フォロー(件数も合わせる)、u7 は利用中のまま始める
+    let mut extra = Vec::new();
+    for (i, status, name) in [(6, 2, "停止 中子"), (7, 1, "後で 消子")] {
+        let sub = format!("sub-f{i}");
+        sqlx::query(
+            "INSERT INTO google_accounts (google_sub, google_email, user_status, suspend_reason, suspended_at)
+             VALUES ($1, $2, $3,
+                     CASE WHEN $3 = 2 THEN '迷惑行為' END,
+                     CASE WHEN $3 = 2 THEN $4::timestamptz END)",
+        )
+        .bind(&sub)
+        .bind(format!("a024c010{i}@g.neec.ac.jp"))
+        .bind(status)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("gacc extra");
+        let (uid,): (i64,) = sqlx::query_as(
+            "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+             VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 1, $2, true, $3) RETURNING user_id",
+        )
+        .bind(&sub)
+        .bind(format!("a024c010{i}"))
+        .bind(now)
+        .fetch_one(&pool)
+        .await
+        .expect("user extra");
+        sqlx::query(
+            "INSERT INTO profiles (user_id, display_name, department_id, grade) VALUES ($1, $2, $3, 2)",
+        )
+        .bind(uid)
+        .bind(name)
+        .bind(dept1)
+        .execute(&pool)
+        .await
+        .expect("profile extra");
+        extra.push(uid);
+    }
+    let (u6, u7) = (extra[0], extra[1]);
+    for (follower, followee) in [(u6, u1), (u1, u6)] {
+        sqlx::query(
+            "INSERT INTO follows (followee_id, follower_id, followed_at) VALUES ($1, $2, $3)",
+        )
+        .bind(followee)
+        .bind(follower)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("follow u6");
+    }
+    sqlx::query(
+        "UPDATE profiles
+            SET follower_count = follower_count + 1, following_count = following_count + 1
+          WHERE user_id IN ($1, $2)",
+    )
+    .bind(u1)
+    .bind(u6)
+    .execute(&pool)
+    .await
+    .expect("u1 u6 counts");
+
+    // product-specs/アカウントと設定.md: 利用停止中の人は、プロフィール・一覧・フォロー切り替えに出さない(404)
+    assert!(repo.find_active_profile(UserId(u6)).await.expect("suspended profile").is_none());
+    let followers_now = repo
+        .list_follows(UserId(u1), UserId(u1), FollowTab::Followers, &FollowFilter::default(), 20, 0)
+        .await
+        .expect("followers with suspended");
+    assert_eq!(followers_now.iter().map(|f| f.user_id).collect::<Vec<_>>(), vec![UserId(u2)]);
+    let following_now = repo
+        .list_follows(UserId(u1), UserId(u1), FollowTab::Following, &FollowFilter::default(), 20, 0)
+        .await
+        .expect("following with suspended");
+    assert_eq!(following_now.iter().map(|f| f.user_id).collect::<Vec<_>>(), vec![UserId(u2)]);
+
+    // 停止中の相手へのフォロー切り替えは NotFound で、行・件数・通知・操作ログのどれも変えない
+    let counts_of = |uid: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (i32, i32)>(
+                "SELECT follower_count, following_count FROM profiles WHERE user_id = $1",
+            )
+            .bind(uid)
+            .fetch_one(&pool)
+            .await
+            .expect("counts of")
+        }
+    };
+    let (u1_before, u6_before) = (counts_of(u1).await, counts_of(u6).await);
+    let logs_before: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM user_operation_logs")
+        .fetch_one(&pool)
+        .await
+        .expect("logs before");
+    let to_suspended = repo.toggle_follow(UserId(u1), UserId(u6), now).await;
+    assert!(
+        matches!(to_suspended, Err(kamatta_backend::domain::error::DomainError::NotFound)),
+        "停止中の相手へのフォロー切り替えは NotFound: {to_suspended:?}"
+    );
+    let (u1_u6_rows,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM follows WHERE follower_id = $1 AND followee_id = $2 AND is_deleted = false",
+    )
+    .bind(u1)
+    .bind(u6)
+    .fetch_one(&pool)
+    .await
+    .expect("u1 u6 rows");
+    assert_eq!(u1_u6_rows, 1);
+    assert_eq!((counts_of(u1).await, counts_of(u6).await), (u1_before, u6_before));
+    let (u6_notifs,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM notifications WHERE to_user_id = $1")
+            .bind(u6)
+            .fetch_one(&pool)
+            .await
+            .expect("u6 notifs");
+    assert_eq!(u6_notifs, 0, "停止中の人にフォロー通知を出さない");
+
+    // レビュー 2: app が find_active_profile で確かめた後に相手が削除された場合。
+    // 削除(sd23)で論理削除された follows 行を生き返らせず、件数も増やさずに NotFound を返す
+    assert!(repo.find_active_profile(UserId(u7)).await.expect("u7 profile").is_some());
+    sqlx::query(
+        "INSERT INTO follows (followee_id, follower_id, followed_at, is_deleted, deleted_at)
+         VALUES ($1, $2, $3, true, $3)",
+    )
+    .bind(u7)
+    .bind(u1)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("deleted follow u1 u7");
+    sqlx::query("UPDATE users SET is_deleted = true, deleted_at = $2 WHERE user_id = $1")
+        .bind(u7)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("delete u7");
+    let (u1_before, u7_before) = (counts_of(u1).await, counts_of(u7).await);
+    let to_deleted = repo.toggle_follow(UserId(u1), UserId(u7), now).await;
+    assert!(
+        matches!(to_deleted, Err(kamatta_backend::domain::error::DomainError::NotFound)),
+        "削除された相手へのフォロー切り替えは NotFound: {to_deleted:?}"
+    );
+    let (revived,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM follows WHERE follower_id = $1 AND followee_id = $2 AND is_deleted = false",
+    )
+    .bind(u1)
+    .bind(u7)
+    .fetch_one(&pool)
+    .await
+    .expect("revived");
+    assert_eq!(revived, 0, "削除済みの follows 行を生き返らせない");
+    assert_eq!((counts_of(u1).await, counts_of(u7).await), (u1_before, u7_before));
+    let (u7_notifs,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM notifications WHERE to_user_id = $1")
+            .bind(u7)
+            .fetch_one(&pool)
+            .await
+            .expect("u7 notifs");
+    assert_eq!(u7_notifs, 0);
+    let logs_after: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM user_operation_logs")
+        .fetch_one(&pool)
+        .await
+        .expect("logs after");
+    assert_eq!(logs_after, logs_before, "断ったフォロー切り替えは操作ログも書かない");
+
+    // sd19-19〜24: 共有した投稿は、公開範囲内のものだけを共有した人の名前つきで返す
+    let (p_public,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, '全体の投稿', $2, 1, false, false) RETURNING post_id",
+    )
+    .bind(u2)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("p_public");
+    let (p_dept2,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, 'デザイン科限定', $2, 2, false, false) RETURNING post_id",
+    )
+    .bind(u2)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("p_dept2");
+    sqlx::query("INSERT INTO post_visibility_targets (post_id, department_id) VALUES ($1, $2)")
+        .bind(p_dept2)
+        .bind(dept2)
+        .execute(&pool)
+        .await
+        .expect("pvt");
+    for p in [p_public, p_dept2] {
+        sqlx::query("INSERT INTO post_shares (user_id, post_id, shared_at) VALUES ($1, $2, $3)")
+            .bind(u1)
+            .bind(p)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .expect("share");
+    }
+    let viewer_u1 = PostViewer {
+        user_id: UserId(u1),
+        user_type: UserType::Student,
+        department_id: Some(DepartmentId(dept1)),
+    };
+    let shared = repo.list_shared_posts(UserId(u1), &viewer_u1, 20, 0).await.expect("shared");
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].post_id, PostId(p_public));
+    assert_eq!(shared[0].shared_by_display_name.as_deref(), Some("田中 太郎"));
+
+    // sd06-3〜14: 通報する対象 5 種の取得(範囲外・削除済み・部外者は取れない)
+    let (ev_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at, visibility, has_capacity, event_status, posted_at, venue_type, event_place)
+         VALUES ($1, '交流会', '山田 花子', $2, $3, 1, false, 1, $4, 3, 'https://example.com')
+         RETURNING event_id",
+    )
+    .bind(u2)
+    .bind(now + TimeDelta::days(5))
+    .bind(now + TimeDelta::days(5) + TimeDelta::hours(2))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("event");
+    let (q_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO event_questions (event_id, author_id, question_body, posted_at)
+         VALUES ($1, $2, '何時からですか', $3) RETURNING question_id",
+    )
+    .bind(ev_id)
+    .bind(u2)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("question");
+    let (room_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_message_rooms (member1_id, member2_id, created_at)
+         VALUES ($1, $2, $3) RETURNING direct_message_room_id",
+    )
+    .bind(u1.min(u2))
+    .bind(u1.max(u2))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("room");
+    let (dm_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, 'こんにちは', $3) RETURNING direct_message_id",
+    )
+    .bind(room_id)
+    .bind(u2)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("dm");
+
+    let post_prev = repo
+        .find_target_preview(&viewer_u1, ReportTargetType::Post, p_public)
+        .await
+        .expect("post preview")
+        .expect("post visible");
+    assert_eq!(post_prev.display_name, "山田 花子");
+    assert_eq!(post_prev.summary, "全体の投稿");
+    assert!(
+        repo.find_target_preview(&viewer_u1, ReportTargetType::Post, p_dept2)
+            .await
+            .expect("scoped")
+            .is_none()
+    );
+    let user_prev = repo
+        .find_target_preview(&viewer_u1, ReportTargetType::User, u2)
+        .await
+        .expect("user preview")
+        .expect("user");
+    assert_eq!(user_prev.summary, "デザインカレッジ・デザイン科 1年");
+    assert!(
+        repo.find_target_preview(&viewer_u1, ReportTargetType::User, u3)
+            .await
+            .expect("deleted user")
+            .is_none()
+    );
+    assert!(
+        repo.find_target_preview(&viewer_u1, ReportTargetType::User, u6)
+            .await
+            .expect("suspended user")
+            .is_none(),
+        "利用停止中の人は通報の対象として出さない(404 の元)"
+    );
+    let ev_prev = repo
+        .find_target_preview(&viewer_u1, ReportTargetType::Event, ev_id)
+        .await
+        .expect("event preview")
+        .expect("event");
+    assert_eq!(ev_prev.summary, "交流会");
+    let q_prev = repo
+        .find_target_preview(&viewer_u1, ReportTargetType::Question, q_id)
+        .await
+        .expect("question preview")
+        .expect("question");
+    assert_eq!(q_prev.summary, "何時からですか");
+    let dm_prev = repo
+        .find_target_preview(&viewer_u1, ReportTargetType::DirectMessage, dm_id)
+        .await
+        .expect("dm preview")
+        .expect("dm");
+    assert_eq!(dm_prev.summary, "こんにちは");
+    let viewer_u5 = PostViewer {
+        user_id: UserId(u5),
+        user_type: UserType::Student,
+        department_id: Some(DepartmentId(dept2)),
+    };
+    assert!(
+        repo.find_target_preview(&viewer_u5, ReportTargetType::DirectMessage, dm_id)
+            .await
+            .expect("outsider dm")
+            .is_none(),
+        "DM の部外者には見せない"
+    );
+
+    // 5 種とも登録でき、登録後は「通報済み」になる
+    for (target_type, target_id) in [
+        (ReportTargetType::Post, p_public),
+        (ReportTargetType::User, u2),
+        (ReportTargetType::Event, ev_id),
+        (ReportTargetType::Question, q_id),
+        (ReportTargetType::DirectMessage, dm_id),
+    ] {
+        repo.create_report(
+            UserId(u1),
+            &CreateReportInput { target_type, target_id, reason: ReportReason::Spam, detail: None },
+            now,
+        )
+        .await
+        .expect("report");
+        let prev = repo
+            .find_target_preview(&viewer_u1, target_type, target_id)
+            .await
+            .expect("preview after")
+            .expect("visible");
+        assert!(prev.already_reported);
+    }
+    let (sub_total,): (i64,) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM post_reports) + (SELECT COUNT(*) FROM user_reports)
+              + (SELECT COUNT(*) FROM event_reports) + (SELECT COUNT(*) FROM question_reports)
+              + (SELECT COUNT(*) FROM direct_message_reports)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("subtype count");
+    assert_eq!(sub_total, 5);
+
+    // sd16: タブの分け方(投稿を指す通知とフォロー → 投稿、イベントを指す通知 → イベント)
+    for (kind, post_id, event_id, actor) in [
+        (1, Some(p_public), None, Some(u2)),
+        (4, None, None, Some(u2)),
+        (1, None, Some(ev_id), Some(u2)),
+        (10, None, Some(ev_id), None),
+    ] {
+        sqlx::query(
+            "INSERT INTO notifications (to_user_id, actor_user_id, post_id, event_id, notification_kind, notification_detail, created_at)
+             VALUES ($1, $2, $3, $4, $5, 'd', $6)",
+        )
+        .bind(u1)
+        .bind(actor)
+        .bind(post_id)
+        .bind(event_id)
+        .bind(kind)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("notif");
+    }
+    let (posts_tab, marked_posts) =
+        repo.list_and_mark_read(UserId(u1), NotificationFilter::Posts, 20, 0).await.expect("posts");
+    assert_eq!(posts_tab.len(), 2);
+    assert_eq!(marked_posts, 2);
+    let (events_tab, _) = repo
+        .list_and_mark_read(UserId(u1), NotificationFilter::Events, 20, 0)
+        .await
+        .expect("events");
+    assert_eq!(events_tab.len(), 2);
+    assert!(events_tab.iter().all(|n| n.event_title.as_deref() == Some("交流会")));
+    let (all_tab, marked_all) =
+        repo.list_and_mark_read(UserId(u1), NotificationFilter::All, 20, 0).await.expect("all");
+    assert_eq!(all_tab.len(), 4);
+    assert_eq!(marked_all, 0, "タブごとに開いた時点で既読になっている");
+}
+
+/// レビュー対応(ADR-0086 の形 1): フォローの切り替えと通報は、操作ログが書けなければ何も残さない。
+/// 操作ログの INSERT だけを失敗させるトリガーを、このテストの中だけ置く(infra テストは 1 本ずつ回る)。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_social_フォロー切り替えと通報は操作ログの記録に失敗したら何も残さない() {
+    use kamatta_backend::domain::social::{
+        CreateReportInput, FollowRepo, ReportReason, ReportRepo, ReportTargetType,
+    };
+    use kamatta_backend::infra::pg_social::PgSocialRepo;
+
+    let pool = connect_test_db().await;
+    sqlx::query(
+        "TRUNCATE TABLE post_reports, user_reports, event_reports, question_reports,
+                        direct_message_reports, reports, notifications,
+                        user_notification_settings, notification_type_settings,
+                        follows, user_operation_logs, auto_login_tokens, profiles,
+                        users, google_accounts, departments
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(&pool)
+    .await
+    .expect("truncate social 3");
+
+    let now = fixed_time();
+    let (dept,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name)
+         VALUES ('ITカレッジ', 'AIシステム科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept");
+    let mut ids = Vec::new();
+    for i in 1..=2 {
+        let sub = format!("sub-tx{i}");
+        sqlx::query(
+            "INSERT INTO google_accounts (google_sub, google_email, user_status)
+             VALUES ($1, $2, 1)",
+        )
+        .bind(&sub)
+        .bind(format!("a024c020{i}@g.neec.ac.jp"))
+        .execute(&pool)
+        .await
+        .expect("gacc");
+        let (uid,): (i64,) = sqlx::query_as(
+            "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+             VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = $1), 1, 1, $2, true, $3) RETURNING user_id",
+        )
+        .bind(&sub)
+        .bind(format!("a024c020{i}"))
+        .bind(now)
+        .fetch_one(&pool)
+        .await
+        .expect("user");
+        sqlx::query(
+            "INSERT INTO profiles (user_id, display_name, department_id, grade) VALUES ($1, $2, $3, 1)",
+        )
+        .bind(uid)
+        .bind(format!("利用者 {i}"))
+        .bind(dept)
+        .execute(&pool)
+        .await
+        .expect("profile");
+        ids.push(uid);
+    }
+    let (u1, u2) = (ids[0], ids[1]);
+    let repo = PgSocialRepo::new(pool.clone());
+
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION kamatta_test_fail_social_log() RETURNS trigger AS $$
+         BEGIN RAISE EXCEPTION 'test: user_operation_logs insert fails'; END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_social_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old trigger");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_social_log BEFORE INSERT ON user_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_social_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let follow = repo.toggle_follow(UserId(u1), UserId(u2), now).await;
+    let report = repo
+        .create_report(
+            UserId(u1),
+            &CreateReportInput {
+                target_type: ReportTargetType::User,
+                target_id: u2,
+                reason: ReportReason::Spam,
+                detail: None,
+            },
+            now,
+        )
+        .await;
+
+    sqlx::query("DROP TRIGGER kamatta_test_fail_social_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop trigger");
+    sqlx::query("DROP FUNCTION kamatta_test_fail_social_log()")
+        .execute(&pool)
+        .await
+        .expect("drop fn");
+
+    assert!(follow.is_err(), "操作ログが書けなければフォローも失敗する: {follow:?}");
+    assert!(report.is_err(), "操作ログが書けなければ通報も失敗する: {report:?}");
+    let (follows, notifs, reports, user_reports, logs): (i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM follows), (SELECT COUNT(*) FROM notifications),
+                (SELECT COUNT(*) FROM reports), (SELECT COUNT(*) FROM user_reports),
+                (SELECT COUNT(*) FROM user_operation_logs)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("counts");
+    assert_eq!((follows, notifs, reports, user_reports, logs), (0, 0, 0, 0, 0));
+    let counts: Vec<(i32, i32)> =
+        sqlx::query_as("SELECT follower_count, following_count FROM profiles ORDER BY user_id ASC")
+            .fetch_all(&pool)
+            .await
+            .expect("profile counts");
+    assert_eq!(counts, vec![(0, 0), (0, 0)], "件数の ±1 も元に戻る");
+
+    // トリガーを外せば、同じ操作がそのまま通る(フォロー・通知・通報・操作ログ 2 件)
+    assert!(repo.toggle_follow(UserId(u1), UserId(u2), now).await.expect("follow ok").following);
+    repo.create_report(
+        UserId(u1),
+        &CreateReportInput {
+            target_type: ReportTargetType::User,
+            target_id: u2,
+            reason: ReportReason::Spam,
+            detail: None,
+        },
+        now,
+    )
+    .await
+    .expect("report ok");
+    let (follows, notifs, reports, logs): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM follows), (SELECT COUNT(*) FROM notifications),
+                (SELECT COUNT(*) FROM reports), (SELECT COUNT(*) FROM user_operation_logs)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("counts ok");
+    assert_eq!((follows, notifs, reports, logs), (1, 1, 1, 2));
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_social_プロフィール編集とフォロー物理削除と通知既読化と同時重複通報を実dbで検証する() {
+    use kamatta_backend::domain::social::{
+        CreateReportInput, FollowRepo, NotificationFilter, NotificationRepo, ReportReason,
+        ReportRepo, ReportTargetType, SocialProfileRepo, UserNotificationSettingRepo,
+    };
+    use kamatta_backend::infra::pg_social::PgSocialRepo;
+
+    let pool = connect_test_db().await;
+    sqlx::query(
+        "TRUNCATE TABLE post_reports, user_reports, event_reports, question_reports,
+                        direct_message_reports, reports, notifications,
+                        user_notification_settings, notification_type_settings,
+                        follows, post_shares, post_likes, post_visibility_targets,
+                        post_media_files, poll_votes, poll_options, posts,
+                        direct_messages, direct_message_rooms,
+                        event_questions, event_announcements, event_participations,
+                        event_visibility_targets, events,
+                        user_operation_logs, auto_login_tokens, profiles,
+                        users, google_accounts, departments
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(&pool)
+    .await
+    .expect("truncate social");
+
+    let now = fixed_time();
+    let (dept1,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name)
+         VALUES ('ITカレッジ', 'AIシステム科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept1");
+    let (dept2,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name)
+         VALUES ('デザインカレッジ', 'デザイン科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept2");
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
+         VALUES ('sub-s1', 'a024c0001@g.neec.ac.jp', 1),
+                ('sub-s2', 'a024c0002@g.neec.ac.jp', 1)",
+    )
+    .execute(&pool)
+    .await
+    .expect("gaccs");
+
+    let (u1,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-s1'), 1, 1, 'a024c0001', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u1");
+    let (u2,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-s2'), 1, 1, 'a024c0002', true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u2");
+
+    sqlx::query(
+        "INSERT INTO profiles (user_id, display_name, department_id, grade)
+         VALUES ($1, '田中 太郎', $2, 2), ($3, '山田 花子', $4, 1)",
+    )
+    .bind(u1)
+    .bind(dept1)
+    .bind(u2)
+    .bind(dept2)
+    .execute(&pool)
+    .await
+    .expect("profiles");
+
+    // 公開範囲テスト用の投稿 2 件(学内全体 + dept1 限定)と返信 1 件
+    let (p_public,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, '全体の投稿', $2, 1, false, false) RETURNING post_id",
+    )
+    .bind(u1)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("p_public");
+    let (p_scoped,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, 'AI科限定の投稿', $2, 2, false, false) RETURNING post_id",
+    )
+    .bind(u1)
+    .bind(now + TimeDelta::seconds(10))
+    .fetch_one(&pool)
+    .await
+    .expect("p_scoped");
+    sqlx::query("INSERT INTO post_visibility_targets (post_id, department_id) VALUES ($1, $2)")
+        .bind(p_scoped)
+        .bind(dept1)
+        .execute(&pool)
+        .await
+        .expect("pvt");
+
+    let (p_reply,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, reply_to_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, $2, '返信メッセージです', $3, 1, false, false) RETURNING post_id",
+    )
+    .bind(u2)
+    .bind(p_public)
+    .bind(now + TimeDelta::seconds(20))
+    .fetch_one(&pool)
+    .await
+    .expect("p_reply");
+
+    let repo = PgSocialRepo::new(pool.clone());
+    let hasher = Sha256TokenHasher;
+    let tok1 = "social-db-tok1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let tok2 = "social-db-tok2-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    for (uid, tok) in [(u1, tok1), (u2, tok2)] {
+        let hash = hasher.hash(tok);
+        sqlx::query(
+            "INSERT INTO auto_login_tokens (token_hash, user_id, logged_in_at, expires_at)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(hash.as_str())
+        .bind(uid)
+        .bind(now)
+        .bind(now + TimeDelta::days(30))
+        .execute(&pool)
+        .await
+        .expect("token");
+    }
+
+    let app = app_router(build_app_state(
+        pool.clone(),
+        Arc::new(StubVerifier(IdentityClaims {
+            sub: "sub-s1".into(),
+            email: "a024c0001@g.neec.ac.jp".into(),
+            email_verified: true,
+            hd: Some("g.neec.ac.jp".into()),
+            name: Some("田中 太郎".into()),
+        })),
+        Arc::new(FixedClock(now)),
+        "g.neec.ac.jp",
+    ));
+
+    // 1. 他ユーザー(u2, dept2)から u1 のプロフィールを見ると dept1 限定投稿は見えない
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/users/{u1}/profile"))
+                .header(header::AUTHORIZATION, format!("Bearer {tok2}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("b").to_bytes())
+            .expect("json");
+    assert_eq!(body["profile"]["post_count"], 1);
+    assert_eq!(body["posts"].as_array().expect("posts arr").len(), 1);
+    assert_eq!(body["posts"][0]["post_id"], p_public);
+
+    // 2. 投稿固定は updated_at を変えず、本文編集は updated_at を入れる
+    let pinned =
+        repo.toggle_post_pin(kamatta_backend::domain::post::PostId(p_public)).await.expect("pin");
+    assert_eq!(pinned, Some(true));
+    let (upd_after_pin,): (Option<DateTime<Utc>>,) =
+        sqlx::query_as("SELECT updated_at FROM posts WHERE post_id = $1")
+            .bind(p_public)
+            .fetch_one(&pool)
+            .await
+            .expect("upd");
+    assert!(upd_after_pin.is_none());
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/posts/{p_public}"))
+                .header(header::AUTHORIZATION, format!("Bearer {tok1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "body": "編集後の全体投稿" }).to_string()))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let edited: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("b").to_bytes())
+            .expect("json");
+    assert_eq!(edited["is_edited"], true);
+
+    // 3. プロフィール編集(sd20): 画像に外の URL は渡せない(400。アップロードした保存先だけ)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/profile/me")
+                .header(header::AUTHORIZATION, format!("Bearer {tok1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "display_name": "田中 新太郎",
+                        "grade": 3,
+                        "bio": "自己紹介を更新",
+                        "icon_url": "https://example.com/icon.png",
+                        "header_url": null
+                    })
+                    .to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // カレッジ・学科は変わらず、名前・学年・自己紹介が変わる
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/profile/me")
+                .header(header::AUTHORIZATION, format!("Bearer {tok1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "display_name": "田中 新太郎",
+                        "grade": 3,
+                        "bio": "自己紹介を更新",
+                        "icon_url": null,
+                        "header_url": null
+                    })
+                    .to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 4. フォロー登録・解除(物理削除 + 件数 ±1 + フォロー通知)
+    let f1 = repo.toggle_follow(UserId(u1), UserId(u2), now).await.expect("follow");
+    assert!(f1.following);
+    assert_eq!(f1.follower_count, 1);
+    let (u1_following, u2_follower): (i32, i32) = sqlx::query_as(
+        "SELECT p1.following_count, p2.follower_count
+           FROM profiles p1, profiles p2
+          WHERE p1.user_id = $1 AND p2.user_id = $2",
+    )
+    .bind(u1)
+    .bind(u2)
+    .fetch_one(&pool)
+    .await
+    .expect("counts");
+    assert_eq!((u1_following, u2_follower), (1, 1));
+
+    // 新規フォローの通知(種別 4)と操作ログ(種別 17)も、同じ Tx で書かれている(ADR-0086 の形 1)
+    let (follow_notifs,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM notifications
+          WHERE to_user_id = $1 AND actor_user_id = $2 AND notification_kind = 4
+            AND notification_detail = 'あなたをフォローしました'",
+    )
+    .bind(u2)
+    .bind(u1)
+    .fetch_one(&pool)
+    .await
+    .expect("follow notifs");
+    assert_eq!(follow_notifs, 1);
+    let follow_logs: Vec<(Option<String>,)> = sqlx::query_as(
+        "SELECT operation_detail FROM user_operation_logs WHERE user_id = $1 AND operation = 17",
+    )
+    .bind(u1)
+    .fetch_all(&pool)
+    .await
+    .expect("follow logs");
+    assert_eq!(follow_logs, vec![(Some(format!("follow:user_id={u2}")),)]);
+
+    let f2 = repo.toggle_follow(UserId(u1), UserId(u2), now).await.expect("unfollow");
+    assert!(!f2.following);
+    assert_eq!(f2.follower_count, 0);
+    // 解除では通知を出さず、操作ログだけ書く
+    let (follow_notifs_after,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM notifications WHERE to_user_id = $1 AND notification_kind = 4",
+    )
+    .bind(u2)
+    .fetch_one(&pool)
+    .await
+    .expect("follow notifs after");
+    assert_eq!(follow_notifs_after, 1);
+    let (unfollow_logs,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM user_operation_logs
+          WHERE user_id = $1 AND operation = 17 AND operation_detail = $2",
+    )
+    .bind(u1)
+    .bind(format!("unfollow:user_id={u2}"))
+    .fetch_one(&pool)
+    .await
+    .expect("unfollow logs");
+    assert_eq!(unfollow_logs, 1);
+    // 物理削除されている(ADR-0009)
+    let (follow_rows,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM follows WHERE follower_id = $1 AND followee_id = $2")
+            .bind(u1)
+            .bind(u2)
+            .fetch_one(&pool)
+            .await
+            .expect("follow rows");
+    assert_eq!(follow_rows, 0);
+
+    // 相手別通知設定(ベル)
+    assert!(repo.toggle(UserId(u1), UserId(u2), now).await.expect("bell on"));
+    assert!(repo.is_enabled(UserId(u1), UserId(u2)).await.expect("bell check"));
+    assert!(!repo.toggle(UserId(u1), UserId(u2), now).await.expect("bell off"));
+
+    // 5. 通知一覧と既読化(返信通知で親投稿プレビューと返信本文が取れる)
+    sqlx::query(
+        "INSERT INTO notifications (to_user_id, actor_user_id, post_id, notification_kind, notification_detail, created_at)
+         VALUES ($1, $2, $3, 3, 'コメント: 返信メッセージです', $4)",
+    )
+    .bind(u1)
+    .bind(u2)
+    .bind(p_reply)
+    .bind(now + TimeDelta::seconds(25))
+    .execute(&pool)
+    .await
+    .expect("reply notif");
+
+    let (items1, marked1) =
+        repo.list_and_mark_read(UserId(u1), NotificationFilter::All, 20, 0).await.expect("notifs1");
+    assert_eq!(items1.len(), 1);
+    assert!(!items1[0].was_read);
+    assert_eq!(marked1, 1);
+    assert_eq!(items1[0].target_post_id, Some(kamatta_backend::domain::post::PostId(p_public)));
+    assert_eq!(items1[0].target_post_preview.as_deref(), Some("編集後の全体投稿"));
+    assert_eq!(items1[0].reply_body.as_deref(), Some("返信メッセージです"));
+
+    let (items2, marked2) =
+        repo.list_and_mark_read(UserId(u1), NotificationFilter::All, 20, 0).await.expect("notifs2");
+    assert!(items2[0].was_read);
+    assert_eq!(marked2, 0);
+
+    // 6. 通報の同時二重送信: 行ロック付き 1 Tx で 1 件だけ通り、もう 1 件は Conflict
+    let input = CreateReportInput {
+        target_type: ReportTargetType::Post,
+        target_id: p_public,
+        reason: ReportReason::Other,
+        detail: Some("同時通報の検証".into()),
+    };
+    let (r1, r2) = tokio::join!(
+        repo.create_report(UserId(u2), &input, now),
+        repo.create_report(UserId(u2), &input, now)
+    );
+    let ok_count = [r1.is_ok(), r2.is_ok()].into_iter().filter(|b| *b).count();
+    let conflict_count = [r1, r2]
+        .into_iter()
+        .filter(|r| matches!(r, Err(kamatta_backend::domain::error::DomainError::Conflict(_))))
+        .count();
+    assert_eq!(ok_count, 1);
+    assert_eq!(conflict_count, 1);
+
+    let (rep_cnt,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM reports").fetch_one(&pool).await.expect("rep count");
+    assert_eq!(rep_cnt, 1);
+    // 通報の操作ログ(種別 19)も同じ Tx で、通った 1 件の分だけ書かれている(ADR-0086 の形 1)
+    let report_logs: Vec<(Option<String>,)> = sqlx::query_as(
+        "SELECT operation_detail FROM user_operation_logs WHERE user_id = $1 AND operation = 19",
+    )
+    .bind(u2)
+    .fetch_all(&pool)
+    .await
+    .expect("report logs");
+    let (report_id,): (i64,) =
+        sqlx::query_as("SELECT report_id FROM reports").fetch_one(&pool).await.expect("report id");
+    assert_eq!(
+        report_logs,
+        vec![(Some(format!(
+            "report_id={report_id},target_type=post,target_id={p_public},reason=7"
+        )),)]
+    );
+
+    // 対応済み(status = 2)にすれば同じ対象を再通報できる(product-specs/通報.md)
+    sqlx::query("UPDATE reports SET report_status = 2").execute(&pool).await.expect("resolve");
+    let r3 = repo.create_report(UserId(u2), &input, now + TimeDelta::minutes(5)).await;
+    assert!(r3.is_ok());
+
+    // 入口から操作ログ(15・16・17・18・19)まで通す
+    let _ = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/users/{u2}/follow"))
+                .header(header::AUTHORIZATION, format!("Bearer {tok1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let _ = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/users/{u2}/notification"))
+                .header(header::AUTHORIZATION, format!("Bearer {tok1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let res_rep = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/reports")
+                .header(header::AUTHORIZATION, format!("Bearer {tok1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "target_type": "user",
+                        "target_id": u2,
+                        "reason": 6,
+                        "detail": null
+                    })
+                    .to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res_rep.status(), StatusCode::CREATED);
+
+    let ops: Vec<(i32,)> = sqlx::query_as(
+        "SELECT DISTINCT operation
+           FROM user_operation_logs
+          WHERE operation BETWEEN 15 AND 19
+          ORDER BY operation ASC",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("ops");
+    assert_eq!(ops, vec![(15,), (16,), (17,), (18,), (19,)]);
+}

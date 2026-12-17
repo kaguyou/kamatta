@@ -42,6 +42,10 @@ fun PostDetailScreen(
     onBack: () -> Unit,
     onPostDeleted: () -> Unit,
     onSessionExpired: () -> Unit,
+    // sd22-1: 投稿者を押したらユーザープロフィール画面へ
+    onOpenUserProfile: ((Long) -> Unit)? = null,
+    // sd06-1: 投稿・コメントの通報ボタン(投稿ID を渡す)
+    onReportPost: ((Long) -> Unit)? = null,
 ) {
     val ui by presenter.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -185,6 +189,8 @@ fun PostDetailScreen(
                             onToggleShare = { scope.launch { presenter.toggleShare(mainPost.postId) } },
                             onVotePoll = { so -> scope.launch { presenter.votePoll(so) } },
                             onDeleteConfirmed = { scope.launch { presenter.deletePost(mainPost.postId) } },
+                            onClickAuthor = onOpenUserProfile,
+                            onReport = onReportPost?.let { report -> { report(mainPost.postId) } },
                         )
                     }
 
@@ -215,6 +221,8 @@ fun PostDetailScreen(
                                 onDeleteConfirmed = {
                                     scope.launch { presenter.deletePost(comment.postId) }
                                 },
+                                onClickAuthor = onOpenUserProfile,
+                                onReport = onReportPost?.let { report -> { report(comment.postId) } },
                             )
                         }
                     }

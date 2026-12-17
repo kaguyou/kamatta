@@ -25,6 +25,7 @@ use crate::app::register::RegisterDeps;
 use crate::app::schedule_editor::ScheduleEditorDeps;
 use crate::app::search::SearchDeps;
 use crate::app::settings::SettingsDeps;
+use crate::app::social::SocialDeps;
 use crate::infra::local_storage::LocalDiskMediaStorage;
 
 /// ローカル開発時(`KAMATTA_DEV_AUTH=1` かつ Supabase 未設定)だけ有効になるメディア保存先(ADR-0069)。
@@ -61,6 +62,8 @@ pub struct AppState {
     pub facility_posts: FacilityPostsDeps,
     /// 学内マップ(施設状況)(sd37)
     pub admin_facilities: AdminFacilitiesDeps,
+    /// 交流機能(sd19・20・21・22・16・06)
+    pub social: SocialDeps,
     /// イベント機能(sd07・sd08・sd09・sd40・sd42)
     pub events: EventsDeps,
     /// 検索(sd15)
@@ -208,5 +211,11 @@ impl FromRef<AppState> for CalendarDeps {
 impl FromRef<AppState> for ScheduleEditorDeps {
     fn from_ref(state: &AppState) -> Self {
         state.schedule_editor.clone()
+    }
+}
+
+impl FromRef<AppState> for SocialDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.social.clone()
     }
 }

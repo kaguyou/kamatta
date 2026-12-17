@@ -23,5 +23,6 @@ pub mod profile;
 pub mod report;
 pub mod search;
 pub mod settings;
+pub mod social;
 pub mod user;
 pub mod user_operation_log;

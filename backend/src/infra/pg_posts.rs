@@ -26,7 +26,7 @@ impl PgPostRepo {
         Self { pool }
     }
 
-    async fn hydrate_posts(
+    pub(crate) async fn hydrate_posts(
         &self,
         rows: Vec<PostBaseRow>,
         viewer_id: UserId,
@@ -272,25 +272,25 @@ struct ViewerRow {
 }
 
 #[derive(sqlx::FromRow)]
-struct PostBaseRow {
-    post_id: i64,
-    reply_to_id: Option<i64>,
-    author_id: i64,
-    author_display_name: String,
-    author_user_type: i32,
-    author_college: Option<String>,
-    author_department_name: Option<String>,
-    author_grade: Option<i32>,
-    author_icon_url: Option<String>,
-    post_body: String,
-    post_place: Option<String>,
-    visibility: i32,
-    posted_at: DateTime<Utc>,
-    updated_at: Option<DateTime<Utc>>,
-    is_pinned: bool,
-    like_count: i32,
-    share_count: i32,
-    shared_by_display_name: Option<String>,
+pub(crate) struct PostBaseRow {
+    pub(crate) post_id: i64,
+    pub(crate) reply_to_id: Option<i64>,
+    pub(crate) author_id: i64,
+    pub(crate) author_display_name: String,
+    pub(crate) author_user_type: i32,
+    pub(crate) author_college: Option<String>,
+    pub(crate) author_department_name: Option<String>,
+    pub(crate) author_grade: Option<i32>,
+    pub(crate) author_icon_url: Option<String>,
+    pub(crate) post_body: String,
+    pub(crate) post_place: Option<String>,
+    pub(crate) visibility: i32,
+    pub(crate) posted_at: DateTime<Utc>,
+    pub(crate) updated_at: Option<DateTime<Utc>>,
+    pub(crate) is_pinned: bool,
+    pub(crate) like_count: i32,
+    pub(crate) share_count: i32,
+    pub(crate) shared_by_display_name: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]

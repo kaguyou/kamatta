@@ -794,6 +794,11 @@ impl TestEnv {
             campus_map,
             facility_posts,
             admin_facilities,
+            social: common::noop_social_deps(
+                token_gen.clone(),
+                self.logs.clone(),
+                self.clock.clone(),
+            ),
             events,
             search: common::noop_search_deps(self.clock.clone()),
             dm: common::noop_dm_deps(token_gen, self.clock.clone()),

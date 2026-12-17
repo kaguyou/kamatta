@@ -21,3 +21,4 @@ pub mod register;
 pub mod schedule_editor;
 pub mod search;
 pub mod settings;
+pub mod social;

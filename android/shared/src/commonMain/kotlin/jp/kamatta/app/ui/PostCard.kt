@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.PostItem
 import jp.kamatta.app.data.PostPoll
+import jp.kamatta.app.util.formatJstMonthDayTime
 
 @Composable
 fun PostCard(
@@ -48,6 +50,12 @@ fun PostCard(
     onVotePoll: ((Int) -> Unit)? = null,
     onDeleteConfirmed: (() -> Unit)? = null,
     maxBodyLines: Int = Int.MAX_VALUE,
+    // sd22-1: 投稿者を押したらユーザープロフィール画面へ(null なら押せない)
+    onClickAuthor: ((Long) -> Unit)? = null,
+    // sd06-1: 他人の投稿の「通報」(null なら出さない)
+    onReport: (() -> Unit)? = null,
+    // sd19-25・36: 自分のプロフィールの投稿だけに出す「編集」「固定」などの追加ボタン
+    extraActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -99,7 +107,15 @@ fun PostCard(
 
             // 投稿者ヘッダー
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (onClickAuthor != null) {
+                            Modifier.clickable { onClickAuthor(post.author.userId) }
+                        } else {
+                            Modifier
+                        },
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -292,6 +308,23 @@ fun PostCard(
                         )
                     }
                 }
+                if (onReport != null && !post.canDelete) {
+                    TextButton(onClick = onReport) {
+                        Text(
+                            text = "通報",
+                            fontSize = 12.sp,
+                            color = KamattaColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+            if (extraActions != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                    content = extraActions,
+                )
             }
         }
     }
@@ -356,11 +389,8 @@ private fun PollSection(
     }
 }
 
-internal fun formatPostedAt(iso: String): String {
-    // ISO 8601 ("2026-12-17T10:30:00Z") を簡潔な "12/17 10:30" 形式に整形
-    return if (iso.length >= 16 && iso[4] == '-' && iso[7] == '-' && iso[10] == 'T') {
-        "${iso.substring(5, 7)}/${iso.substring(8, 10)} ${iso.substring(11, 16)}"
-    } else {
-        iso
-    }
-}
+/**
+ * 投稿日時(backend は UTC の ISO-8601 で返す)を、日本時間の `M/d HH:mm` にする。
+ * 文字列を切り出すと UTC のまま出てしまうので、必ず util/JstDate.kt を通す。
+ */
+internal fun formatPostedAt(iso: String): String = formatJstMonthDayTime(iso)

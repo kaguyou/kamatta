@@ -266,6 +266,45 @@ pub trait MediaStorage: Send + Sync {
     async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>>;
 }
 
+/// 保存先パスが `profiles/` 配下のストレージパスか判定する(署名付き閲覧 URL 変換の対象)。
+pub fn is_profile_storage_path(raw: &str) -> bool {
+    raw.starts_with("profiles/")
+}
+
+/// sd20-16〜20: プロフィール画像(アイコン・ヘッダー)の指定を検証し、保存先パスを返す。
+/// - 空・空白のみ: `Ok(None)`(画像を消す)
+/// - `profiles/{user_id}/<filename>`: 本人の保存先パス(ADR-0069)。中身の確認(stat)は app で行う
+///
+/// 外の URL(`http(s)://`)は受け付けない。図は「アップロードした保存先を渡す」だけで、外の URL は
+/// 種類・大きさの確認を通らず、閲覧者の端末に学外のサーバの画像を読み込ませてしまうため。
+pub fn validate_profile_image_ref(
+    user_id: UserId,
+    raw: Option<&str>,
+) -> DomainResult<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > MAX_STORAGE_PATH_CHARS {
+        return Err(DomainError::Invalid(format!(
+            "画像の保存先パスは {MAX_STORAGE_PATH_CHARS} 文字以内で指定してください"
+        )));
+    }
+    if trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return Err(DomainError::Invalid("画像の保存先パスが不正です".into()));
+    }
+    let required_prefix = format!("profiles/{}/", user_id.0);
+    if !trimmed.starts_with(&required_prefix) || trimmed.contains("..") || trimmed.contains('\\') {
+        return Err(DomainError::Invalid(
+            "画像はアップロードした保存先パスで指定してください".into(),
+        ));
+    }
+    let rest = &trimmed[required_prefix.len()..];
+    if rest.is_empty() || rest.contains('/') {
+        return Err(DomainError::Invalid("画像の保存先パスが不正です".into()));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,5 +423,24 @@ mod tests {
             validate_dm_media_paths(uid, MediaKind::Photo, &["posts/7/abc.jpg".into()]).is_err()
         );
         assert!(validate_dm_media_paths(uid, MediaKind::Photo, &["dm/8/abc.jpg".into()]).is_err());
+    }
+
+    #[test]
+    fn プロフィール画像は本人の保存先パスと空だけを許可し外のurlは断る() {
+        let uid = UserId(7);
+        assert_eq!(validate_profile_image_ref(uid, None).expect("none"), None);
+        assert_eq!(validate_profile_image_ref(uid, Some("   ")).expect("blank"), None);
+        assert_eq!(
+            validate_profile_image_ref(uid, Some("profiles/7/icon.png")).expect("storage"),
+            Some("profiles/7/icon.png".into())
+        );
+        // 外の URL は http・https とも断る(ADR-0069 の確認を通らないため)
+        assert!(validate_profile_image_ref(uid, Some("https://example.com/a.png")).is_err());
+        assert!(validate_profile_image_ref(uid, Some("http://example.com/a.png")).is_err());
+        // 他人の保存先・パストラバーサル・不正スキームは拒否
+        assert!(validate_profile_image_ref(uid, Some("profiles/8/icon.png")).is_err());
+        assert!(validate_profile_image_ref(uid, Some("profiles/7/../8/icon.png")).is_err());
+        assert!(validate_profile_image_ref(uid, Some("javascript:alert(1)")).is_err());
+        assert!(validate_profile_image_ref(uid, Some("https://")).is_err());
     }
 }

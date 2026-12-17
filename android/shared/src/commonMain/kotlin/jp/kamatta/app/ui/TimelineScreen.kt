@@ -44,6 +44,10 @@ fun TimelineScreen(
     onOpenPostDetail: (Long) -> Unit,
     onUnreadDmChanged: (Boolean) -> Unit,
     onSessionExpired: () -> Unit,
+    // sd22-1: 投稿者を押したらユーザープロフィール画面へ
+    onOpenUserProfile: ((Long) -> Unit)? = null,
+    // sd06-1: 他人の投稿の通報
+    onReportPost: ((Long) -> Unit)? = null,
 ) {
     val ui by presenter.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -226,6 +230,8 @@ fun TimelineScreen(
                                 onVotePoll = { sortOrder ->
                                     scope.launch { presenter.votePoll(post.postId, sortOrder) }
                                 },
+                                onClickAuthor = onOpenUserProfile,
+                                onReport = onReportPost?.let { report -> { report(post.postId) } },
                                 onDeleteConfirmed = {
                                     scope.launch { presenter.deletePost(post.postId) }
                                 },

@@ -23,6 +23,7 @@ pub mod pg_posts;
 pub mod pg_profiles;
 pub mod pg_reports;
 pub mod pg_search;
+pub mod pg_social;
 pub mod pg_user_operation_logs;
 pub mod pg_users;
 pub mod supabase_storage;

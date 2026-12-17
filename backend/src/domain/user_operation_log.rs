@@ -40,6 +40,16 @@ pub enum UserOperation {
     VotePoll = 13,
     /// 14: 投稿の削除(sd41-20)
     DeletePost = 14,
+    /// 15: 投稿の編集(sd19-32)
+    EditPost = 15,
+    /// 16: プロフィールの編集(sd20-24)
+    EditProfile = 16,
+    /// 17: フォロー・解除(sd21-43・sd22-39)
+    ToggleFollow = 17,
+    /// 18: 相手別通知設定の切り替え(sd22-50)
+    ToggleUserNotification = 18,
+    /// 19: 通報の作成(sd06-24)
+    CreateReport = 19,
     /// 25: イベントの投稿(sd09-45)
     CreateEvent = 25,
     /// 26: イベントの編集(sd09-62)
@@ -92,6 +102,11 @@ impl UserOperation {
             12 => "投稿の共有・取り消し",
             13 => "アンケートへの投票",
             14 => "投稿の削除",
+            15 => "投稿の編集",
+            16 => "プロフィールの編集",
+            17 => "フォロー・解除",
+            18 => "相手別通知設定の切り替え",
+            19 => "通報の作成",
             25 => "イベントの投稿",
             26 => "イベントの編集",
             27 => "イベントの中止",
@@ -164,6 +179,11 @@ mod tests {
         assert_eq!(UserOperation::TogglePostShare.code(), 12);
         assert_eq!(UserOperation::VotePoll.code(), 13);
         assert_eq!(UserOperation::DeletePost.code(), 14);
+        assert_eq!(UserOperation::EditPost.code(), 15);
+        assert_eq!(UserOperation::EditProfile.code(), 16);
+        assert_eq!(UserOperation::ToggleFollow.code(), 17);
+        assert_eq!(UserOperation::ToggleUserNotification.code(), 18);
+        assert_eq!(UserOperation::CreateReport.code(), 19);
         assert_eq!(UserOperation::CreateEvent.code(), 25);
         assert_eq!(UserOperation::UpdateEvent.code(), 26);
         assert_eq!(UserOperation::CancelEvent.code(), 27);
@@ -193,6 +213,11 @@ mod tests {
         assert_eq!(UserOperation::label_for(12), "投稿の共有・取り消し");
         assert_eq!(UserOperation::label_for(13), "アンケートへの投票");
         assert_eq!(UserOperation::label_for(14), "投稿の削除");
+        assert_eq!(UserOperation::label_for(15), "投稿の編集");
+        assert_eq!(UserOperation::label_for(16), "プロフィールの編集");
+        assert_eq!(UserOperation::label_for(17), "フォロー・解除");
+        assert_eq!(UserOperation::label_for(18), "相手別通知設定の切り替え");
+        assert_eq!(UserOperation::label_for(19), "通報の作成");
         assert_eq!(UserOperation::label_for(25), "イベントの投稿");
         assert_eq!(UserOperation::label_for(26), "イベントの編集");
         assert_eq!(UserOperation::label_for(27), "イベントの中止");

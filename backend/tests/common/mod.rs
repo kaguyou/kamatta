@@ -13,6 +13,7 @@ use kamatta_backend::app::events::EventsDeps;
 use kamatta_backend::app::posts::PostsDeps;
 use kamatta_backend::app::schedule_editor::ScheduleEditorDeps;
 use kamatta_backend::app::search::SearchDeps;
+use kamatta_backend::app::social::SocialDeps;
 use kamatta_backend::domain::admin_browsing::{
     AdminBrowsingRepo, AdminSearchUserItem, StoredAdminPostItem,
 };
@@ -53,6 +54,13 @@ use kamatta_backend::domain::search::{
     NextScheduleCandidate, SearchEventItem, SearchEventQueryRepo, SearchFacilityItem,
     SearchFacilityQueryRepo, SearchHistoryRepo, SearchPostQueryRepo, SearchPostSort,
     SearchUserItem, SearchUserQueryRepo,
+};
+use kamatta_backend::domain::social::{
+    CreateReportInput, FollowFilter, FollowRepo, FollowTab, FollowToggleOutcome,
+    NotificationFilter, NotificationRepo, PostAuthorActionTarget, ReportId as SocialReportId,
+    ReportRepo as SocialReportRepo, ReportTargetPreview, ReportTargetType, SocialProfileRepo,
+    StoredFollowUser, StoredNotificationItem, StoredUserProfile, UpdateProfileInput,
+    UserNotificationSettingRepo,
 };
 use kamatta_backend::domain::user::UserId;
 use kamatta_backend::domain::user_operation_log::UserOperationLogRepo;
@@ -874,5 +882,163 @@ pub fn noop_events_deps(
         admin_operation_logs,
         clock,
         scheduler_secret: None,
+    }
+}
+
+#[async_trait]
+impl SocialProfileRepo for NoopPosts {
+    async fn find_active_profile(
+        &self,
+        _user_id: UserId,
+    ) -> DomainResult<Option<StoredUserProfile>> {
+        Ok(None)
+    }
+    async fn list_author_posts(
+        &self,
+        _author_id: UserId,
+        _viewer: &PostViewer,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredPostItem>> {
+        Ok(Vec::new())
+    }
+    async fn count_author_posts(
+        &self,
+        _author_id: UserId,
+        _viewer: &PostViewer,
+    ) -> DomainResult<i64> {
+        Ok(0)
+    }
+    async fn list_shared_posts(
+        &self,
+        _user_id: UserId,
+        _viewer: &PostViewer,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredPostItem>> {
+        Ok(Vec::new())
+    }
+    async fn find_post_for_author_action(
+        &self,
+        _post_id: PostId,
+        _viewer: &PostViewer,
+    ) -> DomainResult<Option<PostAuthorActionTarget>> {
+        Ok(None)
+    }
+    async fn update_post_body(
+        &self,
+        _post_id: PostId,
+        _body: &str,
+        _updated_at: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+    async fn toggle_post_pin(&self, _post_id: PostId) -> DomainResult<Option<bool>> {
+        Ok(None)
+    }
+    async fn update_profile(
+        &self,
+        _user_id: UserId,
+        _input: &UpdateProfileInput,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl FollowRepo for NoopPosts {
+    async fn list_follows(
+        &self,
+        _target_user_id: UserId,
+        _viewer_id: UserId,
+        _tab: FollowTab,
+        _filter: &FollowFilter,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<StoredFollowUser>> {
+        Ok(Vec::new())
+    }
+    async fn find_relationship(
+        &self,
+        _viewer_id: UserId,
+        _target_user_id: UserId,
+    ) -> DomainResult<(bool, bool)> {
+        Ok((false, false))
+    }
+    async fn toggle_follow(
+        &self,
+        _follower_id: UserId,
+        _followee_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<FollowToggleOutcome> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+}
+
+#[async_trait]
+impl UserNotificationSettingRepo for NoopPosts {
+    async fn is_enabled(&self, _setter_id: UserId, _target_user_id: UserId) -> DomainResult<bool> {
+        Ok(false)
+    }
+    async fn toggle(
+        &self,
+        _setter_id: UserId,
+        _target_user_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl NotificationRepo for NoopPosts {
+    async fn list_and_mark_read(
+        &self,
+        _user_id: UserId,
+        _filter: NotificationFilter,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<(Vec<StoredNotificationItem>, u64)> {
+        Ok((Vec::new(), 0))
+    }
+}
+
+#[async_trait]
+impl SocialReportRepo for NoopPosts {
+    async fn find_target_preview(
+        &self,
+        _viewer: &PostViewer,
+        _target_type: ReportTargetType,
+        _target_id: i64,
+    ) -> DomainResult<Option<ReportTargetPreview>> {
+        Ok(None)
+    }
+    async fn create_report(
+        &self,
+        _reporter_id: UserId,
+        _input: &CreateReportInput,
+        _reported_at: DateTime<Utc>,
+    ) -> DomainResult<SocialReportId> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+}
+
+pub fn noop_social_deps(
+    token_generator: Arc<dyn TokenGenerator>,
+    user_operation_logs: Arc<dyn UserOperationLogRepo>,
+    clock: Arc<dyn Clock>,
+) -> SocialDeps {
+    let noop = Arc::new(NoopPosts);
+    SocialDeps {
+        posts: noop.clone(),
+        profiles: noop.clone(),
+        follows: noop.clone(),
+        user_notifications: noop.clone(),
+        notifications: noop.clone(),
+        reports: noop.clone(),
+        media_storage: noop,
+        token_generator,
+        user_operation_logs,
+        clock,
     }
 }
