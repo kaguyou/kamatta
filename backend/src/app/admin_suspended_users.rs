@@ -68,6 +68,7 @@ mod tests {
 
     use super::*;
     use crate::domain::admin_operation_log::AdminOperationLogEntry;
+    use crate::domain::google_account::GoogleAccountId;
     use crate::domain::user::{NewUser, UserAccount, UserAccountState, UserRecord};
 
     struct FixedClock(DateTime<Utc>);
@@ -94,7 +95,7 @@ mod tests {
         }
         async fn find_latest_by_google_account(
             &self,
-            _sub: &str,
+            _sub: GoogleAccountId,
         ) -> DomainResult<Option<UserAccount>> {
             Ok(None)
         }

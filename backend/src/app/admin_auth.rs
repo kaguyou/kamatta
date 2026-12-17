@@ -37,8 +37,15 @@ pub async fn login(deps: &AdminAuthDeps, id_token: &str) -> DomainResult<AdminLo
         return Ok(AdminLoginOutcome::NotSchoolAccount);
     }
 
-    // sd24-7〜9: 管理者を取得する(GoogleアカウントID)
-    let admin = if let Some(found) = deps.admins.find_by_google_account(&claims.sub).await? {
+    // sd24-7〜9: 管理者を取得する(GoogleアカウントID)。
+    // ID トークンから分かるのは Google識別子 なので、先に Googleアカウント を探して番号にする(ADR-0087)。
+    // Googleアカウント が無ければ、紐づいた管理者もいない
+    let google_account = deps.google_accounts.find_by_sub(&claims.sub).await?;
+    let linked = match google_account {
+        Some(ref ga) => deps.admins.find_by_google_account(ga.google_account_id).await?,
+        None => None,
+    };
+    let admin = if let Some(found) = linked {
         found
     } else {
         // sd24-10〜12: 追加済みでまだ紐づいていない管理者を取得する(メールアドレス)
@@ -50,11 +57,12 @@ pub async fn login(deps: &AdminAuthDeps, id_token: &str) -> DomainResult<AdminLo
             return Ok(AdminLoginOutcome::Suspended);
         }
         // sd24-13〜18: Googleアカウントを取得し、なければ登録する(ユーザー側の停止状態は見ない: ADR-0050)
-        if deps.google_accounts.find_by_id(&claims.sub).await?.is_none() {
-            deps.google_accounts.insert_if_absent(&claims.sub, &normalized_email).await?;
-        }
+        let google_account_id = match google_account {
+            Some(ga) => ga.google_account_id,
+            None => deps.google_accounts.insert_if_absent(&claims.sub, &normalized_email).await?,
+        };
         // sd24-19〜21: Googleアカウントを紐づける(管理者ID・GoogleアカウントID)
-        deps.admins.link_google_account(unlinked.admin_id, &claims.sub).await?;
+        deps.admins.link_google_account(unlinked.admin_id, google_account_id).await?;
         unlinked
     };
 
@@ -100,7 +108,7 @@ mod tests {
     use crate::domain::auth::IdentityClaims;
     use crate::domain::auto_login_token::{AdminId, RawToken, TokenHash};
     use crate::domain::error::DomainError;
-    use crate::domain::google_account::{GoogleAccount, UserStatus};
+    use crate::domain::google_account::{GoogleAccount, GoogleAccountId, UserStatus};
     use crate::domain::user::UserId;
 
     struct FixedClock(DateTime<Utc>);
@@ -144,19 +152,35 @@ mod tests {
     struct FakeGoogleAccounts(Mutex<HashMap<String, GoogleAccount>>);
     #[async_trait]
     impl GoogleAccountRepo for FakeGoogleAccounts {
-        async fn find_by_id(&self, id: &str) -> DomainResult<Option<GoogleAccount>> {
-            Ok(self.0.lock().expect("lock").get(id).cloned())
+        async fn find_by_id(&self, id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
+            Ok(self.0.lock().expect("lock").values().find(|g| g.google_account_id == id).cloned())
         }
-        async fn insert(&self, id: &str, email: &str) -> DomainResult<()> {
-            self.insert_if_absent(id, email).await
+        async fn find_by_sub(&self, google_sub: &str) -> DomainResult<Option<GoogleAccount>> {
+            Ok(self.0.lock().expect("lock").get(google_sub).cloned())
         }
-        async fn insert_if_absent(&self, id: &str, email: &str) -> DomainResult<()> {
-            self.0.lock().expect("lock").entry(id.to_string()).or_insert_with(|| GoogleAccount {
-                google_account_id: id.to_string(),
-                google_email: email.to_string(),
+        async fn insert(
+            &self,
+            google_sub: &str,
+            google_email: &str,
+        ) -> DomainResult<GoogleAccountId> {
+            self.insert_if_absent(google_sub, google_email).await
+        }
+        async fn insert_if_absent(
+            &self,
+            google_sub: &str,
+            google_email: &str,
+        ) -> DomainResult<GoogleAccountId> {
+            let mut guard = self.0.lock().expect("lock");
+            let accounts = &mut guard;
+            // ユーザーID・管理者ID と取り違えたらテストが落ちるように、101 から付ける
+            let next = GoogleAccountId(101 + accounts.len() as i64);
+            let account = accounts.entry(google_sub.to_string()).or_insert_with(|| GoogleAccount {
+                google_account_id: next,
+                google_sub: google_sub.to_string(),
+                google_email: google_email.to_string(),
                 user_status: UserStatus::Active,
             });
-            Ok(())
+            Ok(account.google_account_id)
         }
     }
 
@@ -170,13 +194,13 @@ mod tests {
         async fn find_status(&self, id: AdminId) -> DomainResult<Option<AdminStatus>> {
             Ok(self.0.lock().expect("lock").get(&id).map(|a| a.admin_status))
         }
-        async fn find_by_google_account(&self, sub: &str) -> DomainResult<Option<Admin>> {
+        async fn find_by_google_account(&self, id: GoogleAccountId) -> DomainResult<Option<Admin>> {
             Ok(self
                 .0
                 .lock()
                 .expect("lock")
                 .values()
-                .find(|a| a.google_account_id.as_deref() == Some(sub))
+                .find(|a| a.google_account_id == Some(id))
                 .cloned())
         }
         async fn find_unlinked_by_email(&self, email: &str) -> DomainResult<Option<Admin>> {
@@ -194,9 +218,13 @@ mod tests {
         async fn list_all(&self) -> DomainResult<Vec<Admin>> {
             Ok(self.0.lock().expect("lock").values().cloned().collect())
         }
-        async fn link_google_account(&self, id: AdminId, sub: &str) -> DomainResult<()> {
+        async fn link_google_account(
+            &self,
+            id: AdminId,
+            google_account_id: GoogleAccountId,
+        ) -> DomainResult<()> {
             if let Some(a) = self.0.lock().expect("lock").get_mut(&id) {
-                a.google_account_id = Some(sub.to_string());
+                a.google_account_id = Some(google_account_id);
             }
             Ok(())
         }
@@ -271,10 +299,15 @@ mod tests {
         Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).single().expect("valid time")
     }
 
-    fn make_admin(id: i64, sub: Option<&str>, email: &str, status: AdminStatus) -> Admin {
+    fn make_admin(
+        id: i64,
+        google_account_id: Option<GoogleAccountId>,
+        email: &str,
+        status: AdminStatus,
+    ) -> Admin {
         Admin {
             admin_id: AdminId(id),
-            google_account_id: sub.map(String::from),
+            google_account_id,
             admin_email: email.into(),
             admin_name: format!("管理者{id}"),
             image_url: None,
@@ -378,7 +411,7 @@ mod tests {
         );
         assert!(h.google_accounts.0.lock().expect("lock").contains_key("sub-new"));
         let admin = h.admins.0.lock().expect("lock").get(&AdminId(1)).cloned().expect("admin");
-        assert_eq!(admin.google_account_id.as_deref(), Some("sub-new"));
+        assert_eq!(admin.google_account_id, Some(GoogleAccountId(101)));
         assert_eq!(admin.last_login_at, Some(now()));
         assert_eq!(h.tokens.0.lock().expect("lock").len(), 1);
         assert_eq!(
@@ -393,7 +426,8 @@ mod tests {
         h.google_accounts.0.lock().expect("lock").insert(
             "sub-susp-user".into(),
             GoogleAccount {
-                google_account_id: "sub-susp-user".into(),
+                google_account_id: GoogleAccountId(101),
+                google_sub: "sub-susp-user".into(),
                 google_email: "dev-admin@g.neec.ac.jp".into(),
                 user_status: UserStatus::Suspended,
             },
@@ -411,9 +445,11 @@ mod tests {
     #[tokio::test]
     async fn 紐づけ済みの停止中管理者は_suspended_を返す() {
         let h = Harness::new(Ok(school_claims("sub-2", "admin2@g.neec.ac.jp")));
+        let google_account_id =
+            h.google_accounts.insert("sub-2", "admin2@g.neec.ac.jp").await.expect("ga");
         h.admins.0.lock().expect("lock").insert(
             AdminId(3),
-            make_admin(3, Some("sub-2"), "admin2@g.neec.ac.jp", AdminStatus::Suspended),
+            make_admin(3, Some(google_account_id), "admin2@g.neec.ac.jp", AdminStatus::Suspended),
         );
 
         assert_eq!(login(&h.deps(), "jwt").await.expect("ok"), AdminLoginOutcome::Suspended);
