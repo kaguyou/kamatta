@@ -105,25 +105,60 @@ pub fn validate_upload_request(
                 "ファイル容量が上限({max_bytes} バイト)を超えている"
             )));
         }
-        let mime = file.content_type.trim().to_ascii_lowercase();
-        let ext = match (kind, mime.as_str()) {
-            (MediaKind::Photo, "image/jpeg") => "jpg",
-            (MediaKind::Photo, "image/png") => "png",
-            (MediaKind::Photo, "image/webp") => "webp",
-            (MediaKind::Photo, "image/gif") => "gif",
-            (MediaKind::Video, "video/mp4") => "mp4",
-            (MediaKind::Video, "video/quicktime") => "mov",
-            (MediaKind::Video, "video/webm") => "webm",
-            _ => {
-                return Err(DomainError::Invalid(format!(
-                    "対応していないファイル形式: {}",
-                    file.content_type
-                )));
-            }
-        };
+        let ext = extension_for(kind, &file.content_type).ok_or_else(|| {
+            DomainError::Invalid(format!("対応していないファイル形式: {}", file.content_type))
+        })?;
         extensions.push(ext);
     }
     Ok(extensions)
+}
+
+/// ADR-0069 の許可形式なら拡張子を返す(種類ごと。大文字小文字と前後の空白は無視する)。
+fn extension_for(kind: MediaKind, content_type: &str) -> Option<&'static str> {
+    let mime = content_type.trim().to_ascii_lowercase();
+    match (kind, mime.as_str()) {
+        (MediaKind::Photo, "image/jpeg") => Some("jpg"),
+        (MediaKind::Photo, "image/png") => Some("png"),
+        (MediaKind::Photo, "image/webp") => Some("webp"),
+        (MediaKind::Photo, "image/gif") => Some("gif"),
+        (MediaKind::Video, "video/mp4") => Some("mp4"),
+        (MediaKind::Video, "video/quicktime") => Some("mov"),
+        (MediaKind::Video, "video/webm") => Some("webm"),
+        _ => None,
+    }
+}
+
+/// ストレージに実際に置かれたファイルの大きさと種類(sd04-24 の確認用。ADR-0069)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredObjectInfo {
+    pub size_bytes: u64,
+    /// ストレージが記録した Content-Type。分からなければ `None`(許可しない)。
+    pub content_type: Option<String>,
+}
+
+/// sd04-24: アップロード済みのファイルが ADR-0069 の上限(容量・形式)を守っているかを確かめる。
+/// 署名付きアップロード URL では容量と形式を縛れないため、投稿の時点でここを通す。
+pub fn validate_stored_object(
+    kind: MediaKind,
+    storage_path: &str,
+    info: &StoredObjectInfo,
+) -> DomainResult<()> {
+    let max_bytes = kind.max_bytes();
+    if info.size_bytes == 0 {
+        return Err(DomainError::Invalid(format!("添付ファイルが空: {storage_path}")));
+    }
+    if info.size_bytes > max_bytes {
+        return Err(DomainError::Invalid(format!(
+            "添付ファイルの容量が上限({max_bytes} バイト)を超えている: {storage_path}"
+        )));
+    }
+    let allowed = info.content_type.as_deref().is_some_and(|ct| extension_for(kind, ct).is_some());
+    if !allowed {
+        return Err(DomainError::Invalid(format!(
+            "添付ファイルの形式が対応していない: {storage_path}"
+        )));
+    }
+    Ok(())
 }
 
 /// sd04-24: 投稿に登録する保存先一覧を検証する(自分のアップロード領域配下のみ許可)。
@@ -180,8 +215,26 @@ pub trait MediaStorage: Send + Sync {
         max_bytes: u64,
     ) -> DomainResult<IssuedUploadUrl>;
 
-    /// sd03・sd05: 保存先から署名付き閲覧 URL を発行する。
-    async fn issue_download_url(&self, storage_path: &str) -> DomainResult<String>;
+    /// sd03・sd05: 保存先の一覧から署名付き閲覧 URL をまとめて発行する。
+    /// 戻り値は `storage_paths` と同じ順・同じ件数。発行できなかった保存先(無いファイルなど)は `None` にし、
+    /// その理由は実装側(infra)がログに残す。ストレージ自体に届かないときだけ `Err` を返す。
+    async fn issue_download_urls(
+        &self,
+        storage_paths: &[String],
+    ) -> DomainResult<Vec<Option<String>>>;
+
+    /// 保存先 1 件の署名付き閲覧 URL を発行する(発行できなければ `NotFound`)。
+    async fn issue_download_url(&self, storage_path: &str) -> DomainResult<String> {
+        self.issue_download_urls(&[storage_path.to_string()])
+            .await?
+            .into_iter()
+            .next()
+            .flatten()
+            .ok_or(DomainError::NotFound)
+    }
+
+    /// sd04-24: 保存先に置かれたファイルの大きさと種類を返す。無ければ `None`。
+    async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>>;
 }
 
 #[cfg(test)]
@@ -222,6 +275,37 @@ mod tests {
 
         let mixed = vec![UploadFileSpec { content_type: "video/mp4".into(), size_bytes: 100 }];
         assert!(validate_upload_request(MediaKind::Photo, &mixed).is_err());
+    }
+
+    #[test]
+    fn 置かれたファイルは容量と形式をadr0069の上限で確かめる() {
+        let ok = StoredObjectInfo { size_bytes: 1024, content_type: Some("image/jpeg".into()) };
+        assert!(validate_stored_object(MediaKind::Photo, "posts/1/a.jpg", &ok).is_ok());
+        let upper = StoredObjectInfo { size_bytes: 1024, content_type: Some("Image/PNG".into()) };
+        assert!(validate_stored_object(MediaKind::Photo, "posts/1/a.png", &upper).is_ok());
+
+        let too_big = StoredObjectInfo {
+            size_bytes: MAX_PHOTO_BYTES + 1,
+            content_type: Some("image/jpeg".into()),
+        };
+        assert!(matches!(
+            validate_stored_object(MediaKind::Photo, "posts/1/a.jpg", &too_big),
+            Err(DomainError::Invalid(_))
+        ));
+        let empty = StoredObjectInfo { size_bytes: 0, content_type: Some("image/jpeg".into()) };
+        assert!(validate_stored_object(MediaKind::Photo, "posts/1/a.jpg", &empty).is_err());
+        let video_as_photo =
+            StoredObjectInfo { size_bytes: 1024, content_type: Some("video/mp4".into()) };
+        assert!(
+            validate_stored_object(MediaKind::Photo, "posts/1/a.jpg", &video_as_photo).is_err()
+        );
+        let unknown = StoredObjectInfo { size_bytes: 1024, content_type: None };
+        assert!(validate_stored_object(MediaKind::Photo, "posts/1/a.jpg", &unknown).is_err());
+        let big_video = StoredObjectInfo {
+            size_bytes: MAX_VIDEO_BYTES,
+            content_type: Some("video/mp4".into()),
+        };
+        assert!(validate_stored_object(MediaKind::Video, "posts/1/a.mp4", &big_video).is_ok());
     }
 
     #[test]

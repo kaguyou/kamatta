@@ -9,7 +9,7 @@ use kamatta_backend::domain::auto_login_token::TokenGenerator;
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
-use kamatta_backend::domain::media::{IssuedUploadUrl, MediaStorage};
+use kamatta_backend::domain::media::{IssuedUploadUrl, MediaStorage, StoredObjectInfo};
 use kamatta_backend::domain::post::{
     CreatePostInput, DirectMessageUnreadRepo, DraftItem, FollowQueryRepo, LikeToggleOutcome,
     PostDeleteTarget, PostFilter, PostId, PostNotificationRepo, PostPoll, PostRepo, PostViewer,
@@ -200,7 +200,13 @@ impl MediaStorage for NoopPosts {
     ) -> DomainResult<IssuedUploadUrl> {
         Err(DomainError::Internal("unused in this test".into()))
     }
-    async fn issue_download_url(&self, _storage_path: &str) -> DomainResult<String> {
+    async fn issue_download_urls(
+        &self,
+        _storage_paths: &[String],
+    ) -> DomainResult<Vec<Option<String>>> {
+        Err(DomainError::Internal("unused in this test".into()))
+    }
+    async fn stat(&self, _storage_path: &str) -> DomainResult<Option<StoredObjectInfo>> {
         Err(DomainError::Internal("unused in this test".into()))
     }
 }

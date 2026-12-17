@@ -11,7 +11,7 @@ use crate::domain::auto_login_token::TokenGenerator;
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::{
-    DOWNLOAD_URL_TTL_SECS, IssuedUploadUrl, MediaStorage, UPLOAD_URL_TTL_SECS,
+    DOWNLOAD_URL_TTL_SECS, IssuedUploadUrl, MediaStorage, StoredObjectInfo, UPLOAD_URL_TTL_SECS,
 };
 
 #[derive(Clone)]
@@ -176,8 +176,70 @@ impl MediaStorage for LocalDiskMediaStorage {
         })
     }
 
-    async fn issue_download_url(&self, storage_path: &str) -> DomainResult<String> {
-        let _ = resolve_safe_path(&self.base_dir, storage_path)?;
+    /// Supabase の一括署名と同じく、無いファイル・不正なパスはその 1 件だけ `None` にする
+    /// (本物が失敗する場合は代わりも失敗させる。ADR-0069)。
+    async fn issue_download_urls(
+        &self,
+        storage_paths: &[String],
+    ) -> DomainResult<Vec<Option<String>>> {
+        let mut out = Vec::with_capacity(storage_paths.len());
+        for storage_path in storage_paths {
+            match self.issue_one_download_url(storage_path).await {
+                Ok(url) => out.push(Some(url)),
+                Err(DomainError::Internal(e)) => return Err(DomainError::Internal(e)),
+                Err(e) => {
+                    tracing::warn!(
+                        storage_path = %storage_path,
+                        reason = %e,
+                        "署名付き閲覧 URL を発行できなかった添付を外す"
+                    );
+                    out.push(None);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>> {
+        let target_path = resolve_safe_path(&self.base_dir, storage_path)?;
+        let meta = match tokio::fs::metadata(&target_path).await {
+            Ok(m) if m.is_file() => m,
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(DomainError::Internal(format!("ローカルメディアの確認失敗: {e}")));
+            }
+        };
+        let content_type = {
+            let types = self
+                .content_types
+                .lock()
+                .map_err(|_| DomainError::Internal("content_types lock poisoned".into()))?;
+            types.get(storage_path).cloned()
+        };
+        Ok(Some(StoredObjectInfo {
+            size_bytes: meta.len(),
+            content_type: content_type.or_else(|| match guess_content_type(storage_path) {
+                "application/octet-stream" => None,
+                known => Some(known.to_string()),
+            }),
+        }))
+    }
+}
+
+impl LocalDiskMediaStorage {
+    async fn issue_one_download_url(&self, storage_path: &str) -> DomainResult<String> {
+        let target_path = resolve_safe_path(&self.base_dir, storage_path)?;
+        match tokio::fs::metadata(&target_path).await {
+            Ok(m) if m.is_file() => {}
+            Ok(_) => return Err(DomainError::NotFound),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(DomainError::NotFound);
+            }
+            Err(e) => {
+                return Err(DomainError::Internal(format!("ローカルメディアの確認失敗: {e}")));
+            }
+        }
         let token = self.token_generator.generate()?.into_inner();
         let expires_at = self.clock.now() + TimeDelta::seconds(DOWNLOAD_URL_TTL_SECS as i64);
         {
@@ -278,6 +340,44 @@ mod tests {
 
         // パストラバーサルは拒否
         assert!(storage.issue_upload_url("../escape.jpg", "image/jpeg", 1024).await.is_err());
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn ローカルストレージは無いファイルの署名とstatをsupabaseと同じく失敗させる() {
+        let dir =
+            std::env::temp_dir().join(format!("kamatta-test-media-stat-{}", std::process::id()));
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).single().expect("valid");
+        let storage = LocalDiskMediaStorage::new(
+            dir.clone(),
+            Arc::new(CsprngTokenGenerator),
+            Arc::new(FixedClock(now)),
+        );
+        let issued =
+            storage.issue_upload_url("posts/1/ok.png", "image/png", 1024).await.expect("issue");
+        let token = issued.upload_url.strip_prefix("/dev/media/upload/").expect("prefix");
+        storage.accept_upload(token, b"png-bytes").await.expect("upload");
+
+        // 一括署名: 置いたファイルだけ URL が出て、無いファイルはその 1 件だけ None
+        let urls = storage
+            .issue_download_urls(&["posts/1/ok.png".into(), "posts/1/missing.jpg".into()])
+            .await
+            .expect("batch");
+        assert_eq!(urls.len(), 2);
+        assert!(urls[0].as_deref().is_some_and(|u| u.starts_with("/dev/media/files/")));
+        assert_eq!(urls[1], None);
+        assert!(matches!(
+            storage.issue_download_url("posts/1/missing.jpg").await,
+            Err(DomainError::NotFound)
+        ));
+
+        // stat: 大きさと、アップロード時の Content-Type を返す。無ければ None
+        assert_eq!(
+            storage.stat("posts/1/ok.png").await.expect("stat"),
+            Some(StoredObjectInfo { size_bytes: 9, content_type: Some("image/png".into()) })
+        );
+        assert_eq!(storage.stat("posts/1/missing.jpg").await.expect("stat missing"), None);
 
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }

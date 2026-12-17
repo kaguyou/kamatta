@@ -693,6 +693,7 @@ impl PostRepo for MemRepos {
         }
         Ok(Some(VisiblePostMeta {
             post_id: p.post_id,
+            reply_to_id: p.reply_to_id,
             author_id: p.author_id,
             visibility: p.visibility,
             visibility_department_ids: p.dept_ids.clone(),
@@ -1250,4 +1251,78 @@ async fn 投稿機能の全エンドポイントを入口から通して検証�
         send_json(&h.router, Method::GET, &format!("/posts/{draft_id}"), Some(&h.tok_u1), None)
             .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn 置いていない添付の投稿とコメントへのコメントは入口で400になる() {
+    let h = setup_harness();
+
+    // アップロード URL だけ発行して PUT しないまま投稿する → 400(保存もしない)
+    let (st, up) = send_json(
+        &h.router,
+        Method::POST,
+        "/posts/media/upload-urls",
+        Some(&h.tok_u1),
+        Some(json!({
+            "file_kind": "photo",
+            "files": [{ "content_type": "image/jpeg", "size_bytes": 12 }]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let storage_path = up["uploads"][0]["storage_path"].as_str().expect("storage_path");
+    let (st, _) = send_json(
+        &h.router,
+        Method::POST,
+        "/posts",
+        Some(&h.tok_u1),
+        Some(json!({
+            "body": "写真を置き忘れた投稿",
+            "visibility": "whole_campus",
+            "department_ids": [],
+            "media": { "file_kind": "photo", "storage_paths": [storage_path] },
+            "poll_options": []
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, tl) = send_json(&h.router, Method::GET, "/posts", Some(&h.tok_u1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(tl["posts"].as_array().expect("posts").len(), 0);
+
+    // コメントへのコメント → 400
+    let (st, post) = send_json(
+        &h.router,
+        Method::POST,
+        "/posts",
+        Some(&h.tok_u1),
+        Some(json!({
+            "body": "全学向け",
+            "visibility": "whole_campus",
+            "department_ids": [],
+            "poll_options": []
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let post_id = post["post_id"].as_i64().expect("post_id");
+    let (st, comment) = send_json(
+        &h.router,
+        Method::POST,
+        &format!("/posts/{post_id}/comments"),
+        Some(&h.tok_u2),
+        Some(json!({ "body": "コメント" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let comment_id = comment["post_id"].as_i64().expect("comment_id");
+    let (st, _) = send_json(
+        &h.router,
+        Method::POST,
+        &format!("/posts/{comment_id}/comments"),
+        Some(&h.tok_u1),
+        Some(json!({ "body": "返信の返信" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 }

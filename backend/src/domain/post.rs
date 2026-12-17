@@ -365,6 +365,8 @@ pub struct DeletePostOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisiblePostMeta {
     pub post_id: PostId,
+    /// コメントなら親の投稿 ID(コメントへのコメントを断るのに使う)。
+    pub reply_to_id: Option<PostId>,
     pub author_id: UserId,
     pub visibility: PostVisibility,
     pub visibility_department_ids: Vec<DepartmentId>,

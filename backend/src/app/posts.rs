@@ -9,7 +9,7 @@ use crate::domain::department::{DepartmentId, DepartmentOptions, DepartmentRepo}
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::{
     IssuedUploadUrl, MediaKind, MediaStorage, UploadFileSpec, validate_post_media_paths,
-    validate_upload_request,
+    validate_stored_object, validate_upload_request,
 };
 use crate::domain::post::{
     CreatePostInput, DeletePostOutcome, DirectMessageUnreadRepo, DraftItem, FollowQueryRepo,
@@ -204,6 +204,14 @@ pub async fn create_post(
     let media = match cmd.media {
         Some(m) => {
             let paths = validate_post_media_paths(user_id, m.file_kind, &m.storage_paths)?;
+            // sd04-24: 実際にアップロードされたか・ADR-0069 の容量と形式を守っているかを確かめる
+            // (署名付きアップロード URL では容量と形式を縛れないため、ここで止める)
+            for path in &paths {
+                let info = deps.media_storage.stat(path).await?.ok_or_else(|| {
+                    DomainError::Invalid(format!("添付ファイルがアップロードされていない: {path}"))
+                })?;
+                validate_stored_object(m.file_kind, path, &info)?;
+            }
             Some(NewPostMedia { file_kind: m.file_kind, storage_paths: paths })
         }
         None => None,
@@ -295,6 +303,10 @@ pub async fn create_comment(
         .find_visible_post_meta(parent_post_id, &viewer)
         .await?
         .ok_or(DomainError::NotFound)?;
+    // コメントへのコメントは受け付けない(アプリに返信の返信は無く、sd41 の論理削除も 1 段しか辿らない)
+    if parent.reply_to_id.is_some() {
+        return Err(DomainError::Invalid("コメントには返信できない".into()));
+    }
 
     let now = deps.clock.now();
     // sd05-13〜15: 親の公開範囲と公開先を引き継いでコメントを登録する
@@ -508,22 +520,45 @@ async fn sign_post(
     viewer_id: UserId,
     stored: StoredPostItem,
 ) -> DomainResult<PostItem> {
-    let mut media = Vec::with_capacity(stored.media.len());
-    for item in &stored.media {
-        let url = deps.media_storage.issue_download_url(&item.storage_path).await?;
-        media.push(PostMediaItem { sort_order: item.sort_order, file_kind: item.file_kind, url });
-    }
-    Ok(stored.into_post_item(viewer_id, media))
+    sign_post_list(deps, viewer_id, vec![stored])
+        .await?
+        .pop()
+        .ok_or_else(|| DomainError::Internal("署名した投稿が空".into()))
 }
 
+/// 投稿の一覧に添付の署名付き閲覧 URL を付ける。1 ページ分をまとめて 1 回で署名し、
+/// 発行できなかった添付(無いファイルなど)はその添付だけ外して投稿は返す(1 件の失敗で一覧全体を 500 にしない)。
 async fn sign_post_list(
     deps: &PostsDeps,
     viewer_id: UserId,
     stored_list: Vec<StoredPostItem>,
 ) -> DomainResult<Vec<PostItem>> {
+    let paths: Vec<String> =
+        stored_list.iter().flat_map(|s| s.media.iter().map(|m| m.storage_path.clone())).collect();
+    let urls = if paths.is_empty() {
+        Vec::new()
+    } else {
+        deps.media_storage.issue_download_urls(&paths).await?
+    };
+    if urls.len() != paths.len() {
+        return Err(DomainError::Internal(
+            "署名付き閲覧 URL の件数が保存先の件数と合わない".into(),
+        ));
+    }
+    let mut urls = urls.into_iter();
     let mut out = Vec::with_capacity(stored_list.len());
     for stored in stored_list {
-        out.push(sign_post(deps, viewer_id, stored).await?);
+        let mut media = Vec::with_capacity(stored.media.len());
+        for item in &stored.media {
+            if let Some(url) = urls.next().flatten() {
+                media.push(PostMediaItem {
+                    sort_order: item.sort_order,
+                    file_kind: item.file_kind,
+                    url,
+                });
+            }
+        }
+        out.push(stored.into_post_item(viewer_id, media));
     }
     Ok(out)
 }
@@ -547,7 +582,7 @@ mod tests {
     use crate::domain::admin_operation_log::AdminOperationLogEntry;
     use crate::domain::auto_login_token::{AdminId, RawToken};
     use crate::domain::department::Department;
-    use crate::domain::media::UPLOAD_URL_TTL_SECS;
+    use crate::domain::media::{MAX_PHOTO_BYTES, StoredObjectInfo, UPLOAD_URL_TTL_SECS};
     use crate::domain::post::{
         PollOptionItem, PostAuthor, PostDeleteTarget, PostPoll, PostViewer, StoredPostMedia,
         VisiblePostMeta,
@@ -650,7 +685,14 @@ mod tests {
         }
     }
 
-    struct FakeMediaStorage;
+    /// 偽のストレージ。既定では何でも「置いてある・署名できる」。`unsignable` は署名だけ失敗させ
+    /// (Supabase の一括署名がそのパスだけ `error` を返す場合)、`objects` に書いたパスは stat の結果を差し替える。
+    #[derive(Default)]
+    struct FakeMediaStorage {
+        unsignable: HashSet<String>,
+        objects: HashMap<String, Option<StoredObjectInfo>>,
+        download_calls: Mutex<usize>,
+    }
     #[async_trait]
     impl MediaStorage for FakeMediaStorage {
         async fn issue_upload_url(
@@ -667,8 +709,23 @@ mod tests {
                 expires_in_secs: UPLOAD_URL_TTL_SECS,
             })
         }
-        async fn issue_download_url(&self, storage_path: &str) -> DomainResult<String> {
-            Ok(format!("https://storage.test/signed/{storage_path}"))
+        async fn issue_download_urls(
+            &self,
+            storage_paths: &[String],
+        ) -> DomainResult<Vec<Option<String>>> {
+            *self.download_calls.lock().expect("lock") += 1;
+            Ok(storage_paths
+                .iter()
+                .map(|p| {
+                    (!self.unsignable.contains(p))
+                        .then(|| format!("https://storage.test/signed/{p}"))
+                })
+                .collect())
+        }
+        async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>> {
+            Ok(self.objects.get(storage_path).cloned().unwrap_or_else(|| {
+                Some(StoredObjectInfo { size_bytes: 1024, content_type: Some("image/jpeg".into()) })
+            }))
         }
     }
 
@@ -1101,6 +1158,7 @@ mod tests {
             }
             Ok(Some(VisiblePostMeta {
                 post_id: p.post_id,
+                reply_to_id: p.reply_to_id,
                 author_id: p.author_id,
                 visibility: p.visibility,
                 visibility_department_ids: p.dept_ids.clone(),
@@ -1284,7 +1342,7 @@ mod tests {
             follows: Arc::new(FakeFollowRepo(follows)),
             direct_messages: Arc::new(FakeDmRepo(unread)),
             notifications: notif.clone(),
-            media_storage: Arc::new(FakeMediaStorage),
+            media_storage: Arc::new(FakeMediaStorage::default()),
             token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
             user_operation_logs: ulogs.clone(),
             admin_operation_logs: alogs.clone(),
@@ -1523,5 +1581,139 @@ mod tests {
             get_post_detail(&deps, UserId(1), post.post_id).await,
             Err(DomainError::NotFound)
         ));
+    }
+
+    fn photo_post(paths: &[&str]) -> CreatePostCommand {
+        CreatePostCommand {
+            draft_id: None,
+            body: "写真つきの投稿".into(),
+            visibility: PostVisibility::WholeCampus,
+            department_ids: vec![],
+            place: None,
+            media: Some(NewPostMedia {
+                file_kind: MediaKind::Photo,
+                storage_paths: paths.iter().map(|p| p.to_string()).collect(),
+            }),
+            poll_options: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn sd03_sd05_署名できない添付が1件あってもその添付だけ外して一覧と詳細を返す() {
+        let (mut deps, _, _, _) = setup();
+        let storage = Arc::new(FakeMediaStorage {
+            unsignable: HashSet::from(["posts/1/b.jpg".to_string()]),
+            ..Default::default()
+        });
+        deps.media_storage = storage.clone();
+
+        let first = create_post(&deps, UserId(1), photo_post(&["posts/1/a.jpg", "posts/1/b.jpg"]))
+            .await
+            .expect("create 1");
+        assert_eq!(first.media.len(), 1, "作成直後の応答でも署名できない添付だけ外す");
+        let second =
+            create_post(&deps, UserId(1), photo_post(&["posts/1/c.jpg"])).await.expect("create 2");
+
+        *storage.download_calls.lock().expect("lock") = 0;
+        let tl = list_timeline(&deps, UserId(2), PostFilter::default(), None, None)
+            .await
+            .expect("1 件の署名失敗で一覧全体をエラーにしない");
+        assert_eq!(tl.posts.len(), 2);
+        assert_eq!(
+            *storage.download_calls.lock().expect("lock"),
+            1,
+            "1 ページ分をまとめて 1 回で署名する"
+        );
+        let first_in_tl = tl.posts.iter().find(|p| p.post_id == first.post_id).expect("first");
+        let urls: Vec<&str> = first_in_tl.media.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, vec!["https://storage.test/signed/posts/1/a.jpg"]);
+        assert_eq!(first_in_tl.media[0].sort_order, 1);
+        let second_in_tl = tl.posts.iter().find(|p| p.post_id == second.post_id).expect("second");
+        assert_eq!(second_in_tl.media.len(), 1);
+
+        let detail = get_post_detail(&deps, UserId(2), first.post_id).await.expect("detail");
+        assert_eq!(detail.post.media.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn sd04_投稿時にアップロードされていないか上限を超える添付は400で断る() {
+        let (mut deps, _, _, _) = setup();
+        let mut objects = HashMap::new();
+        objects.insert("posts/1/missing.jpg".to_string(), None);
+        objects.insert(
+            "posts/1/big.jpg".to_string(),
+            Some(StoredObjectInfo {
+                size_bytes: MAX_PHOTO_BYTES + 1,
+                content_type: Some("image/jpeg".into()),
+            }),
+        );
+        objects.insert(
+            "posts/1/video.jpg".to_string(),
+            Some(StoredObjectInfo { size_bytes: 1024, content_type: Some("video/mp4".into()) }),
+        );
+        objects.insert(
+            "posts/1/html.jpg".to_string(),
+            Some(StoredObjectInfo { size_bytes: 1024, content_type: Some("text/html".into()) }),
+        );
+        deps.media_storage = Arc::new(FakeMediaStorage { objects, ..Default::default() });
+
+        let missing =
+            create_post(&deps, UserId(1), photo_post(&["posts/1/ok.jpg", "posts/1/missing.jpg"]))
+                .await;
+        assert!(
+            matches!(&missing, Err(DomainError::Invalid(m)) if m.contains("アップロードされていない")),
+            "{missing:?}"
+        );
+        let big = create_post(&deps, UserId(1), photo_post(&["posts/1/big.jpg"])).await;
+        assert!(matches!(&big, Err(DomainError::Invalid(m)) if m.contains("上限")), "{big:?}");
+        for path in ["posts/1/video.jpg", "posts/1/html.jpg"] {
+            let wrong = create_post(&deps, UserId(1), photo_post(&[path])).await;
+            assert!(
+                matches!(&wrong, Err(DomainError::Invalid(m)) if m.contains("形式")),
+                "{wrong:?}"
+            );
+        }
+
+        // どれも保存されていない
+        let tl =
+            list_timeline(&deps, UserId(1), PostFilter::default(), None, None).await.expect("tl");
+        assert!(tl.posts.is_empty());
+        // 置いてあって上限内なら通る
+        let ok = create_post(&deps, UserId(1), photo_post(&["posts/1/ok.jpg"])).await.expect("ok");
+        assert_eq!(ok.media.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn sd05_コメントへのコメントは400で断る() {
+        let (deps, notif, ulogs, _) = setup();
+        let post = create_post(
+            &deps,
+            UserId(1),
+            CreatePostCommand {
+                draft_id: None,
+                body: "全学投稿".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                media: None,
+                poll_options: vec![],
+            },
+        )
+        .await
+        .expect("create");
+        let comment = create_comment(&deps, UserId(2), post.post_id, "コメント").await.expect("c");
+        let notif_before = notif.sent.lock().expect("lock").len();
+        let logs_before = ulogs.0.lock().expect("lock").len();
+
+        let reply = create_comment(&deps, UserId(1), comment.post_id, "返信の返信").await;
+        assert!(
+            matches!(&reply, Err(DomainError::Invalid(m)) if m == "コメントには返信できない"),
+            "{reply:?}"
+        );
+        // 何も登録・通知・記録していない
+        let detail = get_post_detail(&deps, UserId(1), post.post_id).await.expect("detail");
+        assert_eq!(detail.comments.len(), 1);
+        assert_eq!(notif.sent.lock().expect("lock").len(), notif_before);
+        assert_eq!(ulogs.0.lock().expect("lock").len(), logs_before);
     }
 }

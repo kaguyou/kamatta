@@ -305,6 +305,7 @@ struct DraftRow {
 #[derive(sqlx::FromRow)]
 struct VisibleMetaRow {
     post_id: i64,
+    reply_to_id: Option<i64>,
     author_id: i64,
     visibility: i32,
 }
@@ -1085,7 +1086,7 @@ impl PostRepo for PgPostRepo {
         let is_staff = viewer.user_type == UserType::Staff;
         let dept_id = viewer.department_id.map(|d| d.0);
         let row = sqlx::query_as::<_, VisibleMetaRow>(
-            "SELECT p.post_id, p.author_id, p.visibility
+            "SELECT p.post_id, p.reply_to_id, p.author_id, p.visibility
                FROM posts p
               WHERE p.post_id = $1
                 AND p.is_deleted = false
@@ -1137,6 +1138,7 @@ impl PostRepo for PgPostRepo {
 
         Ok(Some(VisiblePostMeta {
             post_id: PostId(r.post_id),
+            reply_to_id: r.reply_to_id.map(PostId),
             author_id: UserId(r.author_id),
             visibility: PostVisibility::try_from(r.visibility)?,
             visibility_department_ids: target_rows
