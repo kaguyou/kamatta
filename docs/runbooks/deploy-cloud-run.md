@@ -50,7 +50,7 @@ gcloud iam workload-identity-pools providers update-oidc github \
 `.env.example` の項目のうち値が要るものを登録する。リポジトリには入れない。
 ```bash
 printf '%s' 'postgresql://...' | gcloud secrets create DATABASE_URL --data-file=-
-# GOOGLE_CLIENT_ID, GOOGLE_ALLOWED_HD, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_BUCKET も同様
+# GOOGLE_CLIENT_ID, GOOGLE_ALLOWED_HD, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_BUCKET, SCHEDULER_SECRET も同様
 ```
 Cloud Run の実行用サービスアカウント(既定の compute SA か専用のもの)に `roles/secretmanager.secretAccessor` を付ける。
 

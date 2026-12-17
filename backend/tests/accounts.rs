@@ -734,7 +734,7 @@ impl TestEnv {
         };
         let posts = common::noop_posts_deps(
             Arc::new(InMemoryDepartments),
-            token_gen,
+            token_gen.clone(),
             self.logs.clone(),
             noop_admin.clone(),
             self.clock.clone(),
@@ -757,9 +757,16 @@ impl TestEnv {
             facilities: noop_admin.clone(),
             congestion: noop_admin.clone(),
             use_plans: noop_admin.clone(),
-            admin_operation_logs: noop_admin,
+            admin_operation_logs: noop_admin.clone(),
             clock: self.clock.clone(),
         };
+        let events = common::noop_events_deps(
+            Arc::new(InMemoryDepartments),
+            token_gen,
+            self.logs.clone(),
+            noop_admin,
+            self.clock.clone(),
+        );
         app_router(AppState {
             auth,
             register,
@@ -775,6 +782,7 @@ impl TestEnv {
             campus_map,
             facility_posts,
             admin_facilities,
+            events,
         })
     }
 }

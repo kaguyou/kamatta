@@ -880,6 +880,7 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             repos.clone(),
             clock.clone(),
         ),
+        events: common::noop_events_deps(repos.clone(), token_gen, repos.clone(), repos, clock),
         dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
     };
     (app_router(state), store, user_token, admin_token)

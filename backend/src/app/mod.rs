@@ -8,6 +8,7 @@ pub mod admin_profile;
 pub mod admin_suspended_users;
 pub mod auth;
 pub mod campus_map;
+pub mod events;
 pub mod facility_posts;
 pub mod health;
 pub mod posts;

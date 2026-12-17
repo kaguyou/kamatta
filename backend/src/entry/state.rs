@@ -13,6 +13,7 @@ use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::campus_map::CampusMapDeps;
+use crate::app::events::EventsDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
@@ -53,6 +54,8 @@ pub struct AppState {
     pub facility_posts: FacilityPostsDeps,
     /// 学内マップ(施設状況)(sd37)
     pub admin_facilities: AdminFacilitiesDeps,
+    /// イベント機能(sd07・sd08・sd09・sd40・sd42)
+    pub events: EventsDeps,
 }
 
 impl FromRef<AppState> for AuthDeps {
@@ -136,5 +139,11 @@ impl FromRef<AppState> for FacilityPostsDeps {
 impl FromRef<AppState> for AdminFacilitiesDeps {
     fn from_ref(state: &AppState) -> Self {
         state.admin_facilities.clone()
+    }
+}
+
+impl FromRef<AppState> for EventsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.events.clone()
     }
 }
