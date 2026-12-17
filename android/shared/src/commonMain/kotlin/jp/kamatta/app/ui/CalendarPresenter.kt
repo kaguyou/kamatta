@@ -107,6 +107,9 @@ class CalendarPresenter(
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<CalendarUiState> = _state.asStateFlow()
 
+    /** 最後に始めた読み込みの番号。前・次を続けて押したとき、古い期間の応答で上書きしないために使う。 */
+    private var loadSeq = 0L
+
     private fun initialState(): CalendarUiState {
         val today = todayProvider()
         return CalendarUiState(
@@ -118,6 +121,7 @@ class CalendarPresenter(
 
     /** ログイン・新規登録・ログアウト時に状態を初期化する(android/AGENTS.md)。 */
     fun reset() {
+        loadSeq++
         _state.value = initialState()
     }
 
@@ -129,8 +133,9 @@ class CalendarPresenter(
         }
         val current = _state.value
         val (fromIso, toIso) = currentBoundsUtcIso(current)
+        val seq = ++loadSeq
         _state.update { it.copy(isLoading = true, errorMessage = null) }
-        runCatching {
+        val result = runCatching {
             when (current.mode) {
                 CalendarMode.PERSONAL -> {
                     val res = api.getPersonalCalendar(token, fromIso, toIso)
@@ -141,7 +146,10 @@ class CalendarPresenter(
                     emptyList<UserScheduleItemDto>() to res.events
                 }
             }
-        }.onSuccess { (schedules, events) ->
+        }
+        // 後から始めた読み込みがあれば、この応答は捨てる(表示中の期間と食い違うため)
+        if (seq != loadSeq) return
+        result.onSuccess { (schedules, events) ->
             _state.update {
                 it.copy(
                     schedules = schedules,

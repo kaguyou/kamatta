@@ -11,6 +11,9 @@ import jp.kamatta.app.data.UpsertScheduleRequest
 import jp.kamatta.app.data.UserScheduleItemDto
 import jp.kamatta.app.platform.TokenStorage
 import jp.kamatta.app.util.JstDate
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +43,9 @@ private class FakeCalendarApi : CalendarApi {
     var nextId = 100L
     var lastUpsertRequest: UpsertScheduleRequest? = null
 
+    /** 応答を返す前に止めるための口(古い期間の応答が後から届く場合のテスト用)。 */
+    var beforePersonalReturn: (suspend () -> Unit)? = null
+
     override suspend fun getPersonalCalendar(
         token: String,
         from: String,
@@ -47,7 +53,12 @@ private class FakeCalendarApi : CalendarApi {
     ): PersonalCalendarResponse {
         recordedCalls.add("personal:$from..$to")
         failWith?.let { throw it }
-        return PersonalCalendarResponse(personalSchedules.toList(), personalEvents.toList())
+        val snapshot = PersonalCalendarResponse(personalSchedules.toList(), personalEvents.toList())
+        beforePersonalReturn?.let { hook ->
+            beforePersonalReturn = null
+            hook()
+        }
+        return snapshot
     }
 
     override suspend fun getAllCalendar(
@@ -262,6 +273,36 @@ class CalendarPresentersTest {
         assertTrue(presenter.state.value.schedules.isEmpty())
         assertTrue(presenter.state.value.events.isEmpty())
         assertFalse(presenter.state.value.sessionExpired)
+    }
+
+    @Test
+    fun sd11_次を押した後に古い月の応答が遅れて届いても表示中の月の予定を上書きしない() = runTest {
+        val december = sampleSchedule(id = 1, title = "12月の予定")
+        val january = sampleSchedule(
+            id = 2,
+            title = "1月の予定",
+            startsAt = "2027-01-05T01:00:00Z",
+            endsAt = "2027-01-05T02:00:00Z",
+        )
+        val api = FakeCalendarApi().apply { personalSchedules.add(december) }
+        val gate = CompletableDeferred<Unit>()
+        api.beforePersonalReturn = { gate.await() }
+        val presenter = CalendarPresenter(api, FakeCalendarTokenStorage()) { fixedToday }
+
+        // 12 月の読み込みが応答待ちのまま、次の月(1 月)へ移る
+        val slow = launch { presenter.load() }
+        runCurrent()
+        api.personalSchedules.clear()
+        api.personalSchedules.add(january)
+        presenter.moveNext()
+        assertEquals(listOf(january), presenter.state.value.schedules)
+
+        // 12 月の応答が後から届いても捨てる
+        gate.complete(Unit)
+        slow.join()
+        assertEquals(1, presenter.state.value.displayMonth)
+        assertEquals(listOf(january), presenter.state.value.schedules)
+        assertFalse(presenter.state.value.isLoading)
     }
 
     @Test

@@ -39,6 +39,7 @@ enum class HomeTab(val label: String, val shortMark: String) {
     MAP("マップ", "M"),
     SEARCH("検索", "S"),
     DM("DM", "D"),
+    // 仮の入口(sd11)。レイアウトでは下部タブに無く、イベント一覧(sd07)の上部から開く。sd07 ができたら移す(#152)
     CALENDAR("カレンダー", "C"),
 }
 
