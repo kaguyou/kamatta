@@ -794,6 +794,9 @@ impl TestEnv {
             facility_posts,
             admin_facilities,
             events,
+            admin_reports: common::noop_admin_reports_deps(self.clock.clone()),
+            admin_browsing: common::noop_admin_browsing_deps(),
+            admin_events: common::noop_admin_events_deps(self.clock.clone()),
         })
     }
 }
