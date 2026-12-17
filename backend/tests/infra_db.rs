@@ -999,6 +999,14 @@ async fn 復活は後から削除された相手とのフォローと参加を�
             .expect("b counts");
     assert_eq!(counts_after, counts_before);
     assert_eq!(counts_after, (0, 0));
+    // 復活した A の件数も、戻さなかったフォローの分を数えない(前は 1/1 のまま残っていた)
+    let a_counts: (i32, i32) =
+        sqlx::query_as("SELECT following_count, follower_count FROM profiles WHERE user_id = $1")
+            .bind(a)
+            .fetch_one(&pool)
+            .await
+            .expect("a counts");
+    assert_eq!(a_counts, (0, 0), "戻さなかったフォローは本人の件数にも数えない");
 
     // A のイベントは戻るが、削除中の B の参加は戻らない
     let (ev_deleted,): (bool,) =
