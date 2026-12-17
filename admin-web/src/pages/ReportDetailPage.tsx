@@ -1,5 +1,6 @@
 // sd26 通報詳細画面
 import { useEffect, useState } from "react";
+import { deleteEventByAdmin } from "../api/adminEvents";
 import { ApiClientError } from "../api/client";
 import {
   closeReport,
@@ -30,8 +31,9 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [suspendReason, setSuspendReason] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
-  // この画面で管理者が sd41 で消したか(開いた時点で本人が消していた投稿と区別する)
-  const [deletedByAdmin, setDeletedByAdmin] = useState(false);
+  // この画面で管理者が sd41 / sd40 で消した通報ID(開いた時点で本人が消していた対象と区別する)
+  const [deletedByAdminReportId, setDeletedByAdminReportId] = useState<number | null>(null);
+  const deletedByAdmin = deletedByAdminReportId === reportId;
 
   useEffect(() => {
     let active = true;
@@ -58,12 +60,13 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
     };
   }, [reportId, onUnauthorized, reloadTick]);
 
-  function handleActionError(e: unknown, fallback: string) {
+  function handleActionError(e: unknown, fallback: string, prefix = "") {
     if (e instanceof ApiClientError && e.status === 401) {
       onUnauthorized?.();
       return;
     }
-    setActionError(e instanceof Error ? e.message : fallback);
+    const message = e instanceof Error && e.message ? e.message : fallback;
+    setActionError(`${prefix}${message}`);
     if (e instanceof ApiClientError && (e.status === 409 || e.status === 404)) {
       setReloadTick((t) => t + 1);
     }
@@ -95,7 +98,7 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
     try {
       if (!detail.target.is_deleted) {
         await deletePostByAdmin(detail.target.post_id);
-        setDeletedByAdmin(true);
+        setDeletedByAdminReportId(reportId);
         setDetail((prev) =>
           prev && prev.target.kind === "post"
             ? { ...prev, target: { ...prev.target, is_deleted: true } }
@@ -121,20 +124,55 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
     }
   }
 
-  // 主催者が先に消していたイベントの通報は、消さずに「イベントは削除済み」として対応済みにする
-  async function handleResolveDeletedEvent() {
-    if (!detail || detail.target.kind !== "event" || !detail.target.is_deleted) return;
-    setBusyAction("resolve-event");
+  // sd26 ref イベントの削除(sd40) → 21〜25: sd40(イベントの削除)を再利用し、削除できたら通報を対応済みにする。
+  // 開いた時点で主催者が消していたイベントは消さず、「イベントは削除済み」として対応済みにする(product-specs/通報.md)
+  async function handleDeleteEvent() {
+    if (!detail || detail.target.kind !== "event") return;
+    const alreadyDeleted = detail.target.is_deleted && !deletedByAdmin;
+    if (!detail.target.is_deleted) {
+      const confirmed = window.confirm(
+        `イベント「${detail.target.event_title}」を削除しますか？\n参加者には中止のお知らせが届きます。元に戻せません。`,
+      );
+      if (!confirmed) return;
+    }
+    setBusyAction("delete-event");
     setActionError(null);
     setNotice(null);
+    let deletingEvent = false;
     try {
-      const outcome = await resolveReport(reportId, "already_deleted");
+      if (!detail.target.is_deleted) {
+        deletingEvent = true;
+        await deleteEventByAdmin(detail.target.event_id);
+        deletingEvent = false;
+        setDeletedByAdminReportId(reportId);
+        setDetail((prev) =>
+          prev && prev.target.kind === "event"
+            ? { ...prev, target: { ...prev.target, is_deleted: true } }
+            : prev,
+        );
+      }
+      const outcome = await resolveReport(
+        reportId,
+        alreadyDeleted ? "already_deleted" : "event_deleted",
+      );
       setDetail((prev) =>
         prev ? { ...prev, status: outcome.status, action_detail: outcome.action_detail } : prev,
       );
-      setNotice("イベントは削除済みのため、通報を対応済みにしました。");
+      setNotice(
+        alreadyDeleted
+          ? "イベントは削除済みのため、通報を対応済みにしました。"
+          : "イベントを削除し、通報を対応済みにしました。",
+      );
     } catch (e: unknown) {
-      handleActionError(e, "通報の対応済み更新に失敗しました。");
+      if (deletingEvent) {
+        handleActionError(
+          e,
+          "時間をおいて再度お試しください。",
+          "イベントを削除できませんでした: ",
+        );
+      } else {
+        handleActionError(e, "通報の対応済み更新に失敗しました。");
+      }
     } finally {
       setBusyAction(null);
     }
@@ -399,25 +437,26 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
                 </div>
               )}
 
-              {detail.target.kind === "event" &&
-                (detail.target.is_deleted ? (
-                  <div className="action-block">
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={busyAction !== null}
-                      onClick={() => void handleResolveDeletedEvent()}
-                    >
-                      {busyAction === "resolve-event"
-                        ? "処理中..."
-                        : "対応済みにする（イベントは削除済み）"}
-                    </button>
-                  </div>
-                ) : (
-                  <p className="muted">
-                    イベントの削除(sd40)はイベント機能の取り込み後につなぐ(#152)。
-                  </p>
-                ))}
+              {detail.target.kind === "event" && (
+                <div className="action-block">
+                  <button
+                    type="button"
+                    className={
+                      detail.target.is_deleted && !deletedByAdmin ? "btn-secondary" : "btn-danger"
+                    }
+                    disabled={busyAction !== null}
+                    onClick={() => void handleDeleteEvent()}
+                  >
+                    {busyAction === "delete-event"
+                      ? "処理中..."
+                      : detail.target.is_deleted && !deletedByAdmin
+                        ? "対応済みにする（イベントは削除済み）"
+                        : detail.target.is_deleted
+                          ? "対応済みにする（イベントを削除）"
+                          : "イベントを削除"}
+                  </button>
+                </div>
+              )}
 
               <div className="action-block stack-form narrow-form">
                 <label>

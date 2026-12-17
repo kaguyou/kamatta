@@ -94,6 +94,14 @@ describe("ReportsPage (sd25)", () => {
 });
 
 describe("ReportDetailPage (sd26)", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const postReportDetail = {
     report_id: 10,
     target_type: "post",
@@ -299,5 +307,282 @@ describe("ReportDetailPage (sd26)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "問題なしとして閉じる" }));
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+  });
+
+  const eventReportDetail = {
+    report_id: 20,
+    target_type: "event",
+    target_id: 100,
+    reason: 3,
+    reason_label: "不適切な表現",
+    detail: "不適切なイベント説明",
+    reporter: { user_id: 2, display_name: "通報者B", email: "a024c0002@g.neec.ac.jp" },
+    reported_at: "2026-12-17T10:00:00Z",
+    status: "pending",
+    action_detail: null,
+    target_user_id: 5,
+    target_user_state: "active",
+    target: {
+      kind: "event",
+      event_id: 100,
+      organizer_id: 5,
+      organizer_display_name: "ITサークル",
+      event_title: "問題のイベント",
+      starts_at: "2026-12-20T05:00:00Z",
+      ends_at: "2026-12-20T07:00:00Z",
+      venue_type: 1,
+      place_display: "3号館 1F 大ホール",
+      description: "イベントの説明文",
+      event_status: 1,
+      cancel_reason: null,
+      is_deleted: false,
+      deleted_at: null,
+    },
+  };
+
+  it("イベントを削除すると sd40(DELETE /events/100) を呼んだ後 resolve(event_deleted) を呼んで対応済みに切り替える", async () => {
+    const calls: string[] = [];
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        if (method === "GET") {
+          return new Response(JSON.stringify(eventReportDetail));
+        }
+        if (method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ event_id: 100, status: "deleted" }));
+        }
+        if (method === "POST" && url.endsWith("/admin/reports/20/resolve")) {
+          bodies.push(JSON.parse(String(init?.body)));
+          return new Response(
+            JSON.stringify({
+              report_id: 20,
+              status: "resolved",
+              action_detail: "イベントを削除",
+            }),
+          );
+        }
+        return new Response("{}", { status: 500 });
+      }),
+    );
+
+    render(<ReportDetailPage reportId={20} onBack={vi.fn()} />);
+
+    expect(await screen.findByText("問題のイベント")).toBeInTheDocument();
+    expect(screen.queryByText(/#152/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "イベントを削除" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "イベントを削除し、通報を対応済みにしました",
+    );
+    expect(calls).toEqual([
+      "GET /api/admin/reports/20",
+      "DELETE /api/events/100",
+      "POST /api/admin/reports/20/resolve",
+    ]);
+    expect(bodies).toEqual([{ action: "event_deleted" }]);
+  });
+
+  it("主催者が先に消していたイベントは sd40 を呼ばず already_deleted で対応済みにする", async () => {
+    const calls: string[] = [];
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        if (method === "GET") {
+          return new Response(
+            JSON.stringify({
+              ...eventReportDetail,
+              target: {
+                ...eventReportDetail.target,
+                is_deleted: true,
+                deleted_at: "2026-12-17T09:30:00Z",
+              },
+            }),
+          );
+        }
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(
+          JSON.stringify({
+            report_id: 20,
+            status: "resolved",
+            action_detail: "イベントは削除済み",
+          }),
+        );
+      }),
+    );
+
+    render(<ReportDetailPage reportId={20} onBack={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "対応済みにする（イベントは削除済み）" }),
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "イベントは削除済みのため、通報を対応済みにしました",
+    );
+    expect(calls).toEqual(["GET /api/admin/reports/20", "POST /api/admin/reports/20/resolve"]);
+    expect(bodies).toEqual([{ action: "already_deleted" }]);
+  });
+
+  it("イベント削除の API エラー(500)時は resolve を呼ばずエラー表示する", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        if (method === "GET") {
+          return new Response(JSON.stringify(eventReportDetail));
+        }
+        if (method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "内部エラーが発生しました" }), {
+            status: 500,
+          });
+        }
+        return new Response("{}", { status: 500 });
+      }),
+    );
+
+    render(<ReportDetailPage reportId={20} onBack={vi.fn()} />);
+    expect(await screen.findByText("問題のイベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "イベントを削除" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 内部エラーが発生しました",
+    );
+    expect(calls).toEqual(["GET /api/admin/reports/20", "DELETE /api/events/100"]);
+  });
+
+  it("イベント削除の確認でキャンセルすると DELETE も resolve も送らない", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        return new Response(JSON.stringify(eventReportDetail));
+      }),
+    );
+
+    render(<ReportDetailPage reportId={20} onBack={vi.fn()} />);
+    expect(await screen.findByText("問題のイベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "イベントを削除" }));
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0]).toContain("問題のイベント");
+    expect(confirmSpy.mock.calls[0][0]).toContain("中止のお知らせ");
+    expect(confirmSpy.mock.calls[0][0]).toContain("元に戻せません");
+    expect(calls).toEqual(["GET /api/admin/reports/20"]);
+  });
+
+  it("イベント削除が 404(既に削除済み)のときは resolve を呼ばずエラー表示して詳細を再取得する", async () => {
+    const calls: string[] = [];
+    let detailCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        if (method === "GET") {
+          detailCalls += 1;
+          return new Response(
+            JSON.stringify({
+              ...eventReportDetail,
+              target: {
+                ...eventReportDetail.target,
+                is_deleted: detailCalls > 1,
+                deleted_at: detailCalls > 1 ? "2026-12-17T09:50:00Z" : null,
+              },
+            }),
+          );
+        }
+        if (method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "見つからない" }), { status: 404 });
+        }
+        return new Response("{}", { status: 500 });
+      }),
+    );
+
+    render(<ReportDetailPage reportId={20} onBack={vi.fn()} />);
+    expect(await screen.findByText("問題のイベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "イベントを削除" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 見つからない",
+    );
+    expect(
+      await screen.findByRole("button", { name: "対応済みにする（イベントは削除済み）" }),
+    ).toBeInTheDocument();
+    expect(calls).toEqual([
+      "GET /api/admin/reports/20",
+      "DELETE /api/events/100",
+      "GET /api/admin/reports/20",
+    ]);
+  });
+
+  it("sd40 成功後に resolve が失敗したとき、再試行で sd40 を再送せず event_deleted で完了できる", async () => {
+    const calls: string[] = [];
+    const bodies: unknown[] = [];
+    let resolveAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        if (method === "GET") {
+          return new Response(JSON.stringify(eventReportDetail));
+        }
+        if (method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ event_id: 100, status: "deleted" }));
+        }
+        if (method === "POST" && url.endsWith("/admin/reports/20/resolve")) {
+          resolveAttempts += 1;
+          bodies.push(JSON.parse(String(init?.body)));
+          if (resolveAttempts === 1) {
+            return new Response(JSON.stringify({ error: "一時的なエラー" }), { status: 500 });
+          }
+          return new Response(
+            JSON.stringify({
+              report_id: 20,
+              status: "resolved",
+              action_detail: "イベントを削除",
+            }),
+          );
+        }
+        return new Response("{}", { status: 500 });
+      }),
+    );
+
+    render(<ReportDetailPage reportId={20} onBack={vi.fn()} />);
+    expect(await screen.findByText("問題のイベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "イベントを削除" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("一時的なエラー");
+
+    fireEvent.click(screen.getByRole("button", { name: "対応済みにする（イベントを削除）" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "イベントを削除し、通報を対応済みにしました",
+    );
+    expect(calls).toEqual([
+      "GET /api/admin/reports/20",
+      "DELETE /api/events/100",
+      "POST /api/admin/reports/20/resolve",
+      "POST /api/admin/reports/20/resolve",
+    ]);
+    expect(bodies).toEqual([{ action: "event_deleted" }, { action: "event_deleted" }]);
   });
 });

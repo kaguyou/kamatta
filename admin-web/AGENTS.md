@@ -10,7 +10,7 @@
 | ファイル/フォルダ | 役割 |
 |---|---|
 | `src/main.tsx` | 起点(`index.css` と `App` を読み込む) |
-| `src/App.tsx` | `sessionStorage` のトークンによる認証状態管理とハッシュルーティング |
+| `src/App.tsx` | `sessionStorage` のトークンによる認証状態管理とハッシュルーティング(`App.test.tsx` で sd24→sd25 遷移を検査) |
 | `src/routes.ts` | 画面ルート定義と日時整形ヘルパー |
 | `src/api/` | API クライアント(`client.ts`・`health.ts`・`auth.ts`・`logs.ts`・`admins.ts`・`suspendedUsers.ts`・`permissionRequests.ts`・`profile.ts`・`facilities.ts`・`reports.ts`・`adminBrowsing.ts`・`adminEvents.ts`)と vitest テスト |
 | `src/components/` | 認証後の共通レイアウト(`Layout.tsx`、サイドナビゲーション) |
