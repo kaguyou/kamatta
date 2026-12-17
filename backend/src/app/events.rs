@@ -324,7 +324,7 @@ pub async fn update_event(
     };
 
     // sd09-53〜55: イベント本体と公開先学科を更新する
-    let updated = tx.update_event(event_id, &update_data).await?;
+    let updated = tx.update_event(event_id, user_id, &update_data).await?;
     if !updated {
         return Err(DomainError::Conflict("イベントを更新できませんでした".into()));
     }
@@ -1404,10 +1404,17 @@ mod tests {
         async fn update_event(
             &mut self,
             event_id: EventId,
+            organizer_id: UserId,
             input: &UpdateEventData,
         ) -> DomainResult<bool> {
             let mut st = self.0.lock().expect("lock");
-            let Some(ev) = st.events.iter_mut().find(|e| e.id == event_id && !e.is_deleted) else {
+            // 本物の UPDATE と同じ条件(主催者・未中止・未削除)
+            let Some(ev) = st.events.iter_mut().find(|e| {
+                e.id == event_id
+                    && !e.is_deleted
+                    && e.organizer_id == organizer_id
+                    && e.status == EventStatus::Scheduled
+            }) else {
                 return Ok(false);
             };
             ev.title = input.title.clone();
@@ -2561,5 +2568,202 @@ mod tests {
         );
         assert!(!st.notifications.iter().any(|n| n.3 == NOTIFICATION_KIND_EVENT_DELETED_BY_ADMIN));
         assert!(st.user_logs.iter().any(|l| l.0 == UserId(1) && l.1 == UserOperation::DeleteEvent));
+    }
+
+    // ---- ガードごとのテスト(レビュー対応): ほかの条件はすべて満たした状態で、そのガードだけで断られることを見る ----
+
+    /// エラーの種類と文言をまとめて比べるための文字列。成功なら panic。
+    fn err_of<T>(res: DomainResult<T>) -> String {
+        match res {
+            Ok(_) => panic!("エラーになるはずが成功した"),
+            Err(e) => format!("{e:?}"),
+        }
+    }
+
+    fn update_cmd_from(cmd: &CreateEventCommand, title: &str) -> UpdateEventCommand {
+        UpdateEventCommand {
+            title: title.into(),
+            organizer_display_name: None,
+            cover_image_path: None,
+            clear_cover_image: false,
+            starts_at: cmd.starts_at,
+            ends_at: cmd.ends_at,
+            doors_open_at: cmd.doors_open_at,
+            venue_type: cmd.venue_type,
+            facility_id: cmd.facility_id,
+            place: None,
+            visibility: cmd.visibility,
+            department_ids: cmd.department_ids.clone(),
+            capacity: cmd.capacity,
+            entry_deadline: cmd.entry_deadline,
+            description: cmd.description.clone(),
+        }
+    }
+
+    fn count_kind(repos: &FakeRepos, kind: i32) -> usize {
+        repos.0.lock().expect("lock").notifications.iter().filter(|n| n.3 == kind).count()
+    }
+
+    #[tokio::test]
+    async fn sd08_申込締切は定員に空きがあっても締切後の参加を断る() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+        let mut cmd = sample_create_cmd();
+        cmd.capacity = Some(10); // 定員には十分な空きがある
+        let ev = create_event(&deps, UserId(1), cmd).await.expect("create");
+        let deadline = ev.entry_deadline.expect("deadline");
+
+        // 締切 1 分後: 範囲内・未中止・定員に空きありでも締切だけで 409
+        let late = make_deps(&repos, deadline + TimeDelta::minutes(1), None);
+        assert_eq!(
+            err_of(join_event(&late, UserId(2), ev.event_id).await),
+            r#"Conflict("申込締切を過ぎているため参加できません")"#
+        );
+        assert!(repos.0.lock().expect("lock").participations.is_empty());
+
+        // 同じ人が締切 1 分前なら参加できる(締切以外の条件は満たしている)
+        let early = make_deps(&repos, deadline - TimeDelta::minutes(1), None);
+        let ok = join_event(&early, UserId(2), ev.event_id).await.expect("join before deadline");
+        assert!(ok.joined && !ok.already_joined);
+    }
+
+    #[tokio::test]
+    async fn sd09_範囲内の主催者以外の編集は403で何も変えない() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+        let cmd = sample_create_cmd();
+        let ev = create_event(&deps, UserId(1), cmd.clone()).await.expect("create");
+        let logs_before = repos.0.lock().expect("lock").user_logs.len();
+
+        // UserId(2) は同じ学科(範囲内)で、入力も正しい。主催者でないことだけで 403
+        assert_eq!(
+            err_of(
+                update_event(&deps, UserId(2), ev.event_id, update_cmd_from(&cmd, "乗っ取り"))
+                    .await
+            ),
+            "Forbidden"
+        );
+        {
+            let st = repos.0.lock().expect("lock");
+            let stored = st.events.iter().find(|e| e.id == ev.event_id).expect("event");
+            assert_eq!(stored.title, "新歓交流会");
+            assert_eq!(st.user_logs.len(), logs_before);
+        }
+
+        // 同じ入力で主催者なら更新できる
+        let updated = update_event(&deps, UserId(1), ev.event_id, update_cmd_from(&cmd, "改題"))
+            .await
+            .expect("organizer edit");
+        assert_eq!(updated.title, "改題");
+    }
+
+    #[tokio::test]
+    async fn sd40_中止済みのイベントの削除では種別10を送らない() {
+        for caller in [Principal::User(UserId(1)), Principal::Admin(AdminId(99))] {
+            let repos = FakeRepos::new();
+            let deps = make_deps(&repos, now_t(), None);
+            let ev = create_event(&deps, UserId(1), sample_create_cmd()).await.expect("create");
+            join_event(&deps, UserId(2), ev.event_id).await.expect("join");
+            cancel_event(&deps, UserId(1), ev.event_id, "雨天").await.expect("cancel");
+            // 中止そのものの種別 10 が 1 件
+            assert_eq!(count_kind(&repos, NOTIFICATION_KIND_EVENT_CANCELED), 1);
+
+            // 開催前・参加者ありで、中止済みであることだけが違う → 削除で種別 10 は増えない
+            delete_event(&deps, caller, ev.event_id).await.expect("delete");
+            assert_eq!(count_kind(&repos, NOTIFICATION_KIND_EVENT_CANCELED), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn sd40_開始後のイベントの削除では種別10を送らない() {
+        for caller in [Principal::User(UserId(1)), Principal::Admin(AdminId(99))] {
+            let repos = FakeRepos::new();
+            let deps = make_deps(&repos, now_t(), None);
+            let ev = create_event(&deps, UserId(1), sample_create_cmd()).await.expect("create");
+            join_event(&deps, UserId(2), ev.event_id).await.expect("join");
+
+            // 未中止・参加者ありで、開始を過ぎていることだけが違う → 種別 10 は 0 件
+            let after_start = make_deps(&repos, ev.starts_at + TimeDelta::minutes(1), None);
+            delete_event(&after_start, caller, ev.event_id).await.expect("delete");
+            assert_eq!(count_kind(&repos, NOTIFICATION_KIND_EVENT_CANCELED), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn sd08_中止の前後で中止返信取消編集をガードごとに文言まで断る() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+        let mut cmd = sample_create_cmd();
+        cmd.capacity = Some(10);
+        let ev = create_event(&deps, UserId(1), cmd.clone()).await.expect("create");
+        join_event(&deps, UserId(2), ev.event_id).await.expect("join");
+        let q = create_question(&deps, UserId(2), ev.event_id, "持ち物は？").await.expect("q");
+
+        // 主催者以外の中止: 範囲内・未中止・開始前で、主催者でないことだけで 403
+        assert_eq!(
+            err_of(cancel_event(&deps, UserId(2), ev.event_id, "勝手に").await),
+            "Forbidden"
+        );
+        assert_eq!(repos.0.lock().expect("lock").events[0].status, EventStatus::Scheduled);
+
+        cancel_event(&deps, UserId(1), ev.event_id, "台風のため").await.expect("cancel");
+        let questions_before = repos.0.lock().expect("lock").questions.len();
+
+        // 中止後の返信: 主催者が自分のイベントの 1 段目の質問へ返す(ほかは満たす)
+        assert_eq!(
+            err_of(
+                create_question_reply(&deps, UserId(1), ev.event_id, q.question_id, "不要です")
+                    .await
+            ),
+            r#"Conflict("中止したイベントには返信できません")"#
+        );
+        // 質問者からの返信も同じ
+        assert_eq!(
+            err_of(
+                create_question_reply(&deps, UserId(2), ev.event_id, q.question_id, "追記").await
+            ),
+            r#"Conflict("中止したイベントには返信できません")"#
+        );
+        assert_eq!(repos.0.lock().expect("lock").questions.len(), questions_before);
+
+        // 中止後の参加取消: 参加中の本人でも 409、参加は残る
+        assert_eq!(
+            err_of(cancel_participation(&deps, UserId(2), ev.event_id).await),
+            r#"Conflict("中止したイベントの参加は取り消せません")"#
+        );
+        assert_eq!(
+            repos.0.lock().expect("lock").participations.get(&(UserId(2), ev.event_id)),
+            Some(&EventParticipationStatus::Participating)
+        );
+
+        // 中止後の編集: 主催者・正しい入力でも 409、題名は変わらない
+        assert_eq!(
+            err_of(
+                update_event(&deps, UserId(1), ev.event_id, update_cmd_from(&cmd, "改題")).await
+            ),
+            r#"Conflict("中止したイベントは編集できません")"#
+        );
+        assert_eq!(repos.0.lock().expect("lock").events[0].title, "新歓交流会");
+
+        // 二重の中止: 主催者・開始前でも 409、種別 10 は増えない
+        let kind10 = count_kind(&repos, NOTIFICATION_KIND_EVENT_CANCELED);
+        assert_eq!(
+            err_of(cancel_event(&deps, UserId(1), ev.event_id, "再度").await),
+            r#"Conflict("このイベントはすでに中止しています")"#
+        );
+        assert_eq!(count_kind(&repos, NOTIFICATION_KIND_EVENT_CANCELED), kind10);
+    }
+
+    #[tokio::test]
+    async fn sd08_開始後の中止は主催者でも断る() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+        let ev = create_event(&deps, UserId(1), sample_create_cmd()).await.expect("create");
+        let after_start = make_deps(&repos, ev.starts_at + TimeDelta::minutes(1), None);
+        assert_eq!(
+            err_of(cancel_event(&after_start, UserId(1), ev.event_id, "遅すぎ").await),
+            r#"Conflict("開始日時を過ぎたイベントは中止できません")"#
+        );
+        assert_eq!(repos.0.lock().expect("lock").events[0].status, EventStatus::Scheduled);
     }
 }

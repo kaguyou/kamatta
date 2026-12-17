@@ -2813,6 +2813,7 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
     assert!(
         etx.update_event(
             eid,
+            UserId(u1),
             &UpdateEventData {
                 title: "IT限定イベント改".into(),
                 organizer_display_name: "主催太郎".into(),
@@ -2848,6 +2849,11 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
         .expect("n11");
     assert_eq!(n11, 1);
 
+    // 質問・回答は中止前に足す(中止後は本物の create_question が断るため。レビュー対応で移動)
+    let q = repo.create_question(eid, UserId(u2), None, "質問", now).await.expect("q");
+    let _r =
+        repo.create_question(eid, UserId(u1), Some(q.question_id), "回答", now).await.expect("r");
+
     // 4. 中止 → 当日(JST)は一覧に残り、翌日(JST)は一覧から消える
     assert!(repo.cancel_event(eid, UserId(u1), "悪天候", now).await.expect("cancel ev"));
     let detail_canceled = repo.find_visible_event_detail(eid, &v1).await.expect("d").expect("some");
@@ -2868,11 +2874,8 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
         0
     );
 
-    // 5. お知らせ・質問・回答を足してから sd40 一括論理削除
+    // 5. お知らせを足し(質問・回答は中止前に追加済み)、sd40 一括論理削除
     let _ann = repo.create_announcement(eid, UserId(u1), "連絡", now).await.expect("ann");
-    let q = repo.create_question(eid, UserId(u2), None, "質問", now).await.expect("q");
-    let _r =
-        repo.create_question(eid, UserId(u1), Some(q.question_id), "回答", now).await.expect("r");
     let parts = repo.soft_delete_event(eid, now).await.expect("del").expect("some");
     assert_eq!(parts, vec![UserId(u2)]);
 
@@ -2927,6 +2930,199 @@ async fn pg_events_公開範囲と中止当日残存と再参加と編集とsd40
         .expect("n12"),
         1
     );
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_events_範囲外の参照と主催者以外の編集と中止後の返信を本物のdbで断る() {
+    use kamatta_backend::domain::department::DepartmentId;
+    use kamatta_backend::domain::event::{
+        CreateEventData, EventFilter, EventRepo, EventSort, EventVenueType, EventVisibility,
+        UpdateEventData,
+    };
+    use kamatta_backend::infra::pg_events::PgEventRepo;
+
+    fn err_of<T>(res: DomainResult<T>) -> String {
+        match res {
+            Ok(_) => panic!("エラーになるはずが成功した"),
+            Err(e) => format!("{e:?}"),
+        }
+    }
+
+    let pool = connect_test_db().await;
+    sqlx::query(
+        "TRUNCATE TABLE notifications, event_shares, event_likes, event_questions,
+                        event_announcements, event_participations, event_visibility_targets,
+                        events, profiles, departments, users, google_accounts
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(&pool)
+    .await
+    .expect("truncate");
+
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 6, 0, 0).single().expect("now");
+    let mut depts = Vec::new();
+    for name in ["IT科", "デザイン科"] {
+        let (id,): (i64,) = sqlx::query_as(
+            "INSERT INTO departments (college, department_name) VALUES ('カレッジ', $1) RETURNING department_id",
+        )
+        .bind(name)
+        .fetch_one(&pool)
+        .await
+        .expect("dept");
+        depts.push(id);
+    }
+    // u1 = IT 主催、u2 = IT(範囲内・主催者以外)、u3 = デザイン(範囲外)
+    let mut uids = Vec::new();
+    for (i, dept) in [(1, depts[0]), (2, depts[0]), (3, depts[1])] {
+        let sub = format!("guard-u{i}");
+        sqlx::query(
+            "INSERT INTO google_accounts (google_account_id, google_email, user_status) VALUES ($1, $2, 1)",
+        )
+        .bind(&sub)
+        .bind(format!("a024c400{i}@g.neec.ac.jp"))
+        .execute(&pool)
+        .await
+        .expect("ga");
+        let (uid,): (i64,) = sqlx::query_as(
+            "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+             VALUES ($1, 1, 1, $2, true, $3) RETURNING user_id",
+        )
+        .bind(&sub)
+        .bind(format!("a024c400{i}"))
+        .bind(now)
+        .fetch_one(&pool)
+        .await
+        .expect("u");
+        sqlx::query(
+            "INSERT INTO profiles (user_id, department_id, display_name) VALUES ($1, $2, $3)",
+        )
+        .bind(uid)
+        .bind(dept)
+        .bind(format!("学生{i}"))
+        .execute(&pool)
+        .await
+        .expect("p");
+        uids.push(UserId(uid));
+    }
+
+    let repo = PgEventRepo::new(pool.clone());
+    let v2 = repo.find_viewer(uids[1]).await.expect("v2").expect("some");
+    let v3 = repo.find_viewer(uids[2]).await.expect("v3").expect("some");
+    let start = now + TimeDelta::days(1);
+    let data = |title: &str, visibility, department_ids: Vec<DepartmentId>| CreateEventData {
+        title: title.into(),
+        organizer_display_name: "学生1".into(),
+        cover_image_path: None,
+        starts_at: start,
+        ends_at: start + TimeDelta::hours(2),
+        doors_open_at: None,
+        venue_type: EventVenueType::Online,
+        facility_id: None,
+        place: Some("https://meet.example/g".into()),
+        visibility,
+        department_ids,
+        has_capacity: true,
+        capacity: Some(5),
+        entry_deadline: None,
+        description: None,
+    };
+    let eid_it = repo
+        .create_event(
+            uids[0],
+            &data("IT限定", EventVisibility::SelectedDepartments, vec![DepartmentId(depts[0])]),
+            now,
+        )
+        .await
+        .expect("e it");
+    let eid_all = repo
+        .create_event(uids[0], &data("学内全体", EventVisibility::WholeCampus, vec![]), now)
+        .await
+        .expect("e all");
+    // IT 限定に u2 が参加 → 人気順では IT 限定が先頭になる
+    let mut jtx = repo.begin_join().await.expect("jtx");
+    assert!(jtx.upsert_participation(eid_it, uids[1], now).await.expect("join"));
+    jtx.commit().await.expect("commit");
+
+    // 1. 公開範囲(定数 1 つにまとめた述語)を 3 つの入口で確かめる
+    assert!(repo.find_visible_event_meta(eid_it, &v3).await.expect("meta v3").is_none());
+    assert!(repo.find_visible_event_meta(eid_it, &v2).await.expect("meta v2").is_some());
+    let mut ltx = repo.begin_join().await.expect("ltx");
+    assert!(ltx.lock_visible_event(eid_it, &v3).await.expect("lock v3").is_none());
+    assert!(ltx.lock_visible_event(eid_it, &v2).await.expect("lock v2").is_some());
+    drop(ltx);
+    let popular = |v| {
+        let repo = &repo;
+        async move {
+            repo.list_events(v, &EventFilter::default(), EventSort::Popular, false, now, 20, 0)
+                .await
+                .expect("popular")
+                .into_iter()
+                .map(|e| e.event_id)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(popular(&v3).await, vec![eid_all]);
+    assert_eq!(popular(&v2).await, vec![eid_it, eid_all]);
+
+    // 2. 範囲内の主催者以外(u2)による UPDATE は何も変えない
+    let update = UpdateEventData {
+        title: "乗っ取り".into(),
+        organizer_display_name: "学生2".into(),
+        cover_image_path: None,
+        starts_at: start,
+        ends_at: start + TimeDelta::hours(2),
+        doors_open_at: None,
+        venue_type: EventVenueType::Online,
+        facility_id: None,
+        place: Some("https://meet.example/g".into()),
+        visibility: EventVisibility::WholeCampus,
+        department_ids: vec![],
+        capacity: Some(5),
+        entry_deadline: None,
+        description: None,
+    };
+    let mut etx = repo.begin_edit().await.expect("etx");
+    etx.lock_event_for_edit(eid_it).await.expect("lock").expect("some");
+    assert!(!etx.update_event(eid_it, uids[1], &update).await.expect("upd non-organizer"));
+    etx.commit().await.expect("commit");
+    let (title, vis): (String, i32) =
+        sqlx::query_as("SELECT event_title, visibility FROM events WHERE event_id = $1")
+            .bind(eid_it.0)
+            .fetch_one(&pool)
+            .await
+            .expect("row");
+    assert_eq!((title.as_str(), vis), ("IT限定", 2));
+    let (targets,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM event_visibility_targets WHERE event_id = $1")
+            .bind(eid_it.0)
+            .fetch_one(&pool)
+            .await
+            .expect("targets");
+    assert_eq!(targets, 1);
+
+    // 3. 中止後: 主催者の UPDATE も、返信・質問の INSERT も書かない
+    let q = repo.create_question(eid_it, uids[1], None, "持ち物は？", now).await.expect("q");
+    assert!(repo.cancel_event(eid_it, uids[0], "台風", now).await.expect("cancel"));
+    let mut etx2 = repo.begin_edit().await.expect("etx2");
+    etx2.lock_event_for_edit(eid_it).await.expect("lock").expect("some");
+    assert!(!etx2.update_event(eid_it, uids[0], &update).await.expect("upd canceled"));
+    etx2.commit().await.expect("commit");
+    assert_eq!(
+        err_of(repo.create_question(eid_it, uids[0], Some(q.question_id), "不要です", now).await),
+        r#"Conflict("中止したイベントには返信できません")"#
+    );
+    assert_eq!(
+        err_of(repo.create_question(eid_it, uids[1], None, "もう一つ", now).await),
+        r#"Conflict("中止したイベントには質問できません")"#
+    );
+    let (qcount,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM event_questions WHERE event_id = $1")
+            .bind(eid_it.0)
+            .fetch_one(&pool)
+            .await
+            .expect("qcount");
+    assert_eq!(qcount, 1);
 }
 
 #[tokio::test]
@@ -3180,6 +3376,46 @@ async fn pg_events_sd42_前日のお知らせはjst翌日開催のみ通知設�
         tx.commit().await.expect("commit");
     }
 
+    // 対象外の日付と削除済み(レビュー対応): どれも u2(通知オン)が参加していて、条件が外れれば
+    // event_count と notified_count が増える。JST 今日の最後(12-18 23:59)・JST 明後日の最初(12-20 00:00)・
+    // JST 翌日だが削除済み。
+    let today_last = Utc.with_ymd_and_hms(2026, 12, 18, 14, 59, 0).single().expect("today");
+    let day_after_first = Utc.with_ymd_and_hms(2026, 12, 19, 15, 0, 0).single().expect("day after");
+    let mut extra = Vec::new();
+    for (title, start) in
+        [("今日の最後", today_last), ("明後日の最初", day_after_first), ("明日だが削除", tmr_start)]
+    {
+        let eid = repo
+            .create_event(
+                uids[0],
+                &CreateEventData {
+                    title: title.into(),
+                    organizer_display_name: "学生1".into(),
+                    cover_image_path: None,
+                    starts_at: start,
+                    ends_at: start + TimeDelta::hours(2),
+                    doors_open_at: None,
+                    venue_type: EventVenueType::Online,
+                    facility_id: None,
+                    place: Some("https://meet.example/x".into()),
+                    visibility: EventVisibility::WholeCampus,
+                    department_ids: vec![],
+                    has_capacity: false,
+                    capacity: None,
+                    entry_deadline: None,
+                    description: None,
+                },
+                now,
+            )
+            .await
+            .expect("extra event");
+        let mut tx = repo.begin_join().await.expect("tx");
+        tx.upsert_participation(eid, uids[1], now).await.expect("join extra");
+        tx.commit().await.expect("commit");
+        extra.push(eid);
+    }
+    repo.soft_delete_event(extra[2], now).await.expect("delete").expect("some");
+
     let verifier = Arc::new(StubVerifier(IdentityClaims {
         sub: "unused".into(),
         email: "unused@g.neec.ac.jp".into(),
@@ -3226,6 +3462,14 @@ async fn pg_events_sd42_前日のお知らせはjst翌日開催のみ通知設�
     assert_eq!(b1["target_date_jst"], "2026-12-19");
     assert_eq!(b1["event_count"], 1);
     assert_eq!(b1["notified_count"], 1);
+    let (extra_kind8,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM notifications WHERE notification_kind = 8 AND event_id = ANY($1)",
+    )
+    .bind(extra.iter().map(|e| e.0).collect::<Vec<i64>>())
+    .fetch_one(&pool)
+    .await
+    .expect("extra kind8");
+    assert_eq!(extra_kind8, 0);
 
     // 2 回目実行 → 冪等なので notified_count = 0
     let res2 = app

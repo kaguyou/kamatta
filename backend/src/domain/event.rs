@@ -1065,9 +1065,12 @@ pub trait EventEditTx: Send {
     async fn count_participants(&mut self, event_id: EventId) -> DomainResult<i64>;
 
     /// sd09-53〜55: イベント本体と公開先学科(`event_visibility_targets`)を更新する。
+    /// 図のとおり「主催者で、中止していない場合だけ」更新する(app の確認に加えて SQL の条件でも守る)。
+    /// 主催者が違う・中止済み・削除済みなら何も変えず `false`。
     async fn update_event(
         &mut self,
         event_id: EventId,
+        organizer_id: UserId,
         input: &UpdateEventData,
     ) -> DomainResult<bool>;
 
@@ -1160,6 +1163,8 @@ pub trait EventRepo: Send + Sync {
     async fn list_active_participant_ids(&self, event_id: EventId) -> DomainResult<Vec<UserId>>;
 
     /// sd08-93〜95・sd08-114〜116: 質問または回答を登録する。
+    /// イベントが中止済み・削除済みなら何も書かず `Conflict`(回答なら「中止したイベントには返信できません」、
+    /// 質問なら「中止したイベントには質問できません」)。
     async fn create_question(
         &self,
         event_id: EventId,

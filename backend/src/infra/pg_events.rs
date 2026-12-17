@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::domain::department::DepartmentId;
-use crate::domain::error::DomainResult;
+use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::event::{
     CreateEventData, EventAnnouncementId, EventAnnouncementItem, EventDeleteTarget, EventEditTx,
     EventFilter, EventId, EventJoinTx, EventLikeToggleOutcome, EventNotificationRepo,
@@ -19,6 +19,21 @@ use crate::domain::event::{
 use crate::domain::facility::{BuildingId, FacilityId};
 use crate::domain::user::{UserId, UserType};
 use crate::infra::db_err;
+
+/// 公開範囲の述語(product-specs/イベント.md・アカウントと設定.md)。一覧・詳細・参加のロック・meta の 5 か所はすべてこれを使う。
+/// 学内全体(1)・主催者本人・教職員・公開先の学科に閲覧者の学科が含まれる、のどれかなら見える。
+/// 引数の番号は固定: `$1` = 閲覧者の利用者ID、`$2` = 教職員か(bool)、`$3` = 閲覧者の学科ID(NULL 可)。
+macro_rules! visible_to_viewer_sql {
+    () => {
+        "(e.visibility = 1
+          OR e.organizer_id = $1
+          OR $2
+          OR ($3::bigint IS NOT NULL
+              AND EXISTS (SELECT 1 FROM event_visibility_targets evt
+                           WHERE evt.event_id = e.event_id
+                             AND evt.department_id = $3)))"
+    };
+}
 
 pub struct PgEventRepo {
     pool: PgPool,
@@ -299,7 +314,7 @@ impl EventJoinTx for PgEventJoinTx {
         let is_staff = viewer.user_type == UserType::Staff;
         let dept_id = viewer.department_id.map(|d| d.0);
         // sd08-29: SELECT FOR UPDATE で対象イベント行を排他ロックし、定員超過を防ぐ
-        let row = sqlx::query_as::<_, LockedJoinRow>(
+        let row = sqlx::query_as::<_, LockedJoinRow>(concat!(
             "SELECT e.event_id,
                     e.organizer_id,
                     e.event_title,
@@ -309,27 +324,17 @@ impl EventJoinTx for PgEventJoinTx {
                     e.has_capacity,
                     e.capacity
                FROM events e
-              WHERE e.event_id = $1
+              WHERE e.event_id = $4
                 AND e.is_deleted = false
-                AND (
-                    e.visibility = 1
-                    OR e.organizer_id = $2
-                    OR $3
-                    OR (
-                        $4::bigint IS NOT NULL
-                        AND EXISTS (
-                            SELECT 1 FROM event_visibility_targets evt
-                             WHERE evt.event_id = e.event_id
-                               AND evt.department_id = $4
-                        )
-                    )
-                )
-              FOR UPDATE",
-        )
-        .bind(event_id.0)
+                AND ",
+            visible_to_viewer_sql!(),
+            "
+              FOR UPDATE"
+        ))
         .bind(viewer.user_id.0)
         .bind(is_staff)
         .bind(dept_id)
+        .bind(event_id.0)
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(db_err)?;
@@ -508,6 +513,7 @@ impl EventEditTx for PgEventEditTx {
     async fn update_event(
         &mut self,
         event_id: EventId,
+        organizer_id: UserId,
         input: &UpdateEventData,
     ) -> DomainResult<bool> {
         let affected = sqlx::query(
@@ -526,6 +532,7 @@ impl EventEditTx for PgEventEditTx {
                     entry_deadline = $13,
                     description = $14
               WHERE event_id = $1
+                AND organizer_id = $15
                 AND is_deleted = false
                 AND event_status = 1",
         )
@@ -543,6 +550,7 @@ impl EventEditTx for PgEventEditTx {
         .bind(input.capacity)
         .bind(input.entry_deadline)
         .bind(input.description.as_deref())
+        .bind(organizer_id.0)
         .execute(&mut *self.tx)
         .await
         .map_err(db_err)?
@@ -618,7 +626,8 @@ impl EventRepo for PgEventRepo {
         let dept_id = viewer.department_id.map(|d| d.0);
         let sql: &'static str = match sort {
             EventSort::Soonest => {
-                "SELECT e.event_id,
+                concat!(
+"SELECT e.event_id,
                         e.organizer_id,
                         e.organizer_display_name,
                         e.event_title,
@@ -657,19 +666,9 @@ impl EventRepo for PgEventRepo {
                             AND (e.starts_at AT TIME ZONE 'Asia/Tokyo')::date >= ($4 AT TIME ZONE 'Asia/Tokyo')::date
                         )
                     )
-                    AND (
-                        e.visibility = 1
-                        OR e.organizer_id = $1
-                        OR $2
-                        OR (
-                            $3::bigint IS NOT NULL
-                            AND EXISTS (
-                                SELECT 1 FROM event_visibility_targets evt
-                                 WHERE evt.event_id = e.event_id
-                                   AND evt.department_id = $3
-                            )
-                        )
-                    )
+                    AND "
+                    ,visible_to_viewer_sql!(),
+                    "
                     AND (
                         NOT $5
                         OR EXISTS (
@@ -684,10 +683,11 @@ impl EventRepo for PgEventRepo {
                     AND ($7::bigint IS NULL OR pr.department_id = $7)
                     AND ($8::int IS NULL OR pr.grade = $8)
                   ORDER BY CASE WHEN e.ends_at >= $4 THEN 0 ELSE 1 END ASC, e.starts_at ASC, e.event_id ASC
-                  LIMIT $9 OFFSET $10"
+                  LIMIT $9 OFFSET $10")
             }
             EventSort::Popular => {
-                "SELECT e.event_id,
+                concat!(
+"SELECT e.event_id,
                         e.organizer_id,
                         e.organizer_display_name,
                         e.event_title,
@@ -726,19 +726,9 @@ impl EventRepo for PgEventRepo {
                             AND (e.starts_at AT TIME ZONE 'Asia/Tokyo')::date >= ($4 AT TIME ZONE 'Asia/Tokyo')::date
                         )
                     )
-                    AND (
-                        e.visibility = 1
-                        OR e.organizer_id = $1
-                        OR $2
-                        OR (
-                            $3::bigint IS NOT NULL
-                            AND EXISTS (
-                                SELECT 1 FROM event_visibility_targets evt
-                                 WHERE evt.event_id = e.event_id
-                                   AND evt.department_id = $3
-                            )
-                        )
-                    )
+                    AND "
+                    ,visible_to_viewer_sql!(),
+                    "
                     AND (
                         NOT $5
                         OR EXISTS (
@@ -759,7 +749,7 @@ impl EventRepo for PgEventRepo {
                                    AND ep.is_deleted = false), 0)
                       + e.like_count
                   ) DESC, e.starts_at ASC, e.event_id ASC
-                  LIMIT $9 OFFSET $10"
+                  LIMIT $9 OFFSET $10")
             }
         };
         let rows = sqlx::query_as::<_, EventBaseRow>(sql)
@@ -787,7 +777,7 @@ impl EventRepo for PgEventRepo {
     ) -> DomainResult<Option<StoredEventDetail>> {
         let is_staff = viewer.user_type == UserType::Staff;
         let dept_id = viewer.department_id.map(|d| d.0);
-        let row = sqlx::query_as::<_, EventBaseRow>(
+        let row = sqlx::query_as::<_, EventBaseRow>(concat!(
             "SELECT e.event_id,
                     e.organizer_id,
                     e.organizer_display_name,
@@ -817,26 +807,16 @@ impl EventRepo for PgEventRepo {
                FROM events e
                LEFT JOIN facilities f ON f.facility_id = e.facility_id
                LEFT JOIN buildings b ON b.building_id = f.building_id
-              WHERE e.event_id = $1
+              WHERE e.event_id = $4
                 AND e.is_deleted = false
-                AND (
-                    e.visibility = 1
-                    OR e.organizer_id = $2
-                    OR $3
-                    OR (
-                        $4::bigint IS NOT NULL
-                        AND EXISTS (
-                            SELECT 1 FROM event_visibility_targets evt
-                             WHERE evt.event_id = e.event_id
-                               AND evt.department_id = $4
-                        )
-                    )
-                )",
-        )
-        .bind(event_id.0)
+                AND ",
+            visible_to_viewer_sql!(),
+            ""
+        ))
         .bind(viewer.user_id.0)
         .bind(is_staff)
         .bind(dept_id)
+        .bind(event_id.0)
         .fetch_optional(&self.pool)
         .await
         .map_err(db_err)?;
@@ -921,7 +901,7 @@ impl EventRepo for PgEventRepo {
     ) -> DomainResult<Option<VisibleEventMeta>> {
         let is_staff = viewer.user_type == UserType::Staff;
         let dept_id = viewer.department_id.map(|d| d.0);
-        let row = sqlx::query_as::<_, VisibleMetaRow>(
+        let row = sqlx::query_as::<_, VisibleMetaRow>(concat!(
             "SELECT e.event_id,
                     e.organizer_id,
                     e.event_title,
@@ -930,26 +910,16 @@ impl EventRepo for PgEventRepo {
                     e.has_capacity,
                     e.capacity
                FROM events e
-              WHERE e.event_id = $1
+              WHERE e.event_id = $4
                 AND e.is_deleted = false
-                AND (
-                    e.visibility = 1
-                    OR e.organizer_id = $2
-                    OR $3
-                    OR (
-                        $4::bigint IS NOT NULL
-                        AND EXISTS (
-                            SELECT 1 FROM event_visibility_targets evt
-                             WHERE evt.event_id = e.event_id
-                               AND evt.department_id = $4
-                        )
-                    )
-                )",
-        )
-        .bind(event_id.0)
+                AND ",
+            visible_to_viewer_sql!(),
+            ""
+        ))
         .bind(viewer.user_id.0)
         .bind(is_staff)
         .bind(dept_id)
+        .bind(event_id.0)
         .fetch_optional(&self.pool)
         .await
         .map_err(db_err)?;
@@ -1284,7 +1254,13 @@ impl EventRepo for PgEventRepo {
         let row = sqlx::query_as::<_, QuestionRow>(
             "WITH inserted AS (
                  INSERT INTO event_questions (event_id, author_id, reply_to_id, question_body, posted_at)
-                 VALUES ($1, $2, $3, $4, $5)
+                 SELECT $1, $2, $3, $4, $5
+                  WHERE EXISTS (
+                      SELECT 1 FROM events e
+                       WHERE e.event_id = $1
+                         AND e.is_deleted = false
+                         AND e.event_status = 1
+                  )
                  RETURNING question_id, event_id, reply_to_id, author_id, question_body, posted_at
              )
              SELECT i.question_id,
@@ -1302,9 +1278,20 @@ impl EventRepo for PgEventRepo {
         .bind(reply_to_id.map(|id| id.0))
         .bind(body)
         .bind(now)
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await
         .map_err(db_err)?;
+        // 中止済み・削除済みのイベントには書かない(app の確認と別に、書き込みの条件でも守る)
+        let Some(row) = row else {
+            return Err(DomainError::Conflict(
+                if reply_to_id.is_some() {
+                    "中止したイベントには返信できません"
+                } else {
+                    "中止したイベントには質問できません"
+                }
+                .into(),
+            ));
+        };
 
         Ok(StoredEventQuestion {
             question_id: EventQuestionId(row.question_id),

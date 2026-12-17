@@ -263,10 +263,16 @@ impl EventEditTx for MemEditTx {
     async fn update_event(
         &mut self,
         event_id: EventId,
+        organizer_id: UserId,
         input: &UpdateEventData,
     ) -> DomainResult<bool> {
         let mut s = self.0.lock().expect("lock");
-        let Some(e) = s.events.iter_mut().find(|e| e.id == event_id && !e.is_deleted) else {
+        let Some(e) = s.events.iter_mut().find(|e| {
+            e.id == event_id
+                && !e.is_deleted
+                && e.organizer_id == organizer_id
+                && e.status == EventStatus::Scheduled
+        }) else {
             return Ok(false);
         };
         e.title = input.title.clone();
