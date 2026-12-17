@@ -41,6 +41,7 @@ import jp.kamatta.app.data.CongestionLevelOption
 import jp.kamatta.app.data.FacilityUsePlanItemDto
 import jp.kamatta.app.data.FloorEventItemDto
 import jp.kamatta.app.data.SharedFacilityWithCongestionDto
+import jp.kamatta.app.util.formatJstMonthDayTime
 import kotlinx.coroutines.launch
 
 /**
@@ -663,7 +664,7 @@ private fun ScheduleListSection(
                             }
                         }
                         Text(
-                            text = "${formatShortTime(ev.startsAt)}〜${formatShortTime(ev.endsAt)} / イベント",
+                            text = "${formatJstMonthDayTime(ev.startsAt)}〜${formatJstMonthDayTime(ev.endsAt)} / イベント",
                             fontSize = 12.sp,
                             color = KamattaColors.TextSecondary,
                         )
@@ -701,7 +702,7 @@ private fun ScheduleListSection(
                             }
                         }
                         Text(
-                            text = "${formatShortTime(plan.startsAt)}〜${formatShortTime(plan.endsAt)} / ${plan.authorDisplayName ?: "学生"}",
+                            text = "${formatJstMonthDayTime(plan.startsAt)}〜${formatJstMonthDayTime(plan.endsAt)} / ${plan.authorDisplayName ?: "学生"}",
                             fontSize = 12.sp,
                             color = KamattaColors.TextSecondary,
                         )
@@ -725,8 +726,3 @@ private fun SmallBadge(text: String, background: Color, contentColor: Color) {
     }
 }
 
-private fun formatShortTime(iso: String): String {
-    val tIndex = iso.indexOf('T')
-    if (tIndex < 0 || iso.length < tIndex + 6) return iso
-    return iso.substring(tIndex + 1, tIndex + 6)
-}
