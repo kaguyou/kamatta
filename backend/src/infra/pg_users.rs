@@ -6,9 +6,7 @@ use sqlx::PgPool;
 
 use crate::domain::error::DomainResult;
 use crate::domain::google_account::UserStatus;
-use crate::domain::user::{
-    SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserId, UserRepo,
-};
+use crate::domain::user::{SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRepo};
 use crate::infra::db_err;
 
 pub struct PgUserRepo {
@@ -138,41 +136,23 @@ impl UserRepo for PgUserRepo {
             .collect())
     }
 
-    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<UnsuspendOutcome> {
-        let found: Option<(String, i32)> = sqlx::query_as(
-            "SELECT g.google_account_id, g.user_status
-               FROM users u
-               JOIN google_accounts g ON g.google_account_id = u.google_account_id
-              WHERE u.user_id = $1",
-        )
-        .bind(user_id.0)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db_err)?;
-
-        let Some((google_account_id, status)) = found else {
-            return Ok(UnsuspendOutcome::NotFound);
-        };
-        if UserStatus::try_from(status)? != UserStatus::Suspended {
-            return Ok(UnsuspendOutcome::NotSuspended);
-        }
-
+    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<bool> {
+        // 停止中(user_status = 2)の行だけを書き換える。停止中かどうかの判断は app(admin_suspended_users)
         let res = sqlx::query(
-            "UPDATE google_accounts
+            "UPDATE google_accounts g
                 SET user_status = 1,
                     suspend_reason = NULL,
                     suspended_at = NULL
-              WHERE google_account_id = $1
-                AND user_status = 2",
+               FROM users u
+              WHERE u.user_id = $1
+                AND g.google_account_id = u.google_account_id
+                AND g.user_status = 2",
         )
-        .bind(&google_account_id)
+        .bind(user_id.0)
         .execute(&self.pool)
         .await
         .map_err(db_err)?;
 
-        if res.rows_affected() == 0 {
-            return Ok(UnsuspendOutcome::NotSuspended);
-        }
-        Ok(UnsuspendOutcome::Unsuspended)
+        Ok(res.rows_affected() > 0)
     }
 }
