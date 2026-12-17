@@ -31,8 +31,12 @@
 | 32 | イベントお知らせの投稿 | sd08 | 主催者によるお知らせ投稿時に記録(sd08-80、`operation_detail = "announcement_id=<ID>,event_id=<ID>"`) |
 | 33 | イベント質問・返信の投稿 | sd08 | 質問または返信の投稿時に記録(sd08-99・120、`operation_detail = "question_id=<ID>,event_id=<ID>"` / `"question_id=<ID>,reply_to_id=<親ID>,event_id=<ID>"`) |
 | 34 | イベント質問・返信の削除 | sd08 | 本人または主催者による質問・返信の論理削除時に記録(sd08-135、`operation_detail = "question_id=<ID>,event_id=<ID>"`) |
+| 35 | 予定の追加 | sd12 | 個人予定を新規追加したときに記録(sd12-23、`operation_detail = "schedule_id=<ID>"`) |
+| 36 | 予定の編集 | sd12 | 個人予定を更新したときに記録(sd12-23、`operation_detail = "schedule_id=<ID>"`) |
+| 37 | 予定の削除 | sd11 | 個人予定を削除したときに記録(sd11-46、`operation_detail = "schedule_id=<ID>"`) |
 
 以降の番号(新規登録・投稿作成・コメント・通報など)は、各画面を実装するときに追記する。
+- 2026-12-17 に並行して実装した回には、番号を範囲で割り当てた(15〜24 ソーシャル S3、25〜34 イベント S4、35〜44 カレンダー S5、45〜54 検索・DM S6)。表の 14 の次が 35 なのはこのため。各回は自分の範囲の先頭から使う
 
 ## 決めごと
 

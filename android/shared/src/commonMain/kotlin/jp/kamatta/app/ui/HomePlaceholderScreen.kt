@@ -39,6 +39,8 @@ enum class HomeTab(val label: String, val shortMark: String) {
     MAP("マップ", "M"),
     SEARCH("検索", "S"),
     DM("DM", "D"),
+    // 仮の入口(sd11)。レイアウトでは下部タブに無く、イベント一覧(sd07)の上部から開く。sd07 ができたら移す(#152)
+    CALENDAR("カレンダー", "C"),
 }
 
 @Composable
@@ -53,6 +55,7 @@ fun HomePlaceholderScreen(
     initialTab: HomeTab = HomeTab.TIMELINE,
     mapTabContent: (@Composable () -> Unit)? = null,
     eventsTabContent: (@Composable () -> Unit)? = null,
+    calendarTabContent: (@Composable () -> Unit)? = null,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var hasUnreadDm by remember { mutableStateOf(false) }
@@ -123,6 +126,8 @@ fun HomePlaceholderScreen(
             } else if (selectedTab == HomeTab.EVENTS && eventsTabContent != null) {
                 // sd07 イベント一覧画面
                 eventsTabContent()
+            } else if (selectedTab == HomeTab.CALENDAR && calendarTabContent != null) {
+                calendarTabContent()
             } else if (selectedTab == HomeTab.TIMELINE) {
                 TimelineScreen(
                     presenter = timelinePresenter,

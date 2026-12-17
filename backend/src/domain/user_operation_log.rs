@@ -60,6 +60,12 @@ pub enum UserOperation {
     CreateEventQuestion = 33,
     /// 34: イベント質問・返信の削除(sd08-135)
     DeleteEventQuestion = 34,
+    /// 35: 予定の追加(sd12-23)
+    CreateSchedule = 35,
+    /// 36: 予定の編集(sd12-23)
+    UpdateSchedule = 36,
+    /// 37: 予定の削除(sd11-46)
+    DeleteSchedule = 37,
 }
 
 impl UserOperation {
@@ -94,6 +100,9 @@ impl UserOperation {
             32 => "イベントお知らせの投稿",
             33 => "イベント質問・返信の投稿",
             34 => "イベント質問・返信の削除",
+            35 => "予定の追加",
+            36 => "予定の編集",
+            37 => "予定の削除",
             _ => "その他",
         }
     }
@@ -162,6 +171,9 @@ mod tests {
         assert_eq!(UserOperation::CreateEventAnnouncement.code(), 32);
         assert_eq!(UserOperation::CreateEventQuestion.code(), 33);
         assert_eq!(UserOperation::DeleteEventQuestion.code(), 34);
+        assert_eq!(UserOperation::CreateSchedule.code(), 35);
+        assert_eq!(UserOperation::UpdateSchedule.code(), 36);
+        assert_eq!(UserOperation::DeleteSchedule.code(), 37);
 
         assert_eq!(UserOperation::label_for(1), "ログイン");
         assert_eq!(UserOperation::label_for(2), "自動ログイン");
@@ -187,6 +199,9 @@ mod tests {
         assert_eq!(UserOperation::label_for(32), "イベントお知らせの投稿");
         assert_eq!(UserOperation::label_for(33), "イベント質問・返信の投稿");
         assert_eq!(UserOperation::label_for(34), "イベント質問・返信の削除");
+        assert_eq!(UserOperation::label_for(35), "予定の追加");
+        assert_eq!(UserOperation::label_for(36), "予定の編集");
+        assert_eq!(UserOperation::label_for(37), "予定の削除");
         assert_eq!(UserOperation::label_for(99), "その他");
     }
 }

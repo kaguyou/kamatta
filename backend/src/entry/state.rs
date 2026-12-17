@@ -15,11 +15,13 @@ use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_reports::AdminReportsDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
 use crate::app::events::EventsDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
+use crate::app::schedule_editor::ScheduleEditorDeps;
 use crate::app::settings::SettingsDeps;
 use crate::infra::local_storage::LocalDiskMediaStorage;
 
@@ -59,6 +61,10 @@ pub struct AppState {
     pub admin_facilities: AdminFacilitiesDeps,
     /// イベント機能(sd07・sd08・sd09・sd40・sd42)
     pub events: EventsDeps,
+    /// カレンダー(sd11)
+    pub calendar: CalendarDeps,
+    /// 予定の追加・編集(sd12)
+    pub schedule_editor: ScheduleEditorDeps,
     /// 通報対象閲覧・通報詳細(sd25・sd26)
     pub admin_reports: AdminReportsDeps,
     /// 管理者検索・管理者タイムライン(sd27・sd28)
@@ -172,5 +178,17 @@ impl FromRef<AppState> for AdminBrowsingDeps {
 impl FromRef<AppState> for AdminEventsDeps {
     fn from_ref(state: &AppState) -> Self {
         state.admin_events.clone()
+    }
+}
+
+impl FromRef<AppState> for CalendarDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.calendar.clone()
+    }
+}
+
+impl FromRef<AppState> for ScheduleEditorDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.schedule_editor.clone()
     }
 }

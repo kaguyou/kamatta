@@ -22,11 +22,13 @@ use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_reports::AdminReportsDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
 use crate::app::events::{CreateEventCommand, EventsDeps, UpdateEventCommand};
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::{CreatePostCommand, PostsDeps, SaveDraftCommand};
 use crate::app::register::RegisterDeps;
+use crate::app::schedule_editor::{ScheduleEditorDeps, UpsertScheduleCommand};
 use crate::app::settings::SettingsDeps;
 use crate::domain::admin::{AdminListItem, AdminLoginOutcome, AdminProfile};
 use crate::domain::admin_browsing::{
@@ -41,6 +43,10 @@ use crate::domain::auth::{
     LoginOutcome, RegisterCheckOutcome, RegisterChoice, RegisterOutcome, SessionCheckOutcome,
 };
 use crate::domain::auto_login_token::{AdminId, Principal};
+use crate::domain::calendar::{
+    AllCalendarResponse, DeleteScheduleOutcome, PersonalCalendarResponse, ScheduleId,
+    UserScheduleItem,
+};
 use crate::domain::department::{DepartmentId, DepartmentOptions};
 use crate::domain::error::DomainError;
 use crate::domain::event::{
@@ -189,6 +195,14 @@ pub fn app_router(state: AppState) -> Router {
         .route("/admin/events", get(admin_list_events))
         .route("/admin/events/calendar", get(admin_list_event_calendar))
         .route("/admin/events/{event_id}", get(admin_get_event_detail))
+        // --- カレンダー・予定関連(sd11・sd12) ---
+        .route("/calendar/personal", get(get_personal_calendar))
+        .route("/calendar/all", get(get_all_calendar))
+        .route("/calendar/schedules", post(create_schedule))
+        .route(
+            "/calendar/schedules/{schedule_id}",
+            get(get_schedule).put(update_schedule).delete(delete_schedule),
+        )
         .with_state(state)
 }
 
@@ -362,6 +376,44 @@ pub fn admin_reports_router(
             admin_browsing,
             admin_events,
         })
+}
+
+/// カレンダー・予定機能と認証だけで組み立てるルータ(sd11・sd12 の統合テスト用)。
+pub fn calendar_router(
+    auth: AuthDeps,
+    calendar: CalendarDeps,
+    schedule_editor: ScheduleEditorDeps,
+) -> Router {
+    #[derive(Clone)]
+    struct CalendarTestState {
+        auth: AuthDeps,
+        calendar: CalendarDeps,
+        schedule_editor: ScheduleEditorDeps,
+    }
+    impl axum::extract::FromRef<CalendarTestState> for AuthDeps {
+        fn from_ref(s: &CalendarTestState) -> Self {
+            s.auth.clone()
+        }
+    }
+    impl axum::extract::FromRef<CalendarTestState> for CalendarDeps {
+        fn from_ref(s: &CalendarTestState) -> Self {
+            s.calendar.clone()
+        }
+    }
+    impl axum::extract::FromRef<CalendarTestState> for ScheduleEditorDeps {
+        fn from_ref(s: &CalendarTestState) -> Self {
+            s.schedule_editor.clone()
+        }
+    }
+    Router::new()
+        .route("/calendar/personal", get(get_personal_calendar))
+        .route("/calendar/all", get(get_all_calendar))
+        .route("/calendar/schedules", post(create_schedule))
+        .route(
+            "/calendar/schedules/{schedule_id}",
+            get(get_schedule).put(update_schedule).delete(delete_schedule),
+        )
+        .with_state(CalendarTestState { auth, calendar, schedule_editor })
 }
 
 async fn health() -> Json<Health> {
@@ -1734,4 +1786,129 @@ async fn run_day_before_reminders(
     let provided = headers.get("x-scheduler-secret").and_then(|v| v.to_str().ok());
     let outcome = app::events::send_day_before_reminders(&deps, provided).await?;
     Ok(Json(outcome))
+}
+
+// === カレンダー・予定関連(sd11・sd12) ================================================
+
+#[derive(Deserialize)]
+struct CalendarPeriodQuery {
+    from: Option<String>,
+    to: Option<String>,
+}
+
+fn parse_period_query(q: &CalendarPeriodQuery) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
+    let raw_from = q
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| DomainError::Invalid("from は必須".to_string()))?;
+    let raw_to =
+        q.to.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| DomainError::Invalid("to は必須".to_string()))?;
+    let from = DateTime::parse_from_rfc3339(raw_from)
+        .map_err(|_| DomainError::Invalid("from の日時形式が不正".to_string()))?
+        .with_timezone(&Utc);
+    let to = DateTime::parse_from_rfc3339(raw_to)
+        .map_err(|_| DomainError::Invalid("to の日時形式が不正".to_string()))?
+        .with_timezone(&Utc);
+    Ok((from, to))
+}
+
+/// sd11-2〜12・23〜30: 個人カレンダー(自分の予定 + 参加中イベント)を取得する。
+async fn get_personal_calendar(
+    auth: Authenticated,
+    State(deps): State<CalendarDeps>,
+    Query(q): Query<CalendarPeriodQuery>,
+) -> ApiResult<Json<PersonalCalendarResponse>> {
+    let user_id = require_user(auth)?;
+    let (from, to) = parse_period_query(&q)?;
+    let res = app::calendar::get_personal_calendar(&deps, user_id, from, to).await?;
+    Ok(Json(res))
+}
+
+/// sd11-14〜18・23〜30: 全体カレンダー(公開範囲内のイベント)を取得する。
+async fn get_all_calendar(
+    auth: Authenticated,
+    State(deps): State<CalendarDeps>,
+    Query(q): Query<CalendarPeriodQuery>,
+) -> ApiResult<Json<AllCalendarResponse>> {
+    let user_id = require_user(auth)?;
+    let (from, to) = parse_period_query(&q)?;
+    let res = app::calendar::get_all_calendar(&deps, user_id, from, to).await?;
+    Ok(Json(res))
+}
+
+/// sd12-2〜5: 編集対象の個人予定を取得する(本人のみ)。
+async fn get_schedule(
+    auth: Authenticated,
+    State(deps): State<ScheduleEditorDeps>,
+    Path(schedule_id): Path<i64>,
+) -> ApiResult<Json<UserScheduleItem>> {
+    let user_id = require_user(auth)?;
+    let item = app::schedule_editor::get_schedule(&deps, user_id, ScheduleId(schedule_id)).await?;
+    Ok(Json(item))
+}
+
+#[derive(Deserialize)]
+struct UpsertScheduleRequest {
+    title: String,
+    category: i32,
+    starts_at: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
+    all_day: bool,
+    place: Option<String>,
+    memo: Option<String>,
+}
+
+impl From<UpsertScheduleRequest> for UpsertScheduleCommand {
+    fn from(r: UpsertScheduleRequest) -> Self {
+        Self {
+            title: r.title,
+            category: r.category,
+            starts_at: r.starts_at,
+            ends_at: r.ends_at,
+            all_day: r.all_day,
+            place: r.place,
+            memo: r.memo,
+        }
+    }
+}
+
+/// sd12-15〜19・23〜25: 個人予定を新規追加する。
+async fn create_schedule(
+    auth: Authenticated,
+    State(deps): State<ScheduleEditorDeps>,
+    Json(body): Json<UpsertScheduleRequest>,
+) -> ApiResult<(StatusCode, Json<UserScheduleItem>)> {
+    let user_id = require_user(auth)?;
+    let created = app::schedule_editor::create_schedule(&deps, user_id, body.into()).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// sd12-15〜16・20〜25: 個人予定を更新する(本人のみ)。
+async fn update_schedule(
+    auth: Authenticated,
+    State(deps): State<ScheduleEditorDeps>,
+    Path(schedule_id): Path<i64>,
+    Json(body): Json<UpsertScheduleRequest>,
+) -> ApiResult<Json<UserScheduleItem>> {
+    let user_id = require_user(auth)?;
+    let updated =
+        app::schedule_editor::update_schedule(&deps, user_id, ScheduleId(schedule_id), body.into())
+            .await?;
+    Ok(Json(updated))
+}
+
+/// sd11-43〜49: 個人予定を削除する(本人のみ)。
+async fn delete_schedule(
+    auth: Authenticated,
+    State(deps): State<CalendarDeps>,
+    Path(schedule_id): Path<i64>,
+) -> ApiResult<Json<DeleteScheduleOutcome>> {
+    let user_id = require_user(auth)?;
+    let out = app::calendar::delete_schedule(&deps, user_id, ScheduleId(schedule_id)).await?;
+    Ok(Json(out))
 }

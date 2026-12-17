@@ -778,6 +778,7 @@ impl TestEnv {
             noop_admin,
             self.clock.clone(),
         );
+        let (calendar, schedule_editor) = common::noop_calendar_deps(self.clock.clone());
         app_router(AppState {
             auth,
             register,
@@ -794,6 +795,8 @@ impl TestEnv {
             facility_posts,
             admin_facilities,
             events,
+            calendar,
+            schedule_editor,
             admin_reports: common::noop_admin_reports_deps(self.clock.clone()),
             admin_browsing: common::noop_admin_browsing_deps(),
             admin_events: common::noop_admin_events_deps(self.clock.clone()),

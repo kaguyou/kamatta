@@ -41,4 +41,55 @@ class JstDateTest {
         assertEquals(null, parseJstDateTimeToUtcIso("2026-02-30", "10:00"))
         assertEquals(null, parseJstDateTimeToUtcIso("2026-12-18", "25:00"))
     }
+
+    @Test
+    fun JSTの月境界と週境界をUTCのISO8601で計算する() {
+        // 2026年12月(JST): 12/1 00:00 JST = 11/30 15:00Z, 1/1 00:00 JST = 12/31 15:00Z
+        val (decFrom, decTo) = monthBoundsUtcIso(2026, 12)
+        assertEquals("2026-11-30T15:00:00Z", decFrom)
+        assertEquals("2026-12-31T15:00:00Z", decTo)
+
+        // うるう年2028年2月
+        val (febFrom, febTo) = monthBoundsUtcIso(2028, 2)
+        assertEquals("2028-01-31T15:00:00Z", febFrom)
+        assertEquals("2028-02-29T15:00:00Z", febTo)
+
+        // 2026-12-17 は木曜(4) → 週の日曜は 12/13、翌日曜は 12/20
+        val thu = JstDate(2026, 12, 17)
+        assertEquals(4, thu.dayOfWeek())
+        assertEquals("木", thu.dayOfWeekLabel())
+        assertEquals(JstDate(2026, 12, 13), thu.startOfWeekSunday())
+        val (wFrom, wTo) = weekBoundsUtcIso(thu)
+        assertEquals("2026-12-12T15:00:00Z", wFrom)
+        assertEquals("2026-12-19T15:00:00Z", wTo)
+    }
+
+    @Test
+    fun 予定のJST日付一致判定と範囲整形が日付またぎと終日を正しく扱う() {
+        // 1日終日予定: 2026-12-01 (2026-11-30T15:00:00Z)
+        val dec1Utc = jstAllDayDateToUtcIso("2026-12-01")
+        assertEquals("2026-11-30T15:00:00Z", dec1Utc)
+        assertEquals(true, doesItemOccurOnJstDate(dec1Utc!!, dec1Utc, true, JstDate(2026, 12, 1)))
+        assertEquals(false, doesItemOccurOnJstDate(dec1Utc, dec1Utc, true, JstDate(2026, 11, 30)))
+        assertEquals(false, doesItemOccurOnJstDate(dec1Utc, dec1Utc, true, JstDate(2026, 12, 2)))
+        assertEquals("12月1日（火）終日", formatJstScheduleRange(dec1Utc, dec1Utc, true))
+
+        // 日付またぎ時刻付き予定: 12/17 22:00 JST 〜 12/18 01:00 JST
+        val sUtc = jstDateAndTimeToUtcIso("2026-12-17", "22:00")!!
+        val eUtc = jstDateAndTimeToUtcIso("2026-12-18", "01:00")!!
+        assertEquals("2026-12-17T13:00:00Z", sUtc)
+        assertEquals("2026-12-17T16:00:00Z", eUtc)
+        assertEquals(true, doesItemOccurOnJstDate(sUtc, eUtc, false, JstDate(2026, 12, 17)))
+        assertEquals(true, doesItemOccurOnJstDate(sUtc, eUtc, false, JstDate(2026, 12, 18)))
+        assertEquals(false, doesItemOccurOnJstDate(sUtc, eUtc, false, JstDate(2026, 12, 19)))
+
+        // 00:00 ちょうど終了の予定は翌日には含めない
+        val midnightUtc = jstDateAndTimeToUtcIso("2026-12-18", "00:00")!!
+        assertEquals(true, doesItemOccurOnJstDate(sUtc, midnightUtc, false, JstDate(2026, 12, 17)))
+        assertEquals(false, doesItemOccurOnJstDate(sUtc, midnightUtc, false, JstDate(2026, 12, 18)))
+
+        // 存在しない日付(2/30)は null
+        assertEquals(null, JstDate.parse("2026-02-30"))
+        assertEquals(null, jstDateAndTimeToUtcIso("2026-12-17", "25:00"))
+    }
 }
