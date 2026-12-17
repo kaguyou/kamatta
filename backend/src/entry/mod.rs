@@ -86,7 +86,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let verifier: Arc<dyn IdTokenVerifier> = Arc::new(infra::google::GoogleIdTokenVerifier::new(
         config.google_client_ids,
         clock.clone(),
-    ));
+    )?);
     let deps = build_auth_deps(pool, verifier, clock, &config.allowed_hd);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port)).await?;
     tracing::info!(port = config.port, allowed_hd = %config.allowed_hd, "kamatta-backend を起動");

@@ -13,6 +13,11 @@ use crate::domain::error::{DomainError, DomainResult};
 
 const JWKS_URL: &str = "https://www.googleapis.com/oauth2/v3/certs";
 const JWKS_TTL: TimeDelta = TimeDelta::hours(1);
+/// 知らない kid が来ても、前の取得からこれより短ければ取り直さない。
+/// 未認証の `/auth/login` を叩くだけで Google へのリクエストを増やせないようにする。
+const JWKS_MIN_REFETCH: TimeDelta = TimeDelta::minutes(5);
+/// Google への問い合わせが固まったときに、ログインの応答を待たせ続けない。
+const JWKS_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Debug, Deserialize, Clone)]
 struct Jwk {
@@ -47,16 +52,18 @@ pub struct GoogleIdTokenVerifier {
 
 impl GoogleIdTokenVerifier {
     /// `client_ids` は OAuth クライアント ID(Android と Web で別なら両方)。
-    pub fn new(client_ids: Vec<String>, clock: Arc<dyn Clock>) -> Self {
-        Self { client_ids, http: reqwest::Client::new(), clock, cache: RwLock::new(None) }
+    pub fn new(client_ids: Vec<String>, clock: Arc<dyn Clock>) -> Result<Self, reqwest::Error> {
+        let http = reqwest::Client::builder().timeout(JWKS_HTTP_TIMEOUT).build()?;
+        Ok(Self { client_ids, http, clock, cache: RwLock::new(None) })
     }
 
-    fn cached_keys(&self, now: DateTime<Utc>) -> DomainResult<Option<Vec<Jwk>>> {
+    /// キャッシュの中身と取得した時刻。
+    fn cached(&self) -> DomainResult<Option<(DateTime<Utc>, Vec<Jwk>)>> {
         let guard = self
             .cache
             .read()
             .map_err(|_| DomainError::Internal("JWKS キャッシュのロック".into()))?;
-        Ok(guard.as_ref().filter(|(at, _)| now - *at < JWKS_TTL).map(|(_, keys)| keys.clone()))
+        Ok(guard.clone())
     }
 
     async fn fetch_and_cache_keys(&self, now: DateTime<Utc>) -> DomainResult<Vec<Jwk>> {
@@ -79,12 +86,18 @@ impl GoogleIdTokenVerifier {
     }
 
     async fn find_key(&self, kid: &str, now: DateTime<Utc>) -> DomainResult<Option<Jwk>> {
-        if let Some(keys) = self.cached_keys(now)?
-            && let Some(found) = keys.into_iter().find(|k| k.kid == kid)
+        let cached = self.cached()?;
+        if let Some((_, keys)) = &cached
+            && let Some(found) = keys.iter().find(|k| k.kid == kid)
+            && !needs_refetch(cached.as_ref().map(|(at, _)| *at), now, true)
         {
-            return Ok(Some(found));
+            return Ok(Some(found.clone()));
         }
-        // キャッシュ未取得・期限切れ・鍵のローテーション(未知の kid)時は取り直す
+        // キャッシュ未取得・期限切れ・鍵のローテーション(未知の kid)時は取り直す。
+        // ただし未知の kid で取り直すのは、前の取得から JWKS_MIN_REFETCH 経ってから
+        if !needs_refetch(cached.as_ref().map(|(at, _)| *at), now, false) {
+            return Ok(None);
+        }
         let keys = self.fetch_and_cache_keys(now).await?;
         Ok(keys.into_iter().find(|k| k.kid == kid))
     }
@@ -102,6 +115,21 @@ impl IdTokenVerifier for GoogleIdTokenVerifier {
         let jwk = self.find_key(&kid, now).await?.ok_or(DomainError::Unauthorized)?;
         decode_with_jwk(id_token, &jwk, &self.client_ids, now)
     }
+}
+
+/// JWKS を Google から取り直すか。`kid_found` はキャッシュの中に目当ての kid があったか。
+/// - キャッシュが無い・1 時間を過ぎた: 取り直す
+/// - kid がある: 取り直さない
+/// - kid が無い(鍵のローテーション): 前の取得から 5 分経っていれば取り直す
+fn needs_refetch(fetched_at: Option<DateTime<Utc>>, now: DateTime<Utc>, kid_found: bool) -> bool {
+    let Some(at) = fetched_at else {
+        return true;
+    };
+    let age = now - at;
+    if age >= JWKS_TTL {
+        return true;
+    }
+    !kid_found && age >= JWKS_MIN_REFETCH
 }
 
 /// 署名(RS256)・期限・aud・iss を検証して中身を取り出す。
@@ -146,6 +174,21 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    #[test]
+    fn jwks_はキャッシュが無いか_1_時間を過ぎたら取り直す() {
+        let now = Utc::now();
+        assert!(needs_refetch(None, now, false));
+        assert!(needs_refetch(Some(now - TimeDelta::hours(1)), now, true));
+        assert!(!needs_refetch(Some(now - TimeDelta::minutes(59)), now, true));
+    }
+
+    #[test]
+    fn 知らない_kid_で取り直すのは前の取得から_5_分経ってから() {
+        let now = Utc::now();
+        assert!(!needs_refetch(Some(now - TimeDelta::minutes(4)), now, false));
+        assert!(needs_refetch(Some(now - TimeDelta::minutes(5)), now, false));
+    }
 
     // 手元で作った使い捨ての RSA-2048 鍵で署名したテスト用 ID トークン(秘密鍵は破棄済み)。
     // jsonwebtoken 12 で暗号バックエンドの feature を選び忘れると、ここで panic する。
