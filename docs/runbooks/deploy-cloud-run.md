@@ -60,9 +60,10 @@ Cloud Run の実行用サービスアカウント(既定の compute SA か専用
 gcloud run deploy kamatta-backend \
   --region=asia-northeast1 --image=asia-northeast1-docker.pkg.dev/<PROJECT_ID>/kamatta/kamatta-backend:latest \
   --allow-unauthenticated --port=8080 --min-instances=0 --max-instances=2 \
-  --set-secrets=DATABASE_URL=DATABASE_URL:latest,GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest \
+  --set-secrets=DATABASE_URL=DATABASE_URL:latest,GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest,SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest \
   --set-env-vars=RUST_LOG=info
 ```
+Cloud Run では `SUPABASE_URL` と `SUPABASE_SERVICE_ROLE_KEY` が無いと backend は起動しない(ADR-0069)。`SUPABASE_BUCKET` は既定値 `kamatta-media` があるので、別の名前にしたときだけ足す。
 初回はイメージが無いので、先にローカルで `podman build -t ... backend && podman push ...` するか、
 GitHub の変数を設定して `workflow_dispatch` で deploy.yml を一度手動実行する。
 

@@ -520,6 +520,7 @@ pub fn normalize_limit_offset(limit: Option<i64>, offset: Option<i64>) -> Domain
 // === DM の trait ========================================================================
 
 /// 投稿DM・写真動画DM・アンケート選択肢DM・アンケート投票DM・いいねDM・共有DM・公開先DM の責務。
+/// 図では DM が分かれているが、投稿の保存と削除を 1 つのトランザクションで行うため 1 つにまとめた(ADR-0086 の形 1)。
 #[async_trait]
 pub trait PostRepo: Send + Sync {
     /// 閲覧者(区分・所属学科)を取得する。
