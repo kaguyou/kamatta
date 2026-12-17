@@ -1,4 +1,4 @@
-// admin-web の画面遷移先定義(sd24・sd29〜sd35・sd37)
+// admin-web の画面遷移先定義(sd24〜sd38)
 export type AdminRoute =
   | "logs"
   | "admins"
