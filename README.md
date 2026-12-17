@@ -61,7 +61,7 @@ scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査を
                    check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
                    check-issue-refs.sh(番号の無い Issue・PR への先送り)、
                    test-on-stop.sh(停止時フックのふるまいのテスト)、test-adr-index.sh(check-adr-index.sh のテスト)、
-                   test-issue-refs.sh(check-issue-refs.sh のテスト)、
+                   test-issue-refs.sh(check-issue-refs.sh のテスト)、test-deps.sh(check-deps.sh のテスト)、
                    test-migrations.sh(マイグレーションと制約のテスト)、
                    gen-db-schema.sh(db-schema.md の中身)、
                    find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)
