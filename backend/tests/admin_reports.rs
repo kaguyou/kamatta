@@ -33,7 +33,9 @@ use kamatta_backend::domain::auto_login_token::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{Department, DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
-use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
+use kamatta_backend::domain::google_account::{
+    GoogleAccount, GoogleAccountId, GoogleAccountRepo, UserStatus,
+};
 use kamatta_backend::domain::media::{IssuedUploadUrl, MediaStorage, StoredObjectInfo};
 use kamatta_backend::domain::post::{
     CreatePostInput, DirectMessageUnreadRepo, DraftItem, FollowQueryRepo, LikeToggleOutcome,
@@ -91,8 +93,8 @@ struct MemStore {
     user_states: HashMap<UserId, UserAccountState>,
     posts_deleted: HashMap<PostId, bool>,
     reports_status: HashMap<ReportId, (ReportStatus, Option<String>)>,
-    google_status: HashMap<String, UserStatus>,
-    revoked_google_accounts: Vec<String>,
+    google_status: HashMap<GoogleAccountId, UserStatus>,
+    revoked_google_accounts: Vec<GoogleAccountId>,
     admin_logs: Vec<(AdminId, AdminOperation, i64, Option<String>)>,
     requested_report_filters: Vec<ReportStatusFilter>,
 }
@@ -102,14 +104,17 @@ struct MemRepos(Arc<Mutex<MemStore>>);
 
 #[async_trait]
 impl GoogleAccountRepo for MemRepos {
-    async fn find_by_id(&self, _sub: &str) -> DomainResult<Option<GoogleAccount>> {
+    async fn find_by_id(&self, _id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
         Ok(None)
     }
-    async fn insert(&self, _sub: &str, _email: &str) -> DomainResult<()> {
-        Ok(())
+    async fn find_by_sub(&self, _sub: &str) -> DomainResult<Option<GoogleAccount>> {
+        Ok(None)
     }
-    async fn insert_if_absent(&self, _sub: &str, _email: &str) -> DomainResult<()> {
-        Ok(())
+    async fn insert(&self, _sub: &str, _email: &str) -> DomainResult<GoogleAccountId> {
+        Ok(GoogleAccountId(101))
+    }
+    async fn insert_if_absent(&self, _sub: &str, _email: &str) -> DomainResult<GoogleAccountId> {
+        Ok(GoogleAccountId(101))
     }
 }
 
@@ -118,7 +123,10 @@ impl UserRepo for MemRepos {
     async fn find_state(&self, user_id: UserId) -> DomainResult<Option<UserAccountState>> {
         Ok(self.0.lock().expect("lock").user_states.get(&user_id).copied())
     }
-    async fn find_latest_by_google_account(&self, _sub: &str) -> DomainResult<Option<UserAccount>> {
+    async fn find_latest_by_google_account(
+        &self,
+        _sub: GoogleAccountId,
+    ) -> DomainResult<Option<UserAccount>> {
         Ok(None)
     }
     async fn find_by_id(&self, _user_id: UserId) -> DomainResult<Option<UserRecord>> {
@@ -140,13 +148,13 @@ impl UserRepo for MemRepos {
 
 #[async_trait]
 impl AdminRepo for MemRepos {
-    async fn find_by_google_account(&self, _sub: &str) -> DomainResult<Option<Admin>> {
+    async fn find_by_google_account(&self, _sub: GoogleAccountId) -> DomainResult<Option<Admin>> {
         Ok(None)
     }
     async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
         Ok(None)
     }
-    async fn link_google_account(&self, _id: AdminId, _sub: &str) -> DomainResult<()> {
+    async fn link_google_account(&self, _id: AdminId, _sub: GoogleAccountId) -> DomainResult<()> {
         Ok(())
     }
     async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
@@ -486,10 +494,10 @@ impl ReportActionTx for MemReportTx {
                     50,
                     s.posts_deleted.get(&PostId(50)).copied().unwrap_or(false),
                     UserId(5),
-                    "sub-5".to_string(),
+                    GoogleAccountId(105),
                 ),
-                11 => (ReportTargetType::User, 6, false, UserId(6), "sub-6".to_string()),
-                12 => (ReportTargetType::DirectMessage, 70, false, UserId(5), "sub-5".to_string()),
+                11 => (ReportTargetType::User, 6, false, UserId(6), GoogleAccountId(106)),
+                12 => (ReportTargetType::DirectMessage, 70, false, UserId(5), GoogleAccountId(105)),
                 _ => return Ok(None),
             };
         let target_user_status =
@@ -507,20 +515,23 @@ impl ReportActionTx for MemReportTx {
     }
     async fn suspend_google_account(
         &mut self,
-        google_account_id: &str,
+        google_account_id: GoogleAccountId,
         _reason: &str,
         _suspended_at: DateTime<Utc>,
     ) -> DomainResult<bool> {
         let mut s = self.0.lock().expect("lock");
-        let entry = s.google_status.entry(google_account_id.into()).or_insert(UserStatus::Active);
+        let entry = s.google_status.entry(google_account_id).or_insert(UserStatus::Active);
         if *entry == UserStatus::Suspended {
             return Ok(false);
         }
         *entry = UserStatus::Suspended;
         Ok(true)
     }
-    async fn revoke_user_tokens(&mut self, google_account_id: &str) -> DomainResult<u64> {
-        self.0.lock().expect("lock").revoked_google_accounts.push(google_account_id.into());
+    async fn revoke_user_tokens(
+        &mut self,
+        google_account_id: GoogleAccountId,
+    ) -> DomainResult<u64> {
+        self.0.lock().expect("lock").revoked_google_accounts.push(google_account_id);
         Ok(1)
     }
     async fn mark_report_resolved(
@@ -1034,7 +1045,7 @@ async fn sd25_sd26_通報一覧と詳細と閉じる・投稿削除再利用・�
 
     // 管理者操作ログが DeletePost(10)・SuspendUser(7)・CloseReport(9) の 3 件
     let s = store.lock().expect("lock");
-    assert_eq!(s.revoked_google_accounts, vec!["sub-6".to_string()]);
+    assert_eq!(s.revoked_google_accounts, vec![GoogleAccountId(106)]);
     assert_eq!(s.admin_logs.len(), 3);
     assert_eq!(s.admin_logs[0].1, AdminOperation::DeletePost);
     assert_eq!(s.admin_logs[1].1, AdminOperation::SuspendUser);
