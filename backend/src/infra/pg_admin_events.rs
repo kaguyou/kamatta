@@ -1,5 +1,5 @@
-//! sd36(イベント画面・管理者)・sd38(イベントカレンダー画面・管理者)の読み取り専用 PostgreSQL 実装。
-//! イベント削除(sd40)は S4 と並行開発中のため含めない(#152)。
+//! sd36(イベント画面・管理者)・sd38(イベントカレンダー画面・管理者)の照会 PostgreSQL 実装。
+//! イベント削除は sd40(`infra::pg_events`)を再利用する。`EventRepo` への統合は #152 で整理する。
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;

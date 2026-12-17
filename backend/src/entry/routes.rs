@@ -1687,7 +1687,7 @@ struct AdminEventsResponse {
     events: Vec<AdminEventListItem>,
 }
 
-/// sd36-2〜24: イベント一覧(管理者・読み取り専用)。
+/// sd36-2〜24: イベント一覧(管理者)。
 async fn admin_list_events(
     _auth: AuthenticatedAdmin,
     State(deps): State<AdminEventsDeps>,
@@ -1711,7 +1711,7 @@ struct AdminEventCalendarQuery {
     month: Option<u32>,
 }
 
-/// sd38-2〜18: イベントカレンダー(管理者・読み取り専用)。
+/// sd38-2〜18: イベントカレンダー(管理者)。
 async fn admin_list_event_calendar(
     _auth: AuthenticatedAdmin,
     State(deps): State<AdminEventsDeps>,
@@ -1721,7 +1721,7 @@ async fn admin_list_event_calendar(
     Ok(Json(outcome))
 }
 
-/// sd36-25〜26・sd38-21〜22: イベント詳細(管理者・読み取り専用)。
+/// sd36-25〜26・sd38-21〜22: イベント詳細(管理者)。
 async fn admin_get_event_detail(
     _auth: AuthenticatedAdmin,
     State(deps): State<AdminEventsDeps>,

@@ -78,7 +78,7 @@ pub struct AppState {
     pub admin_reports: AdminReportsDeps,
     /// 管理者検索・管理者タイムライン(sd27・sd28)
     pub admin_browsing: AdminBrowsingDeps,
-    /// イベント画面・イベントカレンダー(管理者・読み取り専用)(sd36・sd38)
+    /// イベント画面・イベントカレンダー(管理者)(sd36・sd38)
     pub admin_events: AdminEventsDeps,
 }
 
