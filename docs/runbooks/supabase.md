@@ -35,7 +35,8 @@ postgresql://postgres.<project-ref>:<password>@aws-0-ap-northeast-1.pooler.supab
 - アプリが、backend の発行した署名付きアップロード URL へファイルを直接 PUT する(ADR-0016)。backend はファイルを中継しない。
   backend は `SUPABASE_SERVICE_ROLE_KEY` で URL を発行し(`POST /storage/v1/object/upload/sign/{bucket}/{path}`)、閲覧には有効期限付きの署名 URL を返す
 - 閲覧 URL は 1 ページ分をまとめて 1 回で署名する(`POST /storage/v1/object/sign/{bucket}` に `{"expiresIn": 秒, "paths": [...]}`)。
-  **無いファイルはそのパスだけ `error` が入り `signedURL` が `null` で返る**。backend はその添付だけ外して投稿は返す(ADR-0069)
+  応答は配列そのもので、`signedURL` は `/object/sign/...?token=...` の相対パス(`.../storage/v1` を前に付ける)。順番は当てにせず `path` で対応づける。
+  **無いファイルはそのパスだけ `error` が入り `signedURL` が `null` で返る**。backend はその添付だけ外して投稿は返す(ADR-0069。応答の形は本物の Supabase ではまだ確かめていない: #152)
 - **署名付きアップロード URL では、URL ごとに大きさも Content-Type も縛れない**。そのため 2 段で止める(ADR-0069)
   1. バケットの上限: ダッシュボードの Storage → `kamatta-media` → Edit bucket で
      「Restrict file upload size」を **50 MB**(`file_size_limit = 52428800`、動画の上限。写真の 10 MB は backend が見る)、

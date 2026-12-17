@@ -60,8 +60,8 @@ impl SignedUploadResponse {
     }
 }
 
-/// `POST /object/sign/{bucket}`(一括)の 1 件分。`paths` と同じ順で返り、無いファイルは `error` が入り
-/// `signedURL` が `null` になる(storage-js の `createSignedUrls` と同じ読み方)。
+/// `POST /object/sign/{bucket}`(一括)の 1 件分。応答は配列そのもので、無いファイルは `error` が入り
+/// `signedURL` が `null` になる(storage-js の `createSignedUrls` と同じ読み方)。順番は当てにせず `path` で対応づける。
 #[derive(Deserialize)]
 struct BatchSignedEntry {
     path: Option<String>,
@@ -239,14 +239,13 @@ impl SupabaseMediaStorage {
     ) -> Vec<Option<String>> {
         let mut out: Vec<Option<String>> = vec![None; paths.len()];
         let mut reasons: Vec<Option<String>> = vec![None; paths.len()];
-        for (idx, entry) in entries.into_iter().enumerate() {
-            // `path` があればそれで、無ければ同じ順として対応づける
-            let slot = entry
-                .path
-                .as_deref()
-                .and_then(|p| paths.iter().position(|q| *q == p))
-                .or_else(|| (idx < paths.len()).then_some(idx));
-            let Some(slot) = slot else { continue };
+        for entry in entries {
+            // 順番は保証されていないので `path` だけで対応づける(`path` の無い応答は使わない。
+            // 別のファイルの URL を付けるより、その添付を外す方がよい)
+            let Some(slot) = entry.path.as_deref().and_then(|p| paths.iter().position(|q| *q == p))
+            else {
+                continue;
+            };
             match entry.signed_url {
                 Some(url) if entry.error.is_none() => {
                     out[slot] = Some(self.resolve_storage_url(&url))
@@ -304,13 +303,14 @@ mod tests {
     }
 
     #[test]
-    fn 一括署名の応答はパスごとの失敗を外して同じ順に並べる() {
+    fn 一括署名の応答はpathで対応づけパスごとの失敗を外して渡した順に並べる() {
         let s = storage();
         let entries: Vec<BatchSignedEntry> = serde_json::from_str(
             r#"[
-              {"error": null, "path": "posts/1/a.jpg", "signedURL": "/object/sign/kamatta-media/posts/1/a.jpg?token=t1"},
+              {"error": null, "path": "posts/1/c.jpg", "signedURL": "/object/sign/kamatta-media/posts/1/c.jpg?token=t3"},
               {"error": "Either the object does not exist or you do not have access to it", "path": "posts/1/missing.jpg", "signedURL": null},
-              {"error": null, "path": "posts/1/c.jpg", "signedURL": "/object/sign/kamatta-media/posts/1/c.jpg?token=t3"}
+              {"error": null, "path": null, "signedURL": "/object/sign/kamatta-media/posts/1/x.jpg?token=tx"},
+              {"error": null, "path": "posts/1/a.jpg", "signedURL": "/object/sign/kamatta-media/posts/1/a.jpg?token=t1"}
             ]"#,
         )
         .expect("json");
