@@ -28,7 +28,7 @@
 | `docs/product-specs/` | 画面一覧と、領域ごとの「今の仕様」(最新の仕様の決定。図より新しい) | 仕様が決まった・変わったとき(書き換える) |
 | `docs/references/` | 外から写した資料: 要件定義書・シーケンス図 42 枚(`seqdiag/`、**機械生成**)・Android のレイアウト XML(`android-layout/`) | 写しは追加のみ・手で直さない。seqdiag/ は `make gen-seqdiag` |
 | `docs/runbooks/` | 自分たちで更新する手順書(GCP の準備、Supabase の癖、Windows の準備) | 手順や設定が変わったとき(書き換える) |
-| `docs/generated/` | 自動生成物(DB スキーマ、クラス図の SVG) | **手で触らない**。`make gen-docs` |
+| `docs/generated/` | 自動生成物(DB スキーマ、テーブル一覧・レイアウト、クラス図の SVG) | **手で触らない**。`make gen-docs` |
 | `docs/QUALITY_SCORE.md` | 領域ごとの品質点数 | リリースごと |
 | `docs/SECURITY.md` `docs/RELIABILITY.md` | 横断の約束 | 変更時にレビュー必須 |
 | `.claude/` | 権限・フック・スキル・エージェント・コマンド | 手順を繰り返したら skill 化 |
@@ -60,7 +60,7 @@ make setup          # 初期セットアップ(cargo fetch / npm ci / Android SD
 make test           # テスト(test-backend / test-db / test-admin-web / test-android を個別にも呼べる。test-db はマイグレーションと制約)
 make lint           # lint + 型検査(lint-repo / lint-backend / lint-admin-web / lint-android)
 make deps           # 依存の向き(scripts/check-deps.sh、backend/src の 4 層)
-make gen-docs       # docs/generated/(DB スキーマ、クラス図 SVG)と docs/references/seqdiag/ を再生成
+make gen-docs       # docs/generated/(DB スキーマ、テーブル一覧・レイアウト、クラス図 SVG)と docs/references/seqdiag/ を再生成
 make gen-seqdiag SEQDIAG_PDF=<PDF>   # シーケンス図の写しだけ作り直す
 make run-backend    # API を :8080 で起動。run-admin-web(Vite :5173)、run-android(installDebug)もある
 make db-up          # ローカル PostgreSQL(compose.yaml)。db-down で停止。本番は Supabase

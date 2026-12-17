@@ -5,6 +5,7 @@
 | ファイル | 生成コマンド | 生成元 |
 |---|---|---|
 | db-schema.md | `make gen-docs` | マイグレーション / スキーマ定義 |
+| table-layout/*.md | `make gen-docs`(ER 図と合っているかは `scripts/lint-repo.sh` が見る) | `docs/design-docs/er-diagram.md`(分類・説明・初期値は `scripts/gen-table-layout.py`) |
 | classdiag/*.svg | `make gen-classdiag`(gen-docs にも含まれる) | `docs/design-docs/classdiag/*.puml`(PlantUML) |
 
 生成コマンドは `Makefile` の `gen-docs` に集約する。生成物が古いと AI が誤った前提で動くので、
