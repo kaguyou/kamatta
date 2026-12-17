@@ -9,7 +9,7 @@ use crate::domain::admin_browsing::AdminUserState;
 use crate::domain::admin_operation_log::AdminOperation;
 use crate::domain::auto_login_token::AdminId;
 use crate::domain::error::{DomainError, DomainResult};
-use crate::domain::google_account::UserStatus;
+use crate::domain::google_account::{GoogleAccountId, UserStatus};
 use crate::domain::post::{PostId, PostMediaItem, PostVisibility, StoredPostMedia};
 use crate::domain::user::{UserId, UserType};
 
@@ -372,7 +372,8 @@ pub struct LockedReportForAction {
     pub target_id: i64,
     pub target_is_deleted: bool,
     pub target_user_id: UserId,
-    pub target_google_account_id: String,
+    /// 対象ユーザーの人(`google_accounts` の主キー。Google の sub ではない: ADR-0087)
+    pub target_google_account_id: GoogleAccountId,
     pub target_user_status: UserStatus,
 }
 
@@ -408,14 +409,15 @@ pub trait ReportActionTx: Send {
     /// 利用中(`user_status = 1`)の行だけを書き換え、更新できたら `true` を返す。
     async fn suspend_google_account(
         &mut self,
-        google_account_id: &str,
+        google_account_id: GoogleAccountId,
         reason: &str,
         suspended_at: DateTime<Utc>,
     ) -> DomainResult<bool>;
 
     /// sd26(ADR-0010・ADR-0050): 対象人(`google_accounts`)の全世代ユーザーの自動ログイントークンを失効させる。
     /// 管理者としてのトークン(`admin_id IS NOT NULL`)は消さない。
-    async fn revoke_user_tokens(&mut self, google_account_id: &str) -> DomainResult<u64>;
+    async fn revoke_user_tokens(&mut self, google_account_id: GoogleAccountId)
+    -> DomainResult<u64>;
 
     /// sd26-17〜19・31〜33・40〜42: 未対応(`report_status = 1`)の通報を対応済みに更新する。
     async fn mark_report_resolved(
