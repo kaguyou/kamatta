@@ -1,6 +1,6 @@
 # ADR-0032: スマホアプリは Compose Multiplatform で作り、Android と iOS で画面まで共有する
 
-- 状態: 採用(一部 → 0057)
+- 状態: 採用(ADR-0006 を置き換え。一部 → 0057)
 - 日付: 2026-12-07
 - 関係する計画: docs/exec-plans/active/2026-12-07-iOS対応のためCompose-Multiplatformへ移行する.md
 - 出どころ: Issue #59(学生の半分ほどが iPhone ユーザーで、Android だけでは使えない)

@@ -8,7 +8,7 @@
 `android/` を KMP + Compose Multiplatform の構成にして、Android と iOS で同じ画面コードを動かせる土台を作る。
 
 ## 完了条件(チェックできる形で)
-- [x] 共有モジュール(`commonMain`)に API クライアント(Ktor)とモデルがあり、Android と iOS の両方から使える(iOS 側は CI の ios.yml で確かめる)
+- [x] 共有モジュール(`commonMain`)に API クライアント(Ktor)とモデルがあり、Android と iOS の両方から使える(iOS 側は #143 の ios ワークフローで、iosSimulatorArm64 のリンクと xcodebuild が通った)
 - [ ] 共有の Compose 画面で API 生存確認(今の `MainActivity` 相当)が Android で動く
 - [ ] iOS ターゲットが Mac 上でビルドでき、同じ画面が出る(要確認: Mac を使える人。配布方法は下の「要確認」)
 - [x] 検査が全部通る: `make check`(Android SDK ありの手元で、android の lint・テストまで)
@@ -42,5 +42,5 @@
 
 ## 振り返り(完了時に書く)
 - 見積りとの差: 土台までで 1 日の見積りどおり(実装は agy、レビュー・検証は Claude)
-- 確かめたこと: `make check`、`./gradlew :androidApp:assembleDebug`。iOS は Linux ではビルドできないので、PR の CI(ios.yml、macOS ランナー)が初めて確かめる
+- 確かめたこと: `make check`、`./gradlew :androidApp:assembleDebug`。iOS は Linux ではビルドできないので、#143 の CI(ios.yml、macOS ランナー)で確かめた(4 分 12 秒で通過)
 - 残したこと(この計画を active/ に残す理由): Android エミュレータでの表示(手元の環境ではエミュレータが起動中に落ちた。Android Studio か実機で `make run-android` を見る)、iOS シミュレータでの表示(Mac 上で)、iOS の配布方法(【検討】の Issue に入れる)

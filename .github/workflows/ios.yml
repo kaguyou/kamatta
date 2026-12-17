@@ -21,6 +21,8 @@ permissions:
 jobs:
   ios-build:
     runs-on: macos-latest
+    # 固まったときに 10 倍で数えられる枠を食い続けないよう打ち切る(ふだんは 5 分前後)
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,9 +34,9 @@ jobs:
           java-version: 21
           cache: gradle
 
-      - name: shared モジュールを iosSimulatorArm64 向けにコンパイル・リンクする
+      - name: shared モジュールを iosSimulatorArm64 向けにコンパイル・リンクし、commonTest を Kotlin/Native でも回す
         working-directory: android
-        run: ./gradlew :shared:compileKotlinIosSimulatorArm64 :shared:linkDebugFrameworkIosSimulatorArm64
+        run: ./gradlew :shared:compileKotlinIosSimulatorArm64 :shared:linkDebugFrameworkIosSimulatorArm64 :shared:iosSimulatorArm64Test
 
       - name: iosApp を iOS シミュレータ向けにビルドする
         run: |
