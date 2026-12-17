@@ -4,7 +4,9 @@ mod error;
 mod routes;
 pub mod state;
 
-pub use routes::{app_router, posts_router, router, router_with_deps, social_router};
+pub use routes::{
+    admin_reports_router, app_router, posts_router, router, router_with_deps, social_router,
+};
 pub use state::{AppState, DevMediaStorage};
 
 use std::sync::Arc;
@@ -13,10 +15,13 @@ use sqlx::PgPool;
 
 use crate::app::admin_accounts::AdminAccountsDeps;
 use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_browsing::AdminBrowsingDeps;
+use crate::app::admin_events::AdminEventsDeps;
 use crate::app::admin_facilities::AdminFacilitiesDeps;
 use crate::app::admin_logs::AdminLogsDeps;
 use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use crate::app::admin_profile::AdminProfileDeps;
+use crate::app::admin_reports::AdminReportsDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::campus_map::CampusMapDeps;
@@ -231,7 +236,11 @@ pub fn build_app_state_with_storage(
     let congestion = Arc::new(infra::pg_facilities::PgCongestionStatusRepo::new(pool.clone()));
     let facility_use_plans =
         Arc::new(infra::pg_facilities::PgFacilityUsePlanRepo::new(pool.clone()));
-    let facility_events = Arc::new(infra::pg_facilities::PgFacilityEventRepo::new(pool));
+    let facility_events = Arc::new(infra::pg_facilities::PgFacilityEventRepo::new(pool.clone()));
+    let pg_reports = Arc::new(infra::pg_reports::PgReportRepo::new(pool.clone()));
+    let pg_admin_browsing =
+        Arc::new(infra::pg_admin_browsing::PgAdminBrowsingRepo::new(pool.clone()));
+    let pg_admin_events = Arc::new(infra::pg_admin_events::PgAdminEventQueryRepo::new(pool));
     let token_generator = Arc::new(infra::crypto::CsprngTokenGenerator);
     let token_hasher = Arc::new(infra::crypto::Sha256TokenHasher);
 
@@ -326,7 +335,7 @@ pub fn build_app_state_with_storage(
         user_notifications: pg_social.clone(),
         notifications: pg_social.clone(),
         reports: pg_social,
-        media_storage,
+        media_storage: media_storage.clone(),
         token_generator,
         user_operation_logs: user_operation_logs.clone(),
         clock: clock.clone(),
@@ -350,8 +359,15 @@ pub fn build_app_state_with_storage(
         congestion,
         use_plans: facility_use_plans,
         admin_operation_logs,
-        clock,
+        clock: clock.clone(),
     };
+    let admin_reports = AdminReportsDeps {
+        reports: pg_reports,
+        media_storage: media_storage.clone(),
+        clock: clock.clone(),
+    };
+    let admin_browsing = AdminBrowsingDeps { browsing: pg_admin_browsing, media_storage };
+    let admin_events = AdminEventsDeps { events: pg_admin_events, clock };
 
     AppState {
         auth,
@@ -369,6 +385,9 @@ pub fn build_app_state_with_storage(
         facility_posts,
         admin_facilities,
         social,
+        admin_reports,
+        admin_browsing,
+        admin_events,
     }
 }
 

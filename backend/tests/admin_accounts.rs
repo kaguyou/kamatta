@@ -42,7 +42,9 @@ use kamatta_backend::domain::facility::{
     CongestionSummary, Facility, FacilityEventRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
     FacilityUsePlanItem, FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
 };
-use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
+use kamatta_backend::domain::google_account::{
+    GoogleAccount, GoogleAccountId, GoogleAccountRepo, UserStatus,
+};
 use kamatta_backend::domain::notification_setting::{
     NotificationKind, NotificationTypeSettingRepo,
 };
@@ -128,19 +130,38 @@ struct MemRepos(Arc<Mutex<MemStore>>);
 
 #[async_trait]
 impl GoogleAccountRepo for MemRepos {
-    async fn find_by_id(&self, id: &str) -> DomainResult<Option<GoogleAccount>> {
-        Ok(self.0.lock().expect("lock").google_accounts.get(id).cloned())
+    async fn find_by_id(&self, id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
+        Ok(self
+            .0
+            .lock()
+            .expect("lock")
+            .google_accounts
+            .values()
+            .find(|g| g.google_account_id == id)
+            .cloned())
     }
-    async fn insert(&self, id: &str, email: &str) -> DomainResult<()> {
-        self.insert_if_absent(id, email).await
+    async fn find_by_sub(&self, google_sub: &str) -> DomainResult<Option<GoogleAccount>> {
+        Ok(self.0.lock().expect("lock").google_accounts.get(google_sub).cloned())
     }
-    async fn insert_if_absent(&self, id: &str, email: &str) -> DomainResult<()> {
-        self.0.lock().expect("lock").google_accounts.entry(id.into()).or_insert(GoogleAccount {
-            google_account_id: id.into(),
-            google_email: email.into(),
+    async fn insert(&self, google_sub: &str, google_email: &str) -> DomainResult<GoogleAccountId> {
+        self.insert_if_absent(google_sub, google_email).await
+    }
+    async fn insert_if_absent(
+        &self,
+        google_sub: &str,
+        google_email: &str,
+    ) -> DomainResult<GoogleAccountId> {
+        let mut guard = self.0.lock().expect("lock");
+        let accounts = &mut guard.google_accounts;
+        // ユーザーID・管理者ID と取り違えたらテストが落ちるように、101 から付ける
+        let next = GoogleAccountId(101 + accounts.len() as i64);
+        let account = accounts.entry(google_sub.to_string()).or_insert_with(|| GoogleAccount {
+            google_account_id: next,
+            google_sub: google_sub.to_string(),
+            google_email: google_email.to_string(),
             user_status: UserStatus::Active,
         });
-        Ok(())
+        Ok(account.google_account_id)
     }
 }
 
@@ -149,7 +170,10 @@ impl UserRepo for MemRepos {
     async fn find_state(&self, user_id: UserId) -> DomainResult<Option<UserAccountState>> {
         Ok(self.0.lock().expect("lock").user_states.get(&user_id).copied())
     }
-    async fn find_latest_by_google_account(&self, _sub: &str) -> DomainResult<Option<UserAccount>> {
+    async fn find_latest_by_google_account(
+        &self,
+        _sub: GoogleAccountId,
+    ) -> DomainResult<Option<UserAccount>> {
         Ok(None)
     }
     async fn find_by_id(&self, _user_id: UserId) -> DomainResult<Option<UserRecord>> {
@@ -184,14 +208,14 @@ impl AdminRepo for MemRepos {
     async fn find_status(&self, admin_id: AdminId) -> DomainResult<Option<AdminStatus>> {
         Ok(self.0.lock().expect("lock").admins.get(&admin_id).map(|a| a.admin_status))
     }
-    async fn find_by_google_account(&self, sub: &str) -> DomainResult<Option<Admin>> {
+    async fn find_by_google_account(&self, id: GoogleAccountId) -> DomainResult<Option<Admin>> {
         Ok(self
             .0
             .lock()
             .expect("lock")
             .admins
             .values()
-            .find(|a| a.google_account_id.as_deref() == Some(sub))
+            .find(|a| a.google_account_id == Some(id))
             .cloned())
     }
     async fn find_unlinked_by_email(&self, email: &str) -> DomainResult<Option<Admin>> {
@@ -218,9 +242,13 @@ impl AdminRepo for MemRepos {
         list.sort_by_key(|a| a.admin_id.0);
         Ok(list)
     }
-    async fn link_google_account(&self, id: AdminId, sub: &str) -> DomainResult<()> {
+    async fn link_google_account(
+        &self,
+        id: AdminId,
+        google_account_id: GoogleAccountId,
+    ) -> DomainResult<()> {
         if let Some(a) = self.0.lock().expect("lock").admins.get_mut(&id) {
-            a.google_account_id = Some(sub.into());
+            a.google_account_id = Some(google_account_id);
         }
         Ok(())
     }
@@ -972,7 +1000,10 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             clock.clone(),
         ),
         dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
-        social: common::noop_social_deps(token_generator, repos, clock),
+        social: common::noop_social_deps(token_generator, repos, clock.clone()),
+        admin_reports: common::noop_admin_reports_deps(clock.clone()),
+        admin_browsing: common::noop_admin_browsing_deps(),
+        admin_events: common::noop_admin_events_deps(clock),
     };
     (app_router(state), store, user_token)
 }

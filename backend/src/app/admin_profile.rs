@@ -79,6 +79,7 @@ mod tests {
     use crate::domain::admin::{Admin, AdminStatus};
     use crate::domain::admin_operation_log::AdminOperationLogEntry;
     use crate::domain::auto_login_token::{AutoLoginToken, Principal, TokenHash};
+    use crate::domain::google_account::GoogleAccountId;
     use crate::domain::user::UserId;
 
     struct FixedClock(DateTime<Utc>);
@@ -109,7 +110,10 @@ mod tests {
         async fn find_status(&self, id: AdminId) -> DomainResult<Option<AdminStatus>> {
             Ok(self.0.lock().expect("lock").get(&id).map(|a| a.admin_status))
         }
-        async fn find_by_google_account(&self, _sub: &str) -> DomainResult<Option<Admin>> {
+        async fn find_by_google_account(
+            &self,
+            _sub: GoogleAccountId,
+        ) -> DomainResult<Option<Admin>> {
             Ok(None)
         }
         async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
@@ -121,7 +125,11 @@ mod tests {
         async fn list_all(&self) -> DomainResult<Vec<Admin>> {
             Ok(vec![])
         }
-        async fn link_google_account(&self, _id: AdminId, _sub: &str) -> DomainResult<()> {
+        async fn link_google_account(
+            &self,
+            _id: AdminId,
+            _sub: GoogleAccountId,
+        ) -> DomainResult<()> {
             Ok(())
         }
         async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
@@ -201,7 +209,7 @@ mod tests {
             AdminId(1),
             Admin {
                 admin_id: AdminId(1),
-                google_account_id: Some("sub-1".into()),
+                google_account_id: Some(GoogleAccountId(101)),
                 admin_email: "dev-admin@g.neec.ac.jp".into(),
                 admin_name: "管理者太郎".into(),
                 image_url: None,

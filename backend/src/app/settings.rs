@@ -38,7 +38,7 @@ pub async fn get_settings(deps: &SettingsDeps, user_id: UserId) -> DomainResult<
     // sd23-9〜11: Googleアカウントを取得する()
     let google_account = deps
         .google_accounts
-        .find_by_id(&user.google_account_id)
+        .find_by_id(user.google_account_id)
         .await?
         .ok_or(DomainError::NotFound)?;
     // sd23-12〜14: 通知種別設定を取得する(行があればオフ、無ければオン)
@@ -132,7 +132,7 @@ mod tests {
     use crate::domain::account_lifecycle::{AccountDeletionSummary, AccountRestoreSummary};
     use crate::domain::auto_login_token::{AutoLoginToken, Principal, TokenHash};
     use crate::domain::department::DepartmentId;
-    use crate::domain::google_account::{GoogleAccount, UserStatus};
+    use crate::domain::google_account::{GoogleAccount, GoogleAccountId, UserStatus};
     use crate::domain::profile::ProfileSummary;
     use crate::domain::user::{
         NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserRecord, UserType,
@@ -166,7 +166,7 @@ mod tests {
         }
         async fn find_latest_by_google_account(
             &self,
-            _google_account_id: &str,
+            _google_account_id: GoogleAccountId,
         ) -> DomainResult<Option<UserAccount>> {
             Ok(None)
         }
@@ -214,18 +214,35 @@ mod tests {
     struct FakeGoogleAccountRepo(Mutex<HashMap<String, GoogleAccount>>);
     #[async_trait]
     impl GoogleAccountRepo for FakeGoogleAccountRepo {
-        async fn find_by_id(&self, google_account_id: &str) -> DomainResult<Option<GoogleAccount>> {
-            Ok(self.0.lock().expect("ga").get(google_account_id).cloned())
+        async fn find_by_id(&self, id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
+            Ok(self.0.lock().expect("ga").values().find(|g| g.google_account_id == id).cloned())
         }
-        async fn insert(&self, _google_account_id: &str, _google_email: &str) -> DomainResult<()> {
-            Ok(())
+        async fn find_by_sub(&self, google_sub: &str) -> DomainResult<Option<GoogleAccount>> {
+            Ok(self.0.lock().expect("ga").get(google_sub).cloned())
+        }
+        async fn insert(
+            &self,
+            google_sub: &str,
+            google_email: &str,
+        ) -> DomainResult<GoogleAccountId> {
+            self.insert_if_absent(google_sub, google_email).await
         }
         async fn insert_if_absent(
             &self,
-            _google_account_id: &str,
-            _google_email: &str,
-        ) -> DomainResult<()> {
-            Ok(())
+            google_sub: &str,
+            google_email: &str,
+        ) -> DomainResult<GoogleAccountId> {
+            let mut guard = self.0.lock().expect("ga");
+            let accounts = &mut guard;
+            // ユーザーID・管理者ID と取り違えたらテストが落ちるように、101 から付ける
+            let next = GoogleAccountId(101 + accounts.len() as i64);
+            let account = accounts.entry(google_sub.to_string()).or_insert_with(|| GoogleAccount {
+                google_account_id: next,
+                google_sub: google_sub.to_string(),
+                google_email: google_email.to_string(),
+                user_status: UserStatus::Active,
+            });
+            Ok(account.google_account_id)
         }
     }
 
@@ -352,7 +369,7 @@ mod tests {
                 UserId(1),
                 UserRecord {
                     user_id: UserId(1),
-                    google_account_id: "sub-1".into(),
+                    google_account_id: GoogleAccountId(101),
                     generation: 1,
                     user_type: UserType::Student,
                     student_number: Some("a024c0001".into()),
@@ -374,7 +391,8 @@ mod tests {
             google_accounts.0.lock().expect("ga").insert(
                 "sub-1".into(),
                 GoogleAccount {
-                    google_account_id: "sub-1".into(),
+                    google_account_id: GoogleAccountId(101),
+                    google_sub: "sub-1".into(),
                     google_email: "a024c0001@g.neec.ac.jp".into(),
                     user_status: UserStatus::Active,
                 },

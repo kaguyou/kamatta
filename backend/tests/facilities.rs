@@ -42,7 +42,7 @@ use kamatta_backend::domain::facility::{
     CongestionSummary, Facility, FacilityEventRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
     FacilityUsePlanItem, FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
 };
-use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo};
+use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountId, GoogleAccountRepo};
 use kamatta_backend::domain::notification_setting::{
     NotificationKind, NotificationTypeSettingRepo,
 };
@@ -104,14 +104,17 @@ struct MemRepos(Arc<Mutex<MemStore>>);
 
 #[async_trait]
 impl GoogleAccountRepo for MemRepos {
-    async fn find_by_id(&self, _id: &str) -> DomainResult<Option<GoogleAccount>> {
+    async fn find_by_id(&self, _id: GoogleAccountId) -> DomainResult<Option<GoogleAccount>> {
         Ok(None)
     }
-    async fn insert(&self, _id: &str, _email: &str) -> DomainResult<()> {
-        Ok(())
+    async fn find_by_sub(&self, _sub: &str) -> DomainResult<Option<GoogleAccount>> {
+        Ok(None)
     }
-    async fn insert_if_absent(&self, _id: &str, _email: &str) -> DomainResult<()> {
-        Ok(())
+    async fn insert(&self, _sub: &str, _email: &str) -> DomainResult<GoogleAccountId> {
+        Ok(GoogleAccountId(101))
+    }
+    async fn insert_if_absent(&self, _sub: &str, _email: &str) -> DomainResult<GoogleAccountId> {
+        Ok(GoogleAccountId(101))
     }
 }
 
@@ -122,7 +125,7 @@ impl UserRepo for MemRepos {
     }
     async fn find_latest_by_google_account(
         &self,
-        _google_account_id: &str,
+        _google_account_id: GoogleAccountId,
     ) -> DomainResult<Option<UserAccount>> {
         Ok(None)
     }
@@ -221,7 +224,7 @@ impl AdminRepo for MemRepos {
     async fn find_status(&self, admin_id: AdminId) -> DomainResult<Option<AdminStatus>> {
         Ok(self.0.lock().expect("lock").admins.get(&admin_id).map(|a| a.admin_status))
     }
-    async fn find_by_google_account(&self, _id: &str) -> DomainResult<Option<Admin>> {
+    async fn find_by_google_account(&self, _id: GoogleAccountId) -> DomainResult<Option<Admin>> {
         Ok(None)
     }
     async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
@@ -230,7 +233,7 @@ impl AdminRepo for MemRepos {
     async fn exists_by_email(&self, _email: &str) -> DomainResult<bool> {
         Ok(false)
     }
-    async fn link_google_account(&self, _id: AdminId, _gid: &str) -> DomainResult<()> {
+    async fn link_google_account(&self, _id: AdminId, _gid: GoogleAccountId) -> DomainResult<()> {
         Ok(())
     }
     async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
@@ -707,7 +710,7 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             AdminId(1),
             Admin {
                 admin_id: AdminId(1),
-                google_account_id: Some("sub-a1".into()),
+                google_account_id: Some(GoogleAccountId(101)),
                 admin_email: "dev-admin@g.neec.ac.jp".into(),
                 admin_name: "管理者".into(),
                 image_url: None,
@@ -881,7 +884,10 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             clock.clone(),
         ),
         dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
-        social: common::noop_social_deps(token_gen, repos, clock),
+        social: common::noop_social_deps(token_gen, repos.clone(), clock.clone()),
+        admin_reports: common::noop_admin_reports_deps(clock.clone()),
+        admin_browsing: common::noop_admin_browsing_deps(),
+        admin_events: common::noop_admin_events_deps(clock),
     };
     (app_router(state), store, user_token, admin_token)
 }

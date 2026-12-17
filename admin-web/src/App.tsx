@@ -11,17 +11,38 @@ import { FacilitiesPage } from "./pages/FacilitiesPage";
 import { LogsPage } from "./pages/LogsPage";
 import { PermissionRequestsPage } from "./pages/PermissionRequestsPage";
 import { SuspendedUsersPage } from "./pages/SuspendedUsersPage";
-import { parseHashRoute, ROUTE_HASH, type AdminRoute } from "./routes";
+import { AdminEventCalendarPage } from "./pages/AdminEventCalendarPage";
+import { AdminEventsPage } from "./pages/AdminEventsPage";
+import { AdminSearchPage } from "./pages/AdminSearchPage";
+import { AdminTimelinePage } from "./pages/AdminTimelinePage";
+import { ReportDetailPage } from "./pages/ReportDetailPage";
+import { ReportsPage } from "./pages/ReportsPage";
+import { parseHashRoute, parseReportIdFromHash, ROUTE_HASH, type AdminRoute } from "./routes";
 
 export function App() {
   const [authenticated, setAuthenticated] = useState<boolean>(() => Boolean(getStoredToken()));
   const [profile, setProfile] = useState<AdminProfile | null>(null);
   const [route, setRoute] = useState<AdminRoute>(() => parseHashRoute(window.location.hash));
+  const [selectedReportId, setSelectedReportId] = useState<number | null>(() =>
+    parseReportIdFromHash(window.location.hash),
+  );
   const [adminListFlash, setAdminListFlash] = useState<string | null>(null);
 
   const navigate = useCallback((next: AdminRoute) => {
     setRoute(next);
+    if (next !== "report-detail") {
+      setSelectedReportId(null);
+    }
     const targetHash = ROUTE_HASH[next];
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }, []);
+
+  const navigateToReportDetail = useCallback((reportId: number) => {
+    setSelectedReportId(reportId);
+    setRoute("report-detail");
+    const targetHash = `#/reports/${reportId}`;
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }
@@ -34,7 +55,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const onHashChange = () => setRoute(parseHashRoute(window.location.hash));
+    const onHashChange = () => {
+      setRoute(parseHashRoute(window.location.hash));
+      setSelectedReportId(parseReportIdFromHash(window.location.hash));
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
@@ -63,7 +87,7 @@ export function App() {
         onLoginSuccess={() => {
           setProfile(null);
           setAuthenticated(true);
-          navigate("logs");
+          navigate("reports");
         }}
       />
     );
@@ -122,6 +146,20 @@ export function App() {
           onUnauthorized={handleUnauthorized}
         />
       )}
+      {route === "reports" && (
+        <ReportsPage onSelectReport={navigateToReportDetail} onUnauthorized={handleUnauthorized} />
+      )}
+      {route === "report-detail" && selectedReportId != null && (
+        <ReportDetailPage
+          reportId={selectedReportId}
+          onBack={() => navigate("reports")}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
+      {route === "search" && <AdminSearchPage onUnauthorized={handleUnauthorized} />}
+      {route === "timeline" && <AdminTimelinePage onUnauthorized={handleUnauthorized} />}
+      {route === "events" && <AdminEventsPage onUnauthorized={handleUnauthorized} />}
+      {route === "event-calendar" && <AdminEventCalendarPage onUnauthorized={handleUnauthorized} />}
     </Layout>
   );
 }
