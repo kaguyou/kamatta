@@ -528,7 +528,7 @@ impl EventRepo for MemRepos {
         &self,
         target_user_id: UserId,
         viewer: &EventViewer,
-        _now: DateTime<Utc>,
+        now: DateTime<Utc>,
         limit: i64,
         offset: i64,
     ) -> DomainResult<Vec<StoredEventListItem>> {
@@ -545,7 +545,20 @@ impl EventRepo for MemRepos {
             })
             .map(|e| Self::to_stored(&s, e, viewer.user_id))
             .collect();
-        items.sort_by_key(|a| (a.starts_at, a.event_id.0));
+        items.sort_by(|a, b| {
+            let a_past = a.ends_at < now;
+            let b_past = b.ends_at < now;
+            a_past
+                .cmp(&b_past)
+                .then_with(|| {
+                    if a_past {
+                        b.starts_at.cmp(&a.starts_at)
+                    } else {
+                        a.starts_at.cmp(&b.starts_at)
+                    }
+                })
+                .then_with(|| a.event_id.0.cmp(&b.event_id.0))
+        });
         Ok(items.into_iter().skip(offset as usize).take(limit as usize).collect())
     }
     async fn find_visible_event_detail(
@@ -1210,9 +1223,10 @@ async fn イベントの全エンドポイントを入口から通し検証で�
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(q["is_mine"], true);
     let qid = q["question_id"].as_i64().expect("qid");
 
-    let (st, _) = send(
+    let (st, reply) = send(
         &app,
         Method::POST,
         &format!("/events/{eid}/questions/{qid}/replies"),
@@ -1221,6 +1235,20 @@ async fn イベントの全エンドポイントを入口から通し検証で�
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(reply["is_mine"], true);
+
+    // 閲覧者ごとに質問・回答の is_mine が切り替わる(自分の投稿は通報不可に使う)
+    let (st, detail_as_u1) =
+        send(&app, Method::GET, &format!("/events/{eid}"), Some(&u1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail_as_u1["questions"][0]["is_mine"], false);
+    assert_eq!(detail_as_u1["questions"][0]["replies"][0]["is_mine"], true);
+
+    let (st, detail_as_u2) =
+        send(&app, Method::GET, &format!("/events/{eid}"), Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail_as_u2["questions"][0]["is_mine"], true);
+    assert_eq!(detail_as_u2["questions"][0]["replies"][0]["is_mine"], false);
 
     let (st, _) =
         send(&app, Method::DELETE, &format!("/events/{eid}/questions/{qid}"), Some(&u2), None)

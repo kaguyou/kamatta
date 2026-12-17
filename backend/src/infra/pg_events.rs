@@ -799,7 +799,8 @@ impl EventRepo for PgEventRepo {
         let is_staff = viewer.user_type == UserType::Staff;
         let dept_id = viewer.department_id.map(|d| d.0);
         // sd19-12〜17・sd22-22〜24: 対象ユーザーが主催または参加中(状態=参加・未削除)のイベントのうち、
-        // 閲覧者の公開範囲内で、中止したものは開催日(JST)が終わるまでのイベントを開始日時昇順で返す
+        // 閲覧者の公開範囲内で、中止したものは開催日(JST)が終わるまでのイベントを返す。
+        // 並び順は sd07 の「開催が近い順」と同じく、これから・開催中を先頭に開始日時昇順、終了済みは開始日時降順(新しい過去から)。
         let rows = sqlx::query_as::<_, EventBaseRow>(concat!(
             "SELECT e.event_id,
                     e.organizer_id,
@@ -851,7 +852,10 @@ impl EventRepo for PgEventRepo {
                 AND ",
             visible_to_viewer_sql!(),
             "
-              ORDER BY e.starts_at ASC, e.event_id ASC
+              ORDER BY CASE WHEN e.ends_at >= $4 THEN 0 ELSE 1 END ASC,
+                       CASE WHEN e.ends_at >= $4 THEN e.starts_at END ASC,
+                       CASE WHEN e.ends_at < $4 THEN e.starts_at END DESC,
+                       e.event_id ASC
               LIMIT $6 OFFSET $7"
         ))
         .bind(viewer.user_id.0)

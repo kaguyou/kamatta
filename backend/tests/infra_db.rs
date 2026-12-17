@@ -6977,22 +6977,241 @@ async fn pg_events_sd19_sd22_ユーザー別イベント一覧は公開範囲と
         .await
         .expect("soft delete");
 
+    // 主催でも参加中でもない 3 パターン(条件を外すと漏れて落ちることを確かめる)
+    // 1. u2 主催・全体公開で u1 が参加していない
+    let e_u2_unjoined = repo
+        .create_event(
+            u2,
+            &make_data(
+                "未参加の他者イベント",
+                now + TimeDelta::hours(12),
+                EventVisibility::WholeCampus,
+                vec![],
+            ),
+            now,
+        )
+        .await
+        .expect("e_u2_unjoined");
+
+    // 2. u2 主催・全体公開で u1 の参加状態が取消(2)
+    let e_u2_canceled_part = repo
+        .create_event(
+            u2,
+            &make_data(
+                "参加取消イベント",
+                now + TimeDelta::hours(15),
+                EventVisibility::WholeCampus,
+                vec![],
+            ),
+            now,
+        )
+        .await
+        .expect("e_u2_canceled_part");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 2, $3)",
+    )
+    .bind(u1.0)
+    .bind(e_u2_canceled_part.0)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("canceled participation");
+
+    // 3. u2 主催・全体公開で u1 の参加行が論理削除済み
+    let e_u2_deleted_part = repo
+        .create_event(
+            u2,
+            &make_data(
+                "参加行削除済みイベント",
+                now + TimeDelta::hours(18),
+                EventVisibility::WholeCampus,
+                vec![],
+            ),
+            now,
+        )
+        .await
+        .expect("e_u2_deleted_part");
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at, is_deleted, deleted_at)
+         VALUES ($1, $2, 1, $3, true, $3)",
+    )
+    .bind(u1.0)
+    .bind(e_u2_deleted_part.0)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("deleted participation");
+
     let v1 = repo.find_viewer(u1).await.expect("v1").expect("some");
     let v2 = repo.find_viewer(u2).await.expect("v2").expect("some");
     let v3 = repo.find_viewer(u3_staff).await.expect("v3").expect("some");
 
-    // u1 自身: 今日中止 → 参加中全体公開 → 学科1限定(日付昇順。昨日中止・削除済みは出ない)
+    // u1 自身: 今日中止 → 参加中全体公開 → 学科1限定(昨日中止・削除済み・未参加・参加取消・参加行削除は出ない)
     let own = repo.list_user_events(u1, &v1, now, 20, 0).await.expect("own");
     let own_ids: Vec<_> = own.iter().map(|e| e.event_id).collect();
     assert_eq!(own_ids, vec![e_cancel_today, e_joined, e_dept1]);
+    assert!(!own_ids.contains(&e_u2_unjoined));
+    assert!(!own_ids.contains(&e_u2_canceled_part));
+    assert!(!own_ids.contains(&e_u2_deleted_part));
 
-    // u2(他学科)から u1 を見る: 学科1限定イベントは絶対に出ない
+    // limit / offset の 2 ページ目を確認する
+    let page1 = repo.list_user_events(u1, &v1, now, 2, 0).await.expect("page1");
+    assert_eq!(
+        page1.iter().map(|e| e.event_id).collect::<Vec<_>>(),
+        vec![e_cancel_today, e_joined]
+    );
+    let page2 = repo.list_user_events(u1, &v1, now, 2, 2).await.expect("page2");
+    assert_eq!(page2.iter().map(|e| e.event_id).collect::<Vec<_>>(), vec![e_dept1]);
+
+    // u2(他学科)から u1 を見る: 学科1限定イベントや u1 が参加していない u2 主催イベントは出ない
     let from_u2 = repo.list_user_events(u1, &v2, now, 20, 0).await.expect("from_u2");
     let from_u2_ids: Vec<_> = from_u2.iter().map(|e| e.event_id).collect();
     assert_eq!(from_u2_ids, vec![e_cancel_today, e_joined]);
 
-    // 教職員(u3)から u1 を見る: 学科1限定も含めて 3 件すべて見える
+    // 教職員(u3)から u1 を見る: 学科1限定も含めて 3 件すべて見える(未参加等の 3 件は出ない)
     let from_staff = repo.list_user_events(u1, &v3, now, 20, 0).await.expect("from_staff");
     let from_staff_ids: Vec<_> = from_staff.iter().map(|e| e.event_id).collect();
     assert_eq!(from_staff_ids, vec![e_cancel_today, e_joined, e_dept1]);
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_events_sd19_sd22_プロフィールイベントは開催中と未来を昇順で過去を降順で返す() {
+    use kamatta_backend::domain::event::{
+        CreateEventData, EventRepo, EventVenueType, EventVisibility,
+    };
+    use kamatta_backend::infra::pg_events::PgEventRepo;
+
+    let pool = connect_test_db().await;
+    sqlx::query(
+        "TRUNCATE TABLE event_questions, event_announcements, event_shares, event_likes,
+                        event_participations, event_visibility_targets, events,
+                        profiles, users, google_accounts, departments
+         RESTART IDENTITY CASCADE",
+    )
+    .execute(&pool)
+    .await
+    .expect("truncate");
+
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 3, 0, 0).single().expect("now");
+    let (dept1,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('ITカレッジ', 'AI科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("dept1");
+    let (ga_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO google_accounts (google_sub, google_email, user_status)
+         VALUES ('prof-order-u1', 'a024c4101@g.neec.ac.jp', 1)
+         RETURNING google_account_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("ga");
+    let (uid,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ($1, 1, 1, 'a024c4101', true, $2)
+         RETURNING user_id",
+    )
+    .bind(ga_id)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("u");
+    sqlx::query(
+        "INSERT INTO profiles (user_id, display_name, department_id) VALUES ($1, '主催者', $2)",
+    )
+    .bind(uid)
+    .bind(dept1)
+    .execute(&pool)
+    .await
+    .expect("p");
+    let u1 = UserId(uid);
+
+    let repo = PgEventRepo::new(pool.clone());
+    let make_data = |title: String, starts: DateTime<Utc>, ends: DateTime<Utc>| CreateEventData {
+        title,
+        organizer_display_name: "主催者".into(),
+        cover_image_path: None,
+        starts_at: starts,
+        ends_at: ends,
+        doors_open_at: None,
+        venue_type: EventVenueType::Online,
+        facility_id: None,
+        place: Some("https://meet.example/order".into()),
+        visibility: EventVisibility::WholeCampus,
+        department_ids: vec![],
+        has_capacity: false,
+        capacity: None,
+        entry_deadline: None,
+        description: None,
+    };
+
+    // 過去イベント 21 件(25日前〜5日前、すべて ends_at < now)
+    // 古い順(starts_at ASC のみ)なら 1 ページ目(20件)がすべて過去で埋まり未来が出ない
+    let mut past_ids_oldest_first = Vec::new();
+    for days_ago in (5..=25).rev() {
+        let starts = now - TimeDelta::days(days_ago);
+        let id = repo
+            .create_event(
+                u1,
+                &make_data(format!("過去{days_ago}日前"), starts, starts + TimeDelta::hours(2)),
+                starts - TimeDelta::days(1),
+            )
+            .await
+            .expect("past event");
+        past_ids_oldest_first.push(id);
+    }
+
+    // 開催中イベント 1 件(starts_at < now <= ends_at)
+    let e_ongoing = repo
+        .create_event(
+            u1,
+            &make_data("開催中".into(), now - TimeDelta::hours(1), now + TimeDelta::hours(1)),
+            now - TimeDelta::days(1),
+        )
+        .await
+        .expect("ongoing");
+
+    // 未来イベント 2 件(3日後を先に作り、1日後を後に作っても開始日時昇順になる)
+    let e_future_later = repo
+        .create_event(
+            u1,
+            &make_data(
+                "3日後".into(),
+                now + TimeDelta::days(3),
+                now + TimeDelta::days(3) + TimeDelta::hours(2),
+            ),
+            now,
+        )
+        .await
+        .expect("future later");
+    let e_future_sooner = repo
+        .create_event(
+            u1,
+            &make_data(
+                "1日後".into(),
+                now + TimeDelta::days(1),
+                now + TimeDelta::days(1) + TimeDelta::hours(2),
+            ),
+            now,
+        )
+        .await
+        .expect("future sooner");
+
+    let v1 = repo.find_viewer(u1).await.expect("v1").expect("some");
+
+    // 1 ページ目(20件): 開催中 → 1日後 → 3日後、続いて新しい過去から 17 件(5日前〜21日前)
+    let page1 = repo.list_user_events(u1, &v1, now, 20, 0).await.expect("page1");
+    let page1_ids: Vec<_> = page1.iter().map(|e| e.event_id).collect();
+    let mut expected_page1 = vec![e_ongoing, e_future_sooner, e_future_later];
+    let past_newest_first: Vec<_> = past_ids_oldest_first.iter().rev().copied().collect();
+    expected_page1.extend_from_slice(&past_newest_first[..17]);
+    assert_eq!(page1_ids, expected_page1);
+
+    // 2 ページ目(残り 4 件): 22日前〜25日前が降順で返る
+    let page2 = repo.list_user_events(u1, &v1, now, 20, 20).await.expect("page2");
+    let page2_ids: Vec<_> = page2.iter().map(|e| e.event_id).collect();
+    assert_eq!(page2_ids, past_newest_first[17..].to_vec());
 }

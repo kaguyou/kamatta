@@ -113,7 +113,7 @@ pub async fn list_events(
     Ok(EventListOutcome { events })
 }
 
-/// sd19-10〜18: 自分のプロフィールのイベントタブ(主催・参加中イベントを開始日時昇順で取得する)。
+/// sd19-10〜18: 自分のプロフィールのイベントタブ(主催・参加中イベントを開催中・未来昇順、過去降順で取得する)。
 pub async fn list_own_events(
     deps: &EventsDeps,
     user_id: UserId,
@@ -129,7 +129,7 @@ pub async fn list_own_events(
     Ok(EventListOutcome { events })
 }
 
-/// sd22-20〜25: 指定ユーザーのイベントタブ(公開範囲内の主催・参加中イベントを開始日時昇順で取得する)。
+/// sd22-20〜25: 指定ユーザーのイベントタブ(公開範囲内の主催・参加中イベントを開催中・未来昇順、過去降順で取得する)。
 /// 対象ユーザーが存在しない・削除済み・利用停止中なら 404。
 pub async fn list_user_events(
     deps: &EventsDeps,
@@ -721,6 +721,7 @@ pub async fn create_question(
         event_id: created.event_id,
         author_id: created.author_id,
         author_display_name: created.author_display_name,
+        is_mine: true,
         body: created.body,
         posted_at: created.posted_at,
         can_delete: true,
@@ -796,6 +797,7 @@ pub async fn create_question_reply(
         author_id: created.author_id,
         author_display_name: created.author_display_name,
         is_organizer: created.author_id == meta.organizer_id,
+        is_mine: true,
         body: created.body,
         posted_at: created.posted_at,
         can_delete: true,
@@ -1553,7 +1555,20 @@ mod tests {
                 })
                 .map(|e| Self::to_stored_item(&st, e, viewer.user_id))
                 .collect();
-            out.sort_by_key(|a| (a.starts_at, a.event_id.0));
+            out.sort_by(|a, b| {
+                let a_past = a.ends_at < now;
+                let b_past = b.ends_at < now;
+                a_past
+                    .cmp(&b_past)
+                    .then_with(|| {
+                        if a_past {
+                            b.starts_at.cmp(&a.starts_at)
+                        } else {
+                            a.starts_at.cmp(&b.starts_at)
+                        }
+                    })
+                    .then_with(|| a.event_id.0.cmp(&b.event_id.0))
+            });
             Ok(out.into_iter().skip(offset as usize).take(limit as usize).collect())
         }
 
