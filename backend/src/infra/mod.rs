@@ -1,2 +1,15 @@
-//! 外部(インフラ): DB・外部 API・ファイルの実装。domain の trait を実装する。app・entry を import しない。
-//! (DB 接続は次の計画で足す。ADR-0003: PostgreSQL + sqlx)
+//! 外部(インフラ): DB(sqlx)・Google 認証・乱数・SHA-256・時刻の実装。
+//! domain の trait を実装する。app・entry を import しない(ARCHITECTURE.md §2)。
+pub mod crypto;
+pub mod db;
+pub mod google;
+pub mod pg_auto_login_tokens;
+pub mod pg_google_accounts;
+pub mod pg_user_operation_logs;
+pub mod pg_users;
+
+use crate::domain::error::DomainError;
+
+pub(crate) fn db_err(e: sqlx::Error) -> DomainError {
+    DomainError::Internal(format!("DB: {e}"))
+}

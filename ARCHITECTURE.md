@@ -28,7 +28,7 @@ PostgreSQL   Google 認証   Supabase ストレージ(写真・動画)
 ```
 
 ## 2. 依存の向き(これだけは守る)
-- `domain` は他の層を import しない。標準ライブラリと serde(型の表現)のみ
+- `domain` は他の層を import しない。使ってよい crate は標準ライブラリ・serde(型の表現)・thiserror(エラー型)・chrono(日時の型)・async-trait(DM の trait)だけ(ADR-0059)
 - `app` は `domain` のみに依存。外部の具体(DB クライアント等)は `domain` の trait で受け取る
 - `infra` は `domain` の trait を実装する。`app` を知らない
 - `entry` はすべてを組み立てる(配線はここだけ)。環境変数もここで 1 回だけ読む
