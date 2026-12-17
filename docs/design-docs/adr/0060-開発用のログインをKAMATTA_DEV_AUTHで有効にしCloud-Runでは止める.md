@@ -12,8 +12,9 @@
 ## 決めたこと
 - backend は `KAMATTA_DEV_AUTH=1` のときだけ、Google の検証器の代わりに開発用の検証器を使う。ID トークンの代わりに `dev:<sub>:<email>` を受け取り、`hd` はメールのドメイン、メールは確認済みとして扱う。学内アカウントの判定(`GOOGLE_ALLOWED_HD`)と、それより後の処理は本物と同じ
 - Cloud Run(環境変数 `K_SERVICE` が入る)で `KAMATTA_DEV_AUTH=1` なら、backend は起動を止める
-- 既定は無効。`.env.example` は空にしておく
-- アプリ・管理 Web の側は、開発用のビルドでだけ `dev:` のトークンを作る入口を持つ(本番のビルドには出さない)
+- 既定は無効。`.env.example` は空にしておく。`1`・`0`・空 以外の値なら起動を止める(黙って無効にしない)
+- 有効なときは `127.0.0.1` でだけ待ち受ける(同じネットワークの他人がなりすませないように。エミュレータからは `10.0.2.2` で届く。実機からは使えない)
+- アプリ・管理 Web の側は、開発用のビルドでだけ `dev:` のトークンを作る入口を持つ(本番のビルドには出さない)。この PR では backend だけ。入口は、管理 Web は #145、アプリは利用者のアカウントの PR で入れる
 
 ## 検討した選択肢
 | 選択肢 | 利点 | 欠点 |
@@ -25,4 +26,4 @@
 ## 結果・影響
 - 良くなること: 手元とエミュレータで、ログインからの流れを通しで確かめられる
 - 悪くなること: 本番のバイナリにも開発用の検証器が入る(起動時の条件で止める)
-- 変わるファイル・文書: `backend/src/infra/dev_auth.rs`、`backend/src/entry/mod.rs`、`.env.example`、`backend/AGENTS.md`
+- 変わるファイル・文書: `backend/src/infra/dev_auth.rs`、`backend/src/infra/mod.rs`、`backend/src/entry/mod.rs`、`.env.example`、`backend/AGENTS.md`、`docs/design-docs/index.md`
