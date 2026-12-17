@@ -399,6 +399,7 @@ private fun QuestionBlock(
                 body = q.body,
                 isOrganizer = false,
                 canDelete = q.canDelete,
+                canReport = !q.isMine,
                 onDelete = { onDeleteQuestion(q.questionId) },
                 onReport = { onReportQuestion(q.questionId) },
             )
@@ -418,6 +419,7 @@ private fun QuestionBlock(
                         body = r.body,
                         isOrganizer = r.isOrganizer,
                         canDelete = r.canDelete,
+                        canReport = !r.isMine,
                         onDelete = { onDeleteQuestion(r.questionId) },
                         onReport = { onReportQuestion(r.questionId) },
                     )
@@ -449,6 +451,7 @@ private fun MessageLine(
     body: String,
     isOrganizer: Boolean,
     canDelete: Boolean,
+    canReport: Boolean,
     onDelete: () -> Unit,
     onReport: () -> Unit,
 ) {
@@ -466,20 +469,24 @@ private fun MessageLine(
                 color = KamattaColors.TextSecondary,
                 modifier = Modifier.weight(1f),
             )
-            // sd08-128・139: 質問・回答の … から削除・通報
-            Box {
-                TextButton(onClick = { menuOpen = true }) { Text("…", color = KamattaColors.TextSecondary) }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (canDelete) {
-                        DropdownMenuItem(text = { Text("削除", color = KamattaColors.Error) }, onClick = {
-                            menuOpen = false
-                            onDelete()
-                        })
+            // sd08-128・139: 質問・回答の … から削除・通報(自分の投稿には通報を出さない)
+            if (canDelete || canReport) {
+                Box {
+                    TextButton(onClick = { menuOpen = true }) { Text("…", color = KamattaColors.TextSecondary) }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (canDelete) {
+                            DropdownMenuItem(text = { Text("削除", color = KamattaColors.Error) }, onClick = {
+                                menuOpen = false
+                                onDelete()
+                            })
+                        }
+                        if (canReport) {
+                            DropdownMenuItem(text = { Text("通報") }, onClick = {
+                                menuOpen = false
+                                onReport()
+                            })
+                        }
                     }
-                    DropdownMenuItem(text = { Text("通報") }, onClick = {
-                        menuOpen = false
-                        onReport()
-                    })
                 }
             }
         }

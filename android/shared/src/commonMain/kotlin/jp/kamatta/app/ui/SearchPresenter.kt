@@ -237,12 +237,17 @@ class SearchPresenter(
 
     /**
      * sd15「次の予定」の「見る」(product-specs/検索.md):
-     * 開始日(JST)とユーザー予定ID(イベントなら null)をカレンダー画面(sd11)へ渡す。
+     * イベントならイベント詳細(sd08)を直接開き、ユーザー予定なら開始日(JST)と予定IDをカレンダー画面(sd11)へ渡す。
      */
     fun openNextSchedule(
         item: NextScheduleItem,
+        onOpenEventDetail: (eventId: Long) -> Unit,
         onOpenCalendar: (date: JstDate, expandScheduleId: Long?) -> Unit,
     ) {
+        if (item.kind == "event") {
+            onOpenEventDetail(item.id)
+            return
+        }
         val date = parseIsoToJstDateTime(item.startsAt)?.date ?: todayJstDate()
         val scheduleId = if (item.kind == "user_schedule") item.id else null
         onOpenCalendar(date, scheduleId)

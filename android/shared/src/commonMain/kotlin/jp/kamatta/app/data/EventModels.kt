@@ -98,6 +98,7 @@ data class EventQuestionReplyDto(
     val body: String,
     @SerialName("posted_at") val postedAt: String,
     @SerialName("can_delete") val canDelete: Boolean = false,
+    @SerialName("is_mine") val isMine: Boolean = false,
 )
 
 @Serializable
@@ -111,6 +112,7 @@ data class EventQuestionDto(
     @SerialName("can_delete") val canDelete: Boolean = false,
     @SerialName("can_reply") val canReply: Boolean = false,
     val replies: List<EventQuestionReplyDto> = emptyList(),
+    @SerialName("is_mine") val isMine: Boolean = false,
 )
 
 @Serializable

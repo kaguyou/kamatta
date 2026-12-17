@@ -501,7 +501,7 @@ class SocialPresentersTest {
         presenter.toggleEventShare(100L)
         assertTrue(presenter.state.value.events.first().sharedByMe)
         assertEquals(2, presenter.state.value.events.first().shareCount)
-        presenter.deleteEvent(100L)
+        assertTrue(presenter.deleteEvent(100L))
         assertEquals(listOf(100L), eventApi.deletedEventIds)
         assertEquals(listOf(101L), presenter.state.value.events.map { it.eventId })
 
@@ -633,12 +633,15 @@ class SocialPresentersTest {
         presenter.openDm { dmTargetId = it }
         assertEquals(2L, dmTargetId)
 
-        // sd22-20〜25: イベントタブで対象ユーザーの公開範囲内イベントを読み込む
+        // sd22-20〜25: イベントタブで対象ユーザーの公開範囲内イベントを読み込み、自分のイベントなら削除できる
         presenter.selectTab(UserProfileTab.EVENTS)
         assertEquals(2L, eventApi.lastRequestedUserId)
         assertEquals(listOf(200L), presenter.state.value.events.map { it.eventId })
         presenter.toggleEventLike(200L)
         assertTrue(presenter.state.value.events.first().likedByMe)
+        assertTrue(presenter.deleteEvent(200L))
+        assertEquals(listOf(200L), eventApi.deletedEventIds)
+        assertTrue(presenter.state.value.events.isEmpty())
 
         // 404 は notFound になる
         api.nextError = ApiException(404, "見つからない")

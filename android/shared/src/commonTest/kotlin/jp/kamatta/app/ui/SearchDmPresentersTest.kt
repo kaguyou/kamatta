@@ -433,35 +433,44 @@ class SearchDmPresentersTest {
         // ユーザー予定(UTC 2026-12-17T16:00:00Z = JST 2026-12-18 01:00) → JST 2026-12-18 + scheduleId
         var calDate: jp.kamatta.app.util.JstDate? = null
         var calScheduleId: Long? = null
+        var nextEventId: Long? = null
         presenter.openNextSchedule(
-            NextScheduleItem(
+            item = NextScheduleItem(
                 kind = "user_schedule",
                 id = 91L,
                 title = "データベース演習",
                 startsAt = "2026-12-17T16:00:00Z",
                 endsAt = "2026-12-17T17:30:00Z",
             ),
-        ) { date, scheduleId ->
-            calDate = date
-            calScheduleId = scheduleId
-        }
+            onOpenEventDetail = { nextEventId = it },
+            onOpenCalendar = { date, scheduleId ->
+                calDate = date
+                calScheduleId = scheduleId
+            },
+        )
+        assertNull(nextEventId)
         assertEquals(jp.kamatta.app.util.JstDate(2026, 12, 18), calDate)
         assertEquals(91L, calScheduleId)
 
-        // イベントの次の予定は scheduleId = null で日付だけ渡す
+        // イベントの次の予定はイベント詳細(sd08)を直接開き、カレンダーは開かない
+        calDate = null
+        calScheduleId = null
         presenter.openNextSchedule(
-            NextScheduleItem(
+            item = NextScheduleItem(
                 kind = "event",
                 id = 12L,
                 title = "新歓イベント",
                 startsAt = "2026-12-20T01:00:00Z",
                 endsAt = "2026-12-20T03:00:00Z",
             ),
-        ) { date, scheduleId ->
-            calDate = date
-            calScheduleId = scheduleId
-        }
-        assertEquals(jp.kamatta.app.util.JstDate(2026, 12, 20), calDate)
+            onOpenEventDetail = { nextEventId = it },
+            onOpenCalendar = { date, scheduleId ->
+                calDate = date
+                calScheduleId = scheduleId
+            },
+        )
+        assertEquals(12L, nextEventId)
+        assertNull(calDate)
         assertNull(calScheduleId)
     }
 

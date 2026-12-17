@@ -152,10 +152,14 @@ class ProfilePresenter(
         )
     }
 
-    /** sd19 ref イベントの削除(sd40): 自分のイベントを削除する。 */
-    suspend fun deleteEvent(eventId: Long) {
-        val token = tokenStorage.load() ?: return expireSession()
-        runCatching { eventApi.deleteEvent(token, eventId) }.fold(
+    /** sd19 ref イベントの削除(sd40): 自分のイベントを削除する。成功時 true。 */
+    suspend fun deleteEvent(eventId: Long): Boolean {
+        val token = tokenStorage.load()
+        if (token.isNullOrBlank()) {
+            expireSession()
+            return false
+        }
+        return runCatching { eventApi.deleteEvent(token, eventId) }.fold(
             onSuccess = {
                 _state.update { s ->
                     s.copy(
@@ -163,8 +167,12 @@ class ProfilePresenter(
                         infoMessage = "イベントを削除しました",
                     )
                 }
+                true
             },
-            onFailure = { handleFailure(it) },
+            onFailure = {
+                handleFailure(it)
+                false
+            },
         )
     }
 

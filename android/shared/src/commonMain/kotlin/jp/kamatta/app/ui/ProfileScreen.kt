@@ -57,6 +57,7 @@ fun ProfileScreen(
     onOpenEventDetail: (Long) -> Unit,
     onEditEvent: (Long) -> Unit,
     onReportEvent: (Long) -> Unit,
+    onEventDeleted: () -> Unit = {},
     onSessionExpired: () -> Unit,
 ) {
     val ui by presenter.state.collectAsState()
@@ -427,7 +428,13 @@ fun ProfileScreen(
                                         onToggleLike = { scope.launch { presenter.toggleEventLike(ev.eventId) } },
                                         onToggleShare = { scope.launch { presenter.toggleEventShare(ev.eventId) } },
                                         onEdit = { onEditEvent(ev.eventId) },
-                                        onDeleteConfirmed = { scope.launch { presenter.deleteEvent(ev.eventId) } },
+                                        onDeleteConfirmed = {
+                                            scope.launch {
+                                                if (presenter.deleteEvent(ev.eventId)) {
+                                                    onEventDeleted()
+                                                }
+                                            }
+                                        },
                                         onReport = { onReportEvent(ev.eventId) },
                                     )
                                 }

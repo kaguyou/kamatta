@@ -349,12 +349,21 @@ fun App(
                                     },
                                     onOpenFilter = { filter -> screen = AppScreen.SearchFilter(filter) },
                                     onOpenNextSchedule = { next ->
-                                        searchPresenter.openNextSchedule(next) { date, scheduleId ->
-                                            scope.launch {
-                                                calendarPresenter.openOnDate(date, scheduleId)
-                                            }
-                                            screen = AppScreen.Calendar(returnTo = AppScreen.Home(HomeTab.SEARCH))
-                                        }
+                                        searchPresenter.openNextSchedule(
+                                            item = next,
+                                            onOpenEventDetail = { eventId ->
+                                                screen = AppScreen.EventDetail(
+                                                    eventId,
+                                                    AppScreen.Home(HomeTab.SEARCH),
+                                                )
+                                            },
+                                            onOpenCalendar = { date, scheduleId ->
+                                                scope.launch {
+                                                    calendarPresenter.openOnDate(date, scheduleId)
+                                                }
+                                                screen = AppScreen.Calendar(returnTo = AppScreen.Home(HomeTab.SEARCH))
+                                            },
+                                        )
                                     },
                                     onSessionExpired = { screen = AppScreen.Login() },
                                 )
@@ -449,6 +458,11 @@ fun App(
                                 scope.launch { campusMapPresenter.refreshCurrentSchedules() }
                             } else if (current.returnTo is AppScreen.Calendar) {
                                 scope.launch { calendarPresenter.refresh() }
+                            } else if (
+                                current.returnTo == AppScreen.Home(HomeTab.SEARCH) &&
+                                !searchPresenter.state.value.isShowingResults
+                            ) {
+                                scope.launch { searchPresenter.loadDiscover() }
                             }
                         }
                         EventDetailScreen(
@@ -461,7 +475,12 @@ fun App(
                             onReportQuestion = { questionId ->
                                 screen = AppScreen.Report(ReportTargetKind.QUESTION, questionId, current)
                             },
-                            onDeleted = backFromDetail,
+                            onDeleted = {
+                                if (current.returnTo !is AppScreen.Calendar) {
+                                    scope.launch { calendarPresenter.refresh() }
+                                }
+                                backFromDetail()
+                            },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
@@ -629,6 +648,7 @@ fun App(
                                 initialTab = current.initialTab,
                             )
                         }
+                        val profileReturnTarget = { AppScreen.Profile(presenter.state.value.selectedTab) }
                         ProfileScreen(
                             presenter = presenter,
                             refreshSignal = 0,
@@ -636,13 +656,13 @@ fun App(
                             onOpenSettings = { screen = AppScreen.Settings },
                             onOpenProfileEdit = { screen = AppScreen.ProfileEdit },
                             onOpenFollowList = { userId, tab ->
-                                screen = AppScreen.FollowList(userId, tab, AppScreen.Profile())
+                                screen = AppScreen.FollowList(userId, tab, profileReturnTarget())
                             },
                             onOpenPostDetail = { postId ->
-                                screen = AppScreen.PostDetail(postId, AppScreen.Profile())
+                                screen = AppScreen.PostDetail(postId, profileReturnTarget())
                             },
                             onOpenUserProfile = { userId ->
-                                screen = AppScreen.UserProfile(userId, AppScreen.Profile())
+                                screen = AppScreen.UserProfile(userId, profileReturnTarget())
                             },
                             onOpenEventDetail = { eventId ->
                                 screen = AppScreen.EventDetail(eventId, AppScreen.Profile(ProfileTab.EVENTS))
@@ -656,6 +676,10 @@ fun App(
                                     eventId,
                                     AppScreen.Profile(ProfileTab.EVENTS),
                                 )
+                            },
+                            onEventDeleted = {
+                                eventListRefreshSignal++
+                                scope.launch { calendarPresenter.refresh() }
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
@@ -692,13 +716,18 @@ fun App(
                                 initialTab = current.initialTab,
                             )
                         }
+                        val userProfileReturnTarget = {
+                            current.copy(initialTab = presenter.state.value.selectedTab)
+                        }
                         UserProfileScreen(
                             presenter = presenter,
                             onBack = { screen = current.returnTo },
                             onOpenFollowList = { userId, tab ->
-                                screen = AppScreen.FollowList(userId, tab, current)
+                                screen = AppScreen.FollowList(userId, tab, userProfileReturnTarget())
                             },
-                            onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId, current) },
+                            onOpenPostDetail = { postId ->
+                                screen = AppScreen.PostDetail(postId, userProfileReturnTarget())
+                            },
                             onOpenEventDetail = { eventId ->
                                 screen = AppScreen.EventDetail(
                                     eventId,
@@ -712,13 +741,24 @@ fun App(
                                 )
                             },
                             onOpenDm = { userId ->
-                                screen = AppScreen.DmChat(partnerUserId = userId, returnTo = current)
+                                screen = AppScreen.DmChat(
+                                    partnerUserId = userId,
+                                    returnTo = userProfileReturnTarget(),
+                                )
                             },
                             onOpenReportUser = { userId ->
-                                screen = AppScreen.Report(ReportTargetKind.USER, userId, current)
+                                screen = AppScreen.Report(
+                                    ReportTargetKind.USER,
+                                    userId,
+                                    userProfileReturnTarget(),
+                                )
                             },
                             onOpenReportPost = { postId ->
-                                screen = AppScreen.Report(ReportTargetKind.POST, postId, current)
+                                screen = AppScreen.Report(
+                                    ReportTargetKind.POST,
+                                    postId,
+                                    userProfileReturnTarget(),
+                                )
                             },
                             onOpenReportEvent = { eventId ->
                                 screen = AppScreen.Report(
@@ -726,6 +766,10 @@ fun App(
                                     eventId,
                                     current.copy(initialTab = UserProfileTab.EVENTS),
                                 )
+                            },
+                            onEventDeleted = {
+                                eventListRefreshSignal++
+                                scope.launch { calendarPresenter.refresh() }
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
