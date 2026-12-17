@@ -2,6 +2,7 @@
 //! 操作種別の一覧は docs/design-docs/user-operation-types.md。
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 
 use crate::domain::error::DomainResult;
 use crate::domain::user::UserId;
@@ -21,6 +22,28 @@ impl UserOperation {
     pub fn code(self) -> i32 {
         self as i32
     }
+
+    /// 番号から画面表示用の操作名を返す(将来の他スライスで追加される番号にも耐える)。
+    pub fn label_for(code: i32) -> &'static str {
+        match code {
+            1 => "ログイン",
+            2 => "自動ログイン",
+            _ => "その他",
+        }
+    }
+}
+
+/// sd29: ユーザー操作ログの 1 行。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UserOperationLogEntry {
+    pub log_id: i64,
+    pub user_id: UserId,
+    pub user_display_name: Option<String>,
+    pub user_email: String,
+    pub logged_at: DateTime<Utc>,
+    pub operation: i32,
+    pub operation_label: String,
+    pub operation_detail: Option<String>,
 }
 
 /// ユーザー操作ログDM。
@@ -34,6 +57,13 @@ pub trait UserOperationLogRepo: Send + Sync {
         detail: Option<&str>,
         logged_at: DateTime<Utc>,
     ) -> DomainResult<()>;
+
+    /// sd29-3・12: ユーザーの操作履歴を新しい順に取得する。
+    async fn list_recent(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<UserOperationLogEntry>>;
 }
 
 #[cfg(test)]

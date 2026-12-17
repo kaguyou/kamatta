@@ -37,8 +37,15 @@ pub struct GoogleAccount {
 /// GoogleアカウントDM。
 #[async_trait]
 pub trait GoogleAccountRepo: Send + Sync {
-    /// sd01-22: Googleアカウントを取得する(GoogleアカウントID)。
+    /// sd01-22・sd24-13: Googleアカウントを取得する(GoogleアカウントID)。
     async fn find_by_id(&self, google_account_id: &str) -> DomainResult<Option<GoogleAccount>>;
+
+    /// sd24-16: Googleアカウントを登録する(すでにあれば何もしない)。
+    async fn insert_if_absent(
+        &self,
+        google_account_id: &str,
+        google_email: &str,
+    ) -> DomainResult<()>;
 }
 
 #[cfg(test)]

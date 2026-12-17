@@ -45,4 +45,22 @@ impl GoogleAccountRepo for PgGoogleAccountRepo {
         })
         .transpose()
     }
+
+    async fn insert_if_absent(
+        &self,
+        google_account_id: &str,
+        google_email: &str,
+    ) -> DomainResult<()> {
+        sqlx::query(
+            "INSERT INTO google_accounts (google_account_id, google_email)
+             VALUES ($1, $2)
+             ON CONFLICT (google_account_id) DO NOTHING",
+        )
+        .bind(google_account_id)
+        .bind(google_email)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
 }

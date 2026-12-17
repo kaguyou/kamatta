@@ -1,6 +1,7 @@
 //! ユーザー(エンティティ)と ユーザーDM の trait。
 //! 利用停止は Googleアカウント、削除は世代ごとの ユーザー に持つ(ADR-0050)。
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::domain::error::DomainResult;
@@ -42,6 +43,27 @@ pub struct UserAccount {
     pub state: UserAccountState,
 }
 
+/// sd32: 停止済みアカウント一覧の 1 行(Googleアカウントごとに 1 行、表示には最新世代を使う: product-specs/通報.md)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SuspendedUserAccount {
+    pub user_id: UserId,
+    pub display_name: Option<String>,
+    pub email: String,
+    pub user_type: i32,
+    pub student_number: Option<String>,
+    pub generation: i32,
+    pub suspend_reason: String,
+    pub suspended_at: DateTime<Utc>,
+}
+
+/// sd32-9: 停止解除の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsuspendOutcome {
+    Unsuspended,
+    NotFound,
+    NotSuspended,
+}
+
 /// ユーザーDM。
 #[async_trait]
 pub trait UserRepo: Send + Sync {
@@ -53,6 +75,12 @@ pub trait UserRepo: Send + Sync {
         &self,
         google_account_id: &str,
     ) -> DomainResult<Option<UserAccount>>;
+
+    /// sd32-3: 停止中のアカウントを取得する(Googleアカウントごとに 1 行、最新世代のユーザーID を返す)。
+    async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>>;
+
+    /// sd32-9: 指定したユーザーID の人(Googleアカウント)を利用中に戻し、停止理由と停止日時を消す。
+    async fn unsuspend_by_user_id(&self, user_id: UserId) -> DomainResult<UnsuspendOutcome>;
 }
 
 #[cfg(test)]

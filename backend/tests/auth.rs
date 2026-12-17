@@ -10,6 +10,7 @@ use axum::routing::get;
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use http_body_util::BodyExt;
 use kamatta_backend::app::auth::AuthDeps;
+use kamatta_backend::domain::admin::{Admin, AdminRepo, AdminStatus};
 use kamatta_backend::domain::auth::{IdTokenVerifier, IdentityClaims};
 use kamatta_backend::domain::auto_login_token::{
     AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, RawToken, TokenGenerator, TokenHash,
@@ -17,8 +18,12 @@ use kamatta_backend::domain::auto_login_token::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
-use kamatta_backend::domain::user::{UserAccount, UserAccountState, UserId, UserRepo};
-use kamatta_backend::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
+use kamatta_backend::domain::user::{
+    SuspendedUserAccount, UnsuspendOutcome, UserAccount, UserAccountState, UserId, UserRepo,
+};
+use kamatta_backend::domain::user_operation_log::{
+    UserOperation, UserOperationLogEntry, UserOperationLogRepo,
+};
 use kamatta_backend::entry::auth::Authenticated;
 use kamatta_backend::entry::router_with_deps;
 use kamatta_backend::infra::crypto::Sha256TokenHasher;
@@ -78,6 +83,21 @@ impl GoogleAccountRepo for InMemoryGoogleAccounts {
     async fn find_by_id(&self, google_account_id: &str) -> DomainResult<Option<GoogleAccount>> {
         Ok(self.0.lock().expect("google_accounts").get(google_account_id).cloned())
     }
+
+    async fn insert_if_absent(
+        &self,
+        google_account_id: &str,
+        google_email: &str,
+    ) -> DomainResult<()> {
+        self.0.lock().expect("google_accounts").entry(google_account_id.into()).or_insert(
+            GoogleAccount {
+                google_account_id: google_account_id.into(),
+                google_email: google_email.into(),
+                user_status: UserStatus::Active,
+            },
+        );
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -97,6 +117,52 @@ impl UserRepo for InMemoryUsers {
         google_account_id: &str,
     ) -> DomainResult<Option<UserAccount>> {
         Ok(self.latest.lock().expect("latest").get(google_account_id).cloned())
+    }
+
+    async fn list_suspended(&self) -> DomainResult<Vec<SuspendedUserAccount>> {
+        Ok(vec![])
+    }
+
+    async fn unsuspend_by_user_id(&self, _user_id: UserId) -> DomainResult<UnsuspendOutcome> {
+        Ok(UnsuspendOutcome::NotFound)
+    }
+}
+
+#[derive(Default)]
+struct InMemoryAdmins(Mutex<HashMap<AdminId, AdminStatus>>);
+
+#[async_trait]
+impl AdminRepo for InMemoryAdmins {
+    async fn find_by_id(&self, _admin_id: AdminId) -> DomainResult<Option<Admin>> {
+        Ok(None)
+    }
+    async fn find_status(&self, admin_id: AdminId) -> DomainResult<Option<AdminStatus>> {
+        Ok(self.0.lock().expect("admins").get(&admin_id).copied())
+    }
+    async fn find_by_google_account(&self, _sub: &str) -> DomainResult<Option<Admin>> {
+        Ok(None)
+    }
+    async fn find_unlinked_by_email(&self, _email: &str) -> DomainResult<Option<Admin>> {
+        Ok(None)
+    }
+    async fn exists_by_email(&self, _email: &str) -> DomainResult<bool> {
+        Ok(false)
+    }
+    async fn list_all(&self) -> DomainResult<Vec<Admin>> {
+        Ok(vec![])
+    }
+    async fn link_google_account(&self, _id: AdminId, _sub: &str) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn update_last_login_at(&self, _id: AdminId, _at: DateTime<Utc>) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn update_image_url(
+        &self,
+        _id: AdminId,
+        _url: Option<&str>,
+    ) -> DomainResult<Option<Admin>> {
+        Ok(None)
     }
 }
 
@@ -135,12 +201,21 @@ impl UserOperationLogRepo for InMemoryLogs {
         self.0.lock().expect("logs").push((user_id, operation));
         Ok(())
     }
+
+    async fn list_recent(
+        &self,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<UserOperationLogEntry>> {
+        Ok(vec![])
+    }
 }
 
 struct TestEnv {
     verifier: Arc<FakeVerifier>,
     google_accounts: Arc<InMemoryGoogleAccounts>,
     users: Arc<InMemoryUsers>,
+    admins: Arc<InMemoryAdmins>,
     tokens: Arc<InMemoryTokens>,
     logs: Arc<InMemoryLogs>,
     clock: Arc<FixedClock>,
@@ -171,10 +246,12 @@ impl TestEnv {
             "sub-1".into(),
             UserAccount { user_id: UserId(1), generation: 1, state: UserAccountState::Active },
         );
+        let admins = Arc::new(InMemoryAdmins::default());
         Self {
             verifier,
             google_accounts,
             users,
+            admins,
             tokens: Arc::new(InMemoryTokens::default()),
             logs: Arc::new(InMemoryLogs::default()),
             clock: Arc::new(FixedClock::new(now)),
@@ -187,6 +264,7 @@ impl TestEnv {
             verifier: self.verifier.clone(),
             google_accounts: self.google_accounts.clone(),
             users: self.users.clone(),
+            admins: self.admins.clone(),
             auto_login_tokens: self.tokens.clone(),
             user_operation_logs: self.logs.clone(),
             clock: self.clock.clone(),
@@ -306,12 +384,13 @@ async fn get_auth_session_はログイン中と停止中とトークン無しを
 }
 
 #[tokio::test]
-async fn authenticated_extractor_は利用中のユーザーだけを通し未認証_期限切れ_停止中_管理者は401にする()
+async fn authenticated_extractor_は利用中のユーザーと管理者だけを通し未認証_期限切れ_停止中は401にする()
  {
     use kamatta_backend::domain::auto_login_token::TokenHasher;
 
     let env = TestEnv::new();
     env.users.states.lock().expect("lock").insert(UserId(11), UserAccountState::Active);
+    env.admins.0.lock().expect("lock").insert(AdminId(99), AdminStatus::Active);
     let hasher = Sha256TokenHasher;
     let now = env.clock.now();
 
@@ -345,10 +424,17 @@ async fn authenticated_extractor_は利用中のユーザーだけを通し未�
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({ "kind": "user", "id": 11 }));
 
-    // 管理者 → 管理者の状態を見る仕組み(sd24)ができるまでは 401。トークンは消さない
+    // 利用中の管理者 → kind=admin, id=99(sd24 で状態確認を実装済み)
+    let (status, body) =
+        send_json(protected(), Method::GET, "/whoami", Some(&admin_raw), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "kind": "admin", "id": 99 }));
+
+    // 停止中の管理者 → 401 になり、トークンも削除される
+    env.admins.0.lock().expect("lock").insert(AdminId(99), AdminStatus::Suspended);
     let (status, _) = send_json(protected(), Method::GET, "/whoami", Some(&admin_raw), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert!(env.tokens.0.lock().expect("tokens").contains_key(&hasher.hash(&admin_raw)));
+    assert!(!env.tokens.0.lock().expect("tokens").contains_key(&hasher.hash(&admin_raw)));
 
     // 利用停止にすると 401 になり、トークンは消える(/auth/session を叩かなくても)
     env.users.states.lock().expect("lock").insert(UserId(11), UserAccountState::Suspended);
