@@ -15,7 +15,8 @@ skinparam minClassWidth<<mid>> 200
 hide empty methods
 
   class "Googleアカウント" as E01 {
-    - GoogleアカウントID : String
+    - GoogleアカウントID : int
+    - Google識別子 : String
     - Googleメールアドレス : String
     - ユーザー状態 : int
     - 停止理由 : String

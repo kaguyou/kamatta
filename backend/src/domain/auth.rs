@@ -12,7 +12,7 @@ const MAX_DISPLAY_NAME_CHARS: usize = 100;
 /// ID トークンを検証して取り出した本人情報。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityClaims {
-    /// Google の sub(`google_accounts.google_account_id` として使う)
+    /// Google の sub(`google_accounts.google_sub` に入れる: ADR-0087)
     pub sub: String,
     pub email: String,
     pub email_verified: bool,
