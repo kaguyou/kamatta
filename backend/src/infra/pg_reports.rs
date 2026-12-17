@@ -9,7 +9,7 @@ use crate::domain::admin_event::format_event_place;
 use crate::domain::admin_operation_log::AdminOperation;
 use crate::domain::auto_login_token::AdminId;
 use crate::domain::error::{DomainError, DomainResult};
-use crate::domain::google_account::UserStatus;
+use crate::domain::google_account::{GoogleAccountId, UserStatus};
 use crate::domain::media::MediaKind;
 use crate::domain::post::{PostId, PostVisibility, StoredPostMedia};
 use crate::domain::report::{
@@ -281,7 +281,7 @@ struct LockedReportRow {
 
 #[derive(sqlx::FromRow)]
 struct TargetUserAccountRow {
-    google_account_id: String,
+    google_account_id: i64,
     user_status: i32,
 }
 
@@ -388,14 +388,14 @@ impl ReportActionTx for PgReportActionTx {
             target_id,
             target_is_deleted,
             target_user_id,
-            target_google_account_id: acc.google_account_id,
+            target_google_account_id: GoogleAccountId(acc.google_account_id),
             target_user_status: UserStatus::try_from(acc.user_status)?,
         }))
     }
 
     async fn suspend_google_account(
         &mut self,
-        google_account_id: &str,
+        google_account_id: GoogleAccountId,
         reason: &str,
         suspended_at: DateTime<Utc>,
     ) -> DomainResult<bool> {
@@ -407,7 +407,7 @@ impl ReportActionTx for PgReportActionTx {
               WHERE google_account_id = $1
                 AND user_status = 1",
         )
-        .bind(google_account_id)
+        .bind(google_account_id.0)
         .bind(reason)
         .bind(suspended_at)
         .execute(&mut *self.tx)
@@ -416,7 +416,10 @@ impl ReportActionTx for PgReportActionTx {
         Ok(res.rows_affected() == 1)
     }
 
-    async fn revoke_user_tokens(&mut self, google_account_id: &str) -> DomainResult<u64> {
+    async fn revoke_user_tokens(
+        &mut self,
+        google_account_id: GoogleAccountId,
+    ) -> DomainResult<u64> {
         // 停止された人の全世代ユーザーの自動ログイントークンのみ失効させる(管理者トークンは残す: ADR-0050)
         let res = sqlx::query(
             "DELETE FROM auto_login_tokens
@@ -424,7 +427,7 @@ impl ReportActionTx for PgReportActionTx {
                   SELECT user_id FROM users WHERE google_account_id = $1
               )",
         )
-        .bind(google_account_id)
+        .bind(google_account_id.0)
         .execute(&mut *self.tx)
         .await
         .map_err(db_err)?;
