@@ -55,6 +55,8 @@ fun HomePlaceholderScreen(
     initialTab: HomeTab = HomeTab.TIMELINE,
     mapTabContent: (@Composable () -> Unit)? = null,
     eventsTabContent: (@Composable () -> Unit)? = null,
+    searchTabContent: (@Composable () -> Unit)? = null,
+    dmTabContent: (@Composable (onUnreadDmChanged: (Boolean) -> Unit) -> Unit)? = null,
     calendarTabContent: (@Composable () -> Unit)? = null,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -126,6 +128,10 @@ fun HomePlaceholderScreen(
             } else if (selectedTab == HomeTab.EVENTS && eventsTabContent != null) {
                 // sd07 イベント一覧画面
                 eventsTabContent()
+            } else if (selectedTab == HomeTab.SEARCH && searchTabContent != null) {
+                searchTabContent()
+            } else if (selectedTab == HomeTab.DM && dmTabContent != null) {
+                dmTabContent { hasUnreadDm = it }
             } else if (selectedTab == HomeTab.CALENDAR && calendarTabContent != null) {
                 calendarTabContent()
             } else if (selectedTab == HomeTab.TIMELINE) {

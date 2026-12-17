@@ -773,7 +773,7 @@ impl TestEnv {
         };
         let events = common::noop_events_deps(
             Arc::new(InMemoryDepartments),
-            token_gen,
+            token_gen.clone(),
             self.logs.clone(),
             noop_admin,
             self.clock.clone(),
@@ -795,6 +795,8 @@ impl TestEnv {
             facility_posts,
             admin_facilities,
             events,
+            search: common::noop_search_deps(self.clock.clone()),
+            dm: common::noop_dm_deps(token_gen, self.clock.clone()),
             calendar,
             schedule_editor,
             admin_reports: common::noop_admin_reports_deps(self.clock.clone()),

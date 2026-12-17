@@ -6,7 +6,7 @@ pub mod state;
 
 pub use routes::{
     admin_reports_router, app_router, calendar_router, events_router, posts_router, router,
-    router_with_deps,
+    router_with_deps, search_dm_router,
 };
 pub use state::{AppState, DevMediaStorage};
 
@@ -27,11 +27,13 @@ use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
+use crate::app::dm::DmDeps;
 use crate::app::events::EventsDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::schedule_editor::ScheduleEditorDeps;
+use crate::app::search::SearchDeps;
 use crate::app::settings::SettingsDeps;
 use crate::domain::auth::IdTokenVerifier;
 use crate::domain::clock::Clock;
@@ -254,6 +256,8 @@ pub fn build_app_state_with_storage(
     let facility_use_plans =
         Arc::new(infra::pg_facilities::PgFacilityUsePlanRepo::new(pool.clone()));
     let facility_events = Arc::new(infra::pg_facilities::PgFacilityEventRepo::new(pool.clone()));
+    let pg_search = Arc::new(infra::pg_search::PgSearchRepo::new(pool.clone()));
+    let pg_dm = Arc::new(infra::pg_dm::PgDmRepo::new(pool.clone()));
     let pg_reports = Arc::new(infra::pg_reports::PgReportRepo::new(pool.clone()));
     let pg_admin_browsing =
         Arc::new(infra::pg_admin_browsing::PgAdminBrowsingRepo::new(pool.clone()));
@@ -375,11 +379,27 @@ pub fn build_app_state_with_storage(
         departments,
         notifications: pg_events,
         media_storage: media_storage.clone(),
-        token_generator,
+        token_generator: token_generator.clone(),
         user_operation_logs,
         admin_operation_logs,
         clock: clock.clone(),
         scheduler_secret: None,
+    };
+    let search = SearchDeps {
+        search_histories: pg_search.clone(),
+        posts: pg_search.clone(),
+        facilities: pg_search.clone(),
+        users: pg_search.clone(),
+        events: pg_search,
+        media_storage: media_storage.clone(),
+        clock: clock.clone(),
+    };
+    let dm = DmDeps {
+        rooms: pg_dm.clone(),
+        messages: pg_dm,
+        media_storage: media_storage.clone(),
+        token_generator,
+        clock: clock.clone(),
     };
     let admin_reports = AdminReportsDeps {
         reports: pg_reports,
@@ -413,6 +433,8 @@ pub fn build_app_state_with_storage(
         facility_posts,
         admin_facilities,
         events,
+        search,
+        dm,
         admin_reports,
         admin_browsing,
         admin_events,

@@ -167,6 +167,25 @@ pub fn validate_post_media_paths(
     kind: MediaKind,
     paths: &[String],
 ) -> DomainResult<Vec<String>> {
+    let required_prefix = format!("posts/{}/", author_id.0);
+    validate_media_paths_with_prefix(&required_prefix, kind, paths)
+}
+
+/// sd18-20: DM に登録する保存先一覧を検証する(自分のアップロード領域配下のみ許可)。
+pub fn validate_dm_media_paths(
+    sender_id: UserId,
+    kind: MediaKind,
+    paths: &[String],
+) -> DomainResult<Vec<String>> {
+    let required_prefix = format!("dm/{}/", sender_id.0);
+    validate_media_paths_with_prefix(&required_prefix, kind, paths)
+}
+
+fn validate_media_paths_with_prefix(
+    required_prefix: &str,
+    kind: MediaKind,
+    paths: &[String],
+) -> DomainResult<Vec<String>> {
     if paths.is_empty() {
         return Err(DomainError::Invalid("添付ファイルの保存先が空".into()));
     }
@@ -176,11 +195,10 @@ pub fn validate_post_media_paths(
             MediaKind::Video => format!("動画は {MAX_VIDEO_COUNT} 本まで添付できる"),
         }));
     }
-    let required_prefix = format!("posts/{}/", author_id.0);
     let mut seen = HashSet::with_capacity(paths.len());
     let mut normalized = Vec::with_capacity(paths.len());
     for raw in paths {
-        let p = validate_single_scoped_path(raw, &required_prefix)?;
+        let p = validate_single_scoped_path(raw, required_prefix)?;
         if !seen.insert(p.clone()) {
             return Err(DomainError::Invalid("同じファイルが重複指定されている".into()));
         }
@@ -352,5 +370,19 @@ mod tests {
         assert!(validate_event_cover_path(uid, "posts/42/cover.png").is_err());
         assert!(validate_event_cover_path(uid, "events/99/cover.png").is_err());
         assert!(validate_event_cover_path(uid, "events/42/../99/cover.png").is_err());
+    }
+
+    #[test]
+    fn dmの保存先パスも本人のdmプレフィックス配下だけ許可する() {
+        let uid = UserId(7);
+        assert_eq!(
+            validate_dm_media_paths(uid, MediaKind::Photo, &["dm/7/abc.jpg".into()])
+                .expect("valid dm path"),
+            vec!["dm/7/abc.jpg"]
+        );
+        assert!(
+            validate_dm_media_paths(uid, MediaKind::Photo, &["posts/7/abc.jpg".into()]).is_err()
+        );
+        assert!(validate_dm_media_paths(uid, MediaKind::Photo, &["dm/8/abc.jpg".into()]).is_err());
     }
 }

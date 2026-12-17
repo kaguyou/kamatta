@@ -17,11 +17,13 @@ use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
+use crate::app::dm::DmDeps;
 use crate::app::events::EventsDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::schedule_editor::ScheduleEditorDeps;
+use crate::app::search::SearchDeps;
 use crate::app::settings::SettingsDeps;
 use crate::infra::local_storage::LocalDiskMediaStorage;
 
@@ -61,6 +63,10 @@ pub struct AppState {
     pub admin_facilities: AdminFacilitiesDeps,
     /// イベント機能(sd07・sd08・sd09・sd40・sd42)
     pub events: EventsDeps,
+    /// 検索(sd15)
+    pub search: SearchDeps,
+    /// ダイレクトメッセージ(sd17・sd18)
+    pub dm: DmDeps,
     /// カレンダー(sd11)
     pub calendar: CalendarDeps,
     /// 予定の追加・編集(sd12)
@@ -160,6 +166,18 @@ impl FromRef<AppState> for AdminFacilitiesDeps {
 impl FromRef<AppState> for EventsDeps {
     fn from_ref(state: &AppState) -> Self {
         state.events.clone()
+    }
+}
+
+impl FromRef<AppState> for SearchDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.search.clone()
+    }
+}
+
+impl FromRef<AppState> for DmDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.dm.clone()
     }
 }
 

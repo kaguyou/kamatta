@@ -66,6 +66,8 @@ pub enum UserOperation {
     UpdateSchedule = 36,
     /// 37: 予定の削除(sd11-46)
     DeleteSchedule = 37,
+    /// 45: ダイレクトメッセージの送信(sd18-27)
+    SendDirectMessage = 45,
 }
 
 impl UserOperation {
@@ -103,6 +105,7 @@ impl UserOperation {
             35 => "予定の追加",
             36 => "予定の編集",
             37 => "予定の削除",
+            45 => "ダイレクトメッセージの送信",
             _ => "その他",
         }
     }
@@ -174,6 +177,7 @@ mod tests {
         assert_eq!(UserOperation::CreateSchedule.code(), 35);
         assert_eq!(UserOperation::UpdateSchedule.code(), 36);
         assert_eq!(UserOperation::DeleteSchedule.code(), 37);
+        assert_eq!(UserOperation::SendDirectMessage.code(), 45);
 
         assert_eq!(UserOperation::label_for(1), "ログイン");
         assert_eq!(UserOperation::label_for(2), "自動ログイン");
@@ -202,6 +206,7 @@ mod tests {
         assert_eq!(UserOperation::label_for(35), "予定の追加");
         assert_eq!(UserOperation::label_for(36), "予定の編集");
         assert_eq!(UserOperation::label_for(37), "予定の削除");
+        assert_eq!(UserOperation::label_for(45), "ダイレクトメッセージの送信");
         assert_eq!(UserOperation::label_for(99), "その他");
     }
 }
