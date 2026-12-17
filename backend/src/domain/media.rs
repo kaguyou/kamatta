@@ -198,27 +198,38 @@ fn validate_media_paths_with_prefix(
     let mut seen = HashSet::with_capacity(paths.len());
     let mut normalized = Vec::with_capacity(paths.len());
     for raw in paths {
-        let p = raw.trim();
-        if p.is_empty() || p.chars().count() > MAX_STORAGE_PATH_CHARS {
-            return Err(DomainError::Invalid("保存先パスが不正".into()));
-        }
-        if !p.starts_with(required_prefix)
-            || p.contains("..")
-            || p.contains('\\')
-            || p.bytes().any(|b| b.is_ascii_control())
-        {
-            return Err(DomainError::Invalid("保存先パスが不正".into()));
-        }
-        let rest = &p[required_prefix.len()..];
-        if rest.is_empty() || rest.contains('/') {
-            return Err(DomainError::Invalid("保存先パスが不正".into()));
-        }
-        if !seen.insert(p.to_string()) {
+        let p = validate_single_scoped_path(raw, required_prefix)?;
+        if !seen.insert(p.clone()) {
             return Err(DomainError::Invalid("同じファイルが重複指定されている".into()));
         }
-        normalized.push(p.to_string());
+        normalized.push(p);
     }
     Ok(normalized)
+}
+
+/// sd09-33: イベントのカバー画像保存先を検証する(自分のアップロード領域 `events/{user_id}/` 配下のみ許可)。
+pub fn validate_event_cover_path(organizer_id: UserId, raw_path: &str) -> DomainResult<String> {
+    let required_prefix = format!("events/{}/", organizer_id.0);
+    validate_single_scoped_path(raw_path, &required_prefix)
+}
+
+fn validate_single_scoped_path(raw: &str, required_prefix: &str) -> DomainResult<String> {
+    let p = raw.trim();
+    if p.is_empty() || p.chars().count() > MAX_STORAGE_PATH_CHARS {
+        return Err(DomainError::Invalid("保存先パスが不正".into()));
+    }
+    if !p.starts_with(required_prefix)
+        || p.contains("..")
+        || p.contains('\\')
+        || p.bytes().any(|b| b.is_ascii_control())
+    {
+        return Err(DomainError::Invalid("保存先パスが不正".into()));
+    }
+    let rest = &p[required_prefix.len()..];
+    if rest.is_empty() || rest.contains('/') {
+        return Err(DomainError::Invalid("保存先パスが不正".into()));
+    }
+    Ok(p.to_string())
 }
 
 /// 写真・動画ストレージの抽象(ADR-0016・ADR-0069)。
@@ -350,6 +361,15 @@ mod tests {
             )
             .is_err()
         );
+
+        // イベントカバー画像は events/{user_id}/ 配下のみ許可
+        assert_eq!(
+            validate_event_cover_path(uid, "events/42/cover.png").expect("valid cover"),
+            "events/42/cover.png"
+        );
+        assert!(validate_event_cover_path(uid, "posts/42/cover.png").is_err());
+        assert!(validate_event_cover_path(uid, "events/99/cover.png").is_err());
+        assert!(validate_event_cover_path(uid, "events/42/../99/cover.png").is_err());
     }
 
     #[test]

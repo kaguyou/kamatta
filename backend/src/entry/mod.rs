@@ -5,8 +5,8 @@ mod routes;
 pub mod state;
 
 pub use routes::{
-    admin_reports_router, app_router, calendar_router, posts_router, router, router_with_deps,
-    search_dm_router,
+    admin_reports_router, app_router, calendar_router, events_router, posts_router, router,
+    router_with_deps, search_dm_router,
 };
 pub use state::{AppState, DevMediaStorage};
 
@@ -28,6 +28,7 @@ use crate::app::auth::AuthDeps;
 use crate::app::calendar::CalendarDeps;
 use crate::app::campus_map::CampusMapDeps;
 use crate::app::dm::DmDeps;
+use crate::app::events::EventsDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
@@ -60,6 +61,8 @@ pub struct Config {
     pub dev_auth: bool,
     /// 写真・動画の保存先設定(ADR-0069)
     pub storage: StorageConfig,
+    /// sd42 定期実行エンドポイントの共有シークレット(ADR-0081)
+    pub scheduler_secret: Option<String>,
 }
 
 impl Config {
@@ -91,7 +94,19 @@ impl Config {
             dev_auth,
             k_service.as_deref(),
         )?;
-        Ok(Self { port, database_url, google_client_ids, allowed_hd, dev_auth, storage })
+        let scheduler_secret = std::env::var("SCHEDULER_SECRET")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Ok(Self {
+            port,
+            database_url,
+            google_client_ids,
+            allowed_hd,
+            dev_auth,
+            storage,
+            scheduler_secret,
+        })
     }
 }
 
@@ -235,6 +250,7 @@ pub fn build_app_state_with_storage(
     let permission_requests =
         Arc::new(infra::pg_permission_requests::PgPermissionRequestRepo::new(pool.clone()));
     let pg_posts = Arc::new(infra::pg_posts::PgPostRepo::new(pool.clone()));
+    let pg_events = Arc::new(infra::pg_events::PgEventRepo::new(pool.clone()));
     let facilities = Arc::new(infra::pg_facilities::PgFacilityRepo::new(pool.clone()));
     let congestion = Arc::new(infra::pg_facilities::PgCongestionStatusRepo::new(pool.clone()));
     let facility_use_plans =
@@ -326,7 +342,7 @@ pub fn build_app_state_with_storage(
     };
     let posts = PostsDeps {
         posts: pg_posts.clone(),
-        departments,
+        departments: departments.clone(),
         follows: pg_posts.clone(),
         direct_messages: pg_posts.clone(),
         notifications: pg_posts,
@@ -351,11 +367,23 @@ pub fn build_app_state_with_storage(
         clock: clock.clone(),
     };
     let admin_facilities = AdminFacilitiesDeps {
-        facilities,
+        facilities: facilities.clone(),
         congestion,
         use_plans: facility_use_plans,
+        admin_operation_logs: admin_operation_logs.clone(),
+        clock: clock.clone(),
+    };
+    let events = EventsDeps {
+        events: pg_events.clone(),
+        facilities,
+        departments,
+        notifications: pg_events,
+        media_storage: media_storage.clone(),
+        token_generator: token_generator.clone(),
+        user_operation_logs,
         admin_operation_logs,
         clock: clock.clone(),
+        scheduler_secret: None,
     };
     let search = SearchDeps {
         search_histories: pg_search.clone(),
@@ -404,6 +432,7 @@ pub fn build_app_state_with_storage(
         campus_map,
         facility_posts,
         admin_facilities,
+        events,
         search,
         dm,
         admin_reports,
@@ -459,7 +488,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             (local.clone(), DevMediaStorage(Some(local)))
         }
     };
-    let state = build_app_state_with_storage(
+    let mut state = build_app_state_with_storage(
         pool,
         verifier,
         clock,
@@ -467,6 +496,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         media_storage,
         dev_media_storage,
     );
+    state.events.scheduler_secret = config.scheduler_secret;
     // 開発用のログインが有効なら、同じネットワークの他人がなりすませないよう自分の機械からだけ受ける
     // (エミュレータからは 10.0.2.2 で届く。ADR-0060)
     let host = if config.dev_auth { "127.0.0.1" } else { "0.0.0.0" };

@@ -996,6 +996,13 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             repos.clone(),
             token_generator.clone(),
             repos.clone(),
+            repos.clone(),
+            clock.clone(),
+        ),
+        events: common::noop_events_deps(
+            repos.clone(),
+            token_generator.clone(),
+            repos.clone(),
             repos,
             clock.clone(),
         ),

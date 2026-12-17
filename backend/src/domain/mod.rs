@@ -11,6 +11,7 @@ pub mod clock;
 pub mod department;
 pub mod dm;
 pub mod error;
+pub mod event;
 pub mod facility;
 pub mod google_account;
 pub mod health;

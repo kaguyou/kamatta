@@ -14,6 +14,7 @@ pub mod pg_auto_login_tokens;
 pub mod pg_calendar;
 pub mod pg_departments;
 pub mod pg_dm;
+pub mod pg_events;
 pub mod pg_facilities;
 pub mod pg_google_accounts;
 pub mod pg_notification_type_settings;

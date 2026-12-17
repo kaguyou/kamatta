@@ -13,6 +13,7 @@ pub mod auth;
 pub mod calendar;
 pub mod campus_map;
 pub mod dm;
+pub mod events;
 pub mod facility_posts;
 pub mod health;
 pub mod posts;

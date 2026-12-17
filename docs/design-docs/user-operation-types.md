@@ -21,6 +21,16 @@
 | 12 | 投稿の共有・取り消し | sd39 | 投稿・コメントの共有/取り消し時に記録(sd39-31、`operation_detail = "share:post_id=<ID>"` / `"unshare:post_id=<ID>"`) |
 | 13 | アンケートへの投票 | sd39 | アンケート投票の登録成功時に記録(sd39-40、`operation_detail = "post_id=<ID>,sort_order=<順>"`) |
 | 14 | 投稿の削除 | sd41 | 本人による投稿・コメントの論理削除時に記録(sd41-20、`operation_detail = "post_id=<ID>"`) |
+| 25 | イベントの投稿 | sd09 | イベントの新規投稿時に記録(sd09-45、`operation_detail = "event_id=<ID>"`) |
+| 26 | イベントの編集 | sd09 | イベントの編集更新時に記録(sd09-62、`operation_detail = "event_id=<ID>"`) |
+| 27 | イベントの中止 | sd08 | 主催者によるイベント中止時に記録(sd08-159、`operation_detail = "event_id=<ID>"`) |
+| 28 | イベントの削除 | sd40 | 主催者によるイベント論理削除時に記録(sd40-33、`operation_detail = "event_id=<ID>"`) |
+| 29 | イベントへの参加・取り消し | sd08 | イベントへの参加登録・取り消し時に記録(sd08-43・62、`operation_detail = "join:event_id=<ID>"` / `"cancel:event_id=<ID>"`) |
+| 30 | イベントのいいね・取り消し | sd07 | イベントへのいいね/取り消し時に記録(sd07-53、`operation_detail = "like:event_id=<ID>"` / `"unlike:event_id=<ID>"`) |
+| 31 | イベントの共有・取り消し | sd07 | イベントの共有/取り消し時に記録(sd07-70、`operation_detail = "share:event_id=<ID>"` / `"unshare:event_id=<ID>"`) |
+| 32 | イベントお知らせの投稿 | sd08 | 主催者によるお知らせ投稿時に記録(sd08-80、`operation_detail = "announcement_id=<ID>,event_id=<ID>"`) |
+| 33 | イベント質問・返信の投稿 | sd08 | 質問または返信の投稿時に記録(sd08-99・120、`operation_detail = "question_id=<ID>,event_id=<ID>"` / `"question_id=<ID>,reply_to_id=<親ID>,event_id=<ID>"`) |
+| 34 | イベント質問・返信の削除 | sd08 | 本人または主催者による質問・返信の論理削除時に記録(sd08-135、`operation_detail = "question_id=<ID>,event_id=<ID>"`) |
 | 35 | 予定の追加 | sd12 | 個人予定を新規追加したときに記録(sd12-23、`operation_detail = "schedule_id=<ID>"`) |
 | 36 | 予定の編集 | sd12 | 個人予定を更新したときに記録(sd12-23、`operation_detail = "schedule_id=<ID>"`) |
 | 37 | 予定の削除 | sd11 | 個人予定を削除したときに記録(sd11-46、`operation_detail = "schedule_id=<ID>"`) |

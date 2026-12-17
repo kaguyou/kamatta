@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import jp.kamatta.app.data.HttpAccountApi
+import jp.kamatta.app.data.HttpEventApi
 import jp.kamatta.app.data.HttpPostApi
 import jp.kamatta.app.data.PostFilter
 import jp.kamatta.app.data.HttpFacilityApi
@@ -30,6 +31,12 @@ import jp.kamatta.app.ui.FilterPresenter
 import jp.kamatta.app.ui.FilterScreen
 import jp.kamatta.app.ui.CampusMapPresenter
 import jp.kamatta.app.ui.CampusMapScreen
+import jp.kamatta.app.ui.EventDetailPresenter
+import jp.kamatta.app.ui.EventDetailScreen
+import jp.kamatta.app.ui.EventEditorPresenter
+import jp.kamatta.app.ui.EventEditorScreen
+import jp.kamatta.app.ui.EventListPresenter
+import jp.kamatta.app.ui.EventListScreen
 import jp.kamatta.app.ui.FacilityPostPresenter
 import jp.kamatta.app.ui.FacilityPostScreen
 import jp.kamatta.app.ui.HomePlaceholderScreen
@@ -70,6 +77,12 @@ private sealed interface AppScreen {
     data class PostDetail(val postId: Long) : AppScreen
     data class Filter(val tab: TimelineTab, val initialFilter: PostFilter) : AppScreen
     data object Settings : AppScreen
+    /** sd08 イベント詳細。returnTab は戻る先のホームのタブ(イベント一覧かマップ)。 */
+    data class EventDetail(val eventId: Long, val returnTab: HomeTab) : AppScreen
+    /** sd09 イベント投稿・編集。eventId が null なら新規。 */
+    data class EventEditor(val eventId: Long?, val returnTab: HomeTab) : AppScreen
+    /** sd10 絞り込み(イベント一覧から: sd07-29〜30)。 */
+    data class EventFilter(val initialFilter: PostFilter) : AppScreen
     data class FacilityPost(
         val initialOutdoor: Boolean = false,
         val initialBuildingId: Long? = null,
@@ -109,6 +122,10 @@ fun App(
     val campusMapPresenter = remember(facilityApi, tokenStorage) {
         CampusMapPresenter(facilityApi, tokenStorage)
     }
+    val eventApi = remember(apiBaseUrl) { HttpEventApi(apiBaseUrl) }
+    // イベントタブの並び順・絞り込みを保つため App 直下に置く。ログイン・新規登録・ログアウトで reset() する。
+    val eventListPresenter = remember(eventApi, tokenStorage) { EventListPresenter(eventApi, tokenStorage) }
+    var eventListRefreshSignal by remember { mutableIntStateOf(0) }
     val calendarApi = remember(apiBaseUrl) { HttpCalendarApi(apiBaseUrl) }
     val calendarPresenter = remember(calendarApi, tokenStorage) {
         CalendarPresenter(calendarApi, tokenStorage)
@@ -154,6 +171,7 @@ fun App(
                             dmRefreshSignal++
                             campusMapPresenter.reset()
                             timelinePresenter.reset()
+                            eventListPresenter.reset()
                             searchPresenter.reset()
                             dmListPresenter.reset()
                             calendarPresenter.reset()
@@ -174,6 +192,7 @@ fun App(
                             dmRefreshSignal++
                             campusMapPresenter.reset()
                             timelinePresenter.reset()
+                            eventListPresenter.reset()
                             searchPresenter.reset()
                             dmListPresenter.reset()
                             calendarPresenter.reset()
@@ -202,6 +221,28 @@ fun App(
                                         initialFloorNumber = floorNumber,
                                     )
                                 },
+                                onSessionExpired = { screen = AppScreen.Login() },
+                                onOpenEventDetail = { id -> screen = AppScreen.EventDetail(id, HomeTab.MAP) },
+                                onEditEvent = { id -> screen = AppScreen.EventEditor(id, HomeTab.MAP) },
+                                // sd13 ref イベントの削除(sd40)。結果はマップに出し、予定を読み直す
+                                onDeleteEvent = { id ->
+                                    scope.launch {
+                                        val deleted = eventListPresenter.deleteEvent(id)
+                                        campusMapPresenter.showNotice(
+                                            if (deleted) "イベントを削除しました" else "イベントを削除できませんでした",
+                                        )
+                                        campusMapPresenter.refreshCurrentSchedules()
+                                    }
+                                },
+                            )
+                        },
+                        eventsTabContent = {
+                            EventListScreen(
+                                presenter = eventListPresenter,
+                                refreshSignal = eventListRefreshSignal,
+                                onOpenFilter = { filter -> screen = AppScreen.EventFilter(filter) },
+                                onOpenDetail = { id -> screen = AppScreen.EventDetail(id, HomeTab.EVENTS) },
+                                onOpenEditor = { id -> screen = AppScreen.EventEditor(id, HomeTab.EVENTS) },
                                 onSessionExpired = { screen = AppScreen.Login() },
                             )
                         },
@@ -309,11 +350,77 @@ fun App(
                         onLoggedOutOrDeleted = {
                             campusMapPresenter.reset()
                             timelinePresenter.reset()
+                            eventListPresenter.reset()
                             searchPresenter.reset()
                             dmListPresenter.reset()
                             calendarPresenter.reset()
                             screen = AppScreen.Login()
                         },
+                    )
+                }
+                is AppScreen.EventDetail -> {
+                    val presenter = remember(current.eventId) {
+                        EventDetailPresenter(current.eventId, eventApi, tokenStorage)
+                    }
+                    val backToHome = {
+                        eventListRefreshSignal++
+                        screen = AppScreen.Home(current.returnTab)
+                        if (current.returnTab == HomeTab.MAP) {
+                            scope.launch { campusMapPresenter.refreshCurrentSchedules() }
+                        }
+                    }
+                    EventDetailScreen(
+                        presenter = presenter,
+                        onBack = backToHome,
+                        onOpenEditor = { id -> screen = AppScreen.EventEditor(id, current.returnTab) },
+                        onDeleted = backToHome,
+                        onSessionExpired = { screen = AppScreen.Login() },
+                    )
+                }
+                is AppScreen.EventEditor -> {
+                    val presenter = remember(current) {
+                        EventEditorPresenter(
+                            eventId = current.eventId,
+                            eventApi = eventApi,
+                            facilityApi = facilityApi,
+                            postApi = postApi,
+                            tokenStorage = tokenStorage,
+                            mediaPicker = mediaPicker,
+                        )
+                    }
+                    // sd09-65: 前の画面へ戻る(編集は詳細へ、新規は一覧へ)
+                    val back = {
+                        screen = if (current.eventId != null) {
+                            AppScreen.EventDetail(current.eventId, current.returnTab)
+                        } else {
+                            AppScreen.Home(current.returnTab)
+                        }
+                    }
+                    EventEditorScreen(
+                        presenter = presenter,
+                        onBack = back,
+                        onSaved = {
+                            eventListRefreshSignal++
+                            if (current.returnTab == HomeTab.MAP) {
+                                scope.launch { campusMapPresenter.refreshCurrentSchedules() }
+                            }
+                            back()
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
+                    )
+                }
+                is AppScreen.EventFilter -> {
+                    val presenter = remember(current) {
+                        FilterPresenter(postApi, tokenStorage, null, current.initialFilter)
+                    }
+                    FilterScreen(
+                        presenter = presenter,
+                        onClose = { screen = AppScreen.Home(HomeTab.EVENTS) },
+                        onApply = { filter ->
+                            screen = AppScreen.Home(HomeTab.EVENTS)
+                            scope.launch { eventListPresenter.applyFilter(filter) }
+                        },
+                        onSessionExpired = { screen = AppScreen.Login() },
                     )
                 }
                 is AppScreen.FacilityPost -> {
