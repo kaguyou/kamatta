@@ -24,6 +24,10 @@ pub enum UserOperation {
     Logout = 5,
     /// 6: アカウント削除(sd23-105)
     DeleteAccount = 6,
+    /// 7: 混雑状況の選択(sd13-21)
+    SelectCongestion = 7,
+    /// 8: 施設利用予定の投稿(sd14-22)
+    CreateFacilityUsePlan = 8,
 }
 
 impl UserOperation {
@@ -40,6 +44,8 @@ impl UserOperation {
             4 => "アカウント復活",
             5 => "ログアウト",
             6 => "アカウント削除",
+            7 => "混雑状況の選択",
+            8 => "施設利用予定の投稿",
             _ => "その他",
         }
     }
@@ -90,6 +96,8 @@ mod tests {
         assert_eq!(UserOperation::RestoreAccount.code(), 4);
         assert_eq!(UserOperation::Logout.code(), 5);
         assert_eq!(UserOperation::DeleteAccount.code(), 6);
+        assert_eq!(UserOperation::SelectCongestion.code(), 7);
+        assert_eq!(UserOperation::CreateFacilityUsePlan.code(), 8);
 
         assert_eq!(UserOperation::label_for(1), "ログイン");
         assert_eq!(UserOperation::label_for(2), "自動ログイン");
@@ -97,6 +105,8 @@ mod tests {
         assert_eq!(UserOperation::label_for(4), "アカウント復活");
         assert_eq!(UserOperation::label_for(5), "ログアウト");
         assert_eq!(UserOperation::label_for(6), "アカウント削除");
+        assert_eq!(UserOperation::label_for(7), "混雑状況の選択");
+        assert_eq!(UserOperation::label_for(8), "施設利用予定の投稿");
         assert_eq!(UserOperation::label_for(99), "その他");
     }
 }

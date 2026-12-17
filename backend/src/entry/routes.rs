@@ -3,11 +3,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::app;
 use crate::app::admin_accounts::AdminAccountsDeps;
 use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_facilities::AdminFacilitiesDeps;
 use crate::app::admin_logs::AdminLogsDeps;
 use crate::app::admin_permission_requests::{
     AdminPermissionRequestsDeps, RequestScope, RequestStatusFilter,
@@ -15,6 +17,8 @@ use crate::app::admin_permission_requests::{
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::campus_map::CampusMapDeps;
+use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
 use crate::domain::admin::{AdminListItem, AdminLoginOutcome, AdminProfile};
@@ -24,6 +28,11 @@ use crate::domain::auth::{
 };
 use crate::domain::auto_login_token::{AdminId, Principal};
 use crate::domain::error::DomainError;
+use crate::domain::facility::{
+    AdminBuildingFacilityStatus, AdminDeleteFacilityPostOutcome, AdminOutdoorFacilityStatus,
+    Building, BuildingId, BuildingInfo, CongestionSummary, Facility, FacilityId, FacilityUsePlanId,
+    FacilityUsePlanItem, FloorScheduleResponse,
+};
 use crate::domain::health::Health;
 use crate::domain::permission_request::{
     ApproveOutcome, PermissionRequestId, PermissionRequestItem, PermissionRequestStatus,
@@ -74,6 +83,33 @@ pub fn app_router(state: AppState) -> Router {
             post(admin_approve_permission_request),
         )
         .route("/admin/profile", get(admin_get_profile).patch(admin_update_profile))
+        // --- 施設・学内マップ関連(sd13・sd14・sd37) ---
+        .route("/facilities/buildings", get(list_facility_buildings))
+        .route("/facilities/buildings/{building_id}", get(get_facility_building_info))
+        .route("/facilities/buildings/{building_id}/floors", get(list_facility_floors))
+        .route(
+            "/facilities/buildings/{building_id}/floors/{floor_number}/facilities",
+            get(list_floor_facilities),
+        )
+        .route("/facilities/outdoor", get(list_outdoor_facilities))
+        .route(
+            "/facilities/buildings/{building_id}/floors/{floor_number}/schedules",
+            get(get_floor_schedules),
+        )
+        .route("/facilities/outdoor/schedules", get(get_outdoor_schedules))
+        .route("/facilities/{facility_id}/congestion", put(select_facility_congestion))
+        .route("/facilities/use-plans", post(create_facility_use_plan))
+        .route("/admin/facilities/buildings", get(admin_list_facility_buildings))
+        .route(
+            "/admin/facilities/buildings/{building_id}/status",
+            get(admin_get_building_facility_status),
+        )
+        .route("/admin/facilities/outdoor/status", get(admin_get_outdoor_facility_status))
+        .route(
+            "/admin/facilities/{facility_id}/congestion/{user_id}",
+            delete(admin_delete_congestion_status),
+        )
+        .route("/admin/facilities/use-plans/{use_plan_id}", delete(admin_delete_facility_use_plan))
         .with_state(state)
 }
 
@@ -467,4 +503,204 @@ async fn admin_update_profile(
         app::admin_profile::update_profile_image(&deps, auth.admin_id(), body.image_url.as_deref())
             .await?;
     Ok(Json(profile))
+}
+
+// === 施設・学内マップ関連(sd13・sd14・sd37) =========================================
+
+#[derive(Serialize)]
+struct BuildingsResponse {
+    buildings: Vec<Building>,
+}
+
+#[derive(Serialize)]
+struct FloorsResponse {
+    floors: Vec<i32>,
+}
+
+#[derive(Serialize)]
+struct FacilitiesResponse {
+    facilities: Vec<Facility>,
+}
+
+/// sd13-2〜5・sd14-2〜5: 建物一覧・位置。
+async fn list_facility_buildings(
+    auth: Authenticated,
+    State(deps): State<CampusMapDeps>,
+) -> ApiResult<Json<BuildingsResponse>> {
+    let _ = require_user(auth)?;
+    let buildings = app::campus_map::list_buildings(&deps).await?;
+    Ok(Json(BuildingsResponse { buildings }))
+}
+
+/// sd13-8〜14: 建物の情報(階一覧・共有施設・混雑状況)。
+async fn get_facility_building_info(
+    auth: Authenticated,
+    State(deps): State<CampusMapDeps>,
+    Path(building_id): Path<i64>,
+) -> ApiResult<Json<BuildingInfo>> {
+    let user_id = require_user(auth)?;
+    let info = app::campus_map::get_building_info(&deps, user_id, BuildingId(building_id)).await?;
+    Ok(Json(info))
+}
+
+/// sd14-11〜14: 建物の階一覧。
+async fn list_facility_floors(
+    auth: Authenticated,
+    State(deps): State<FacilityPostsDeps>,
+    Path(building_id): Path<i64>,
+) -> ApiResult<Json<FloorsResponse>> {
+    let _ = require_user(auth)?;
+    let floors = app::facility_posts::list_floors(&deps, BuildingId(building_id)).await?;
+    Ok(Json(FloorsResponse { floors }))
+}
+
+/// C14(sd14): 階の部屋施設一覧(`facility_kind = 1`)。
+async fn list_floor_facilities(
+    auth: Authenticated,
+    State(deps): State<FacilityPostsDeps>,
+    Path((building_id, floor_number)): Path<(i64, i32)>,
+) -> ApiResult<Json<FacilitiesResponse>> {
+    let _ = require_user(auth)?;
+    let facilities =
+        app::facility_posts::list_floor_facilities(&deps, BuildingId(building_id), floor_number)
+            .await?;
+    Ok(Json(FacilitiesResponse { facilities }))
+}
+
+/// C14(sd14): 屋外の施設一覧。
+async fn list_outdoor_facilities(
+    auth: Authenticated,
+    State(deps): State<FacilityPostsDeps>,
+) -> ApiResult<Json<FacilitiesResponse>> {
+    let _ = require_user(auth)?;
+    let facilities = app::facility_posts::list_outdoor_facilities(&deps).await?;
+    Ok(Json(FacilitiesResponse { facilities }))
+}
+
+/// sd13-29〜35: その階のイベント・施設利用予定一覧。
+async fn get_floor_schedules(
+    auth: Authenticated,
+    State(deps): State<CampusMapDeps>,
+    Path((building_id, floor_number)): Path<(i64, i32)>,
+) -> ApiResult<Json<FloorScheduleResponse>> {
+    let user_id = require_user(auth)?;
+    let schedules =
+        app::campus_map::get_floor_schedules(&deps, user_id, BuildingId(building_id), floor_number)
+            .await?;
+    Ok(Json(schedules))
+}
+
+/// C13(sd13・施設.md): 屋外のイベント・施設利用予定一覧。
+async fn get_outdoor_schedules(
+    auth: Authenticated,
+    State(deps): State<CampusMapDeps>,
+) -> ApiResult<Json<FloorScheduleResponse>> {
+    let user_id = require_user(auth)?;
+    let schedules = app::campus_map::get_outdoor_schedules(&deps, user_id).await?;
+    Ok(Json(schedules))
+}
+
+#[derive(Deserialize)]
+struct SelectCongestionRequest {
+    level: i32,
+}
+
+/// sd13-17〜26: 共有施設の混雑状況を選択・上書きする。
+async fn select_facility_congestion(
+    auth: Authenticated,
+    State(deps): State<CampusMapDeps>,
+    Path(facility_id): Path<i64>,
+    Json(body): Json<SelectCongestionRequest>,
+) -> ApiResult<Json<CongestionSummary>> {
+    let user_id = require_user(auth)?;
+    let summary =
+        app::campus_map::select_congestion(&deps, user_id, FacilityId(facility_id), body.level)
+            .await?;
+    Ok(Json(summary))
+}
+
+#[derive(Deserialize)]
+struct CreateFacilityUsePlanRequest {
+    facility_id: i64,
+    starts_at: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
+    comment: String,
+}
+
+/// sd14-18〜24: 施設利用予定を登録する。
+async fn create_facility_use_plan(
+    auth: Authenticated,
+    State(deps): State<FacilityPostsDeps>,
+    Json(body): Json<CreateFacilityUsePlanRequest>,
+) -> ApiResult<(StatusCode, Json<FacilityUsePlanItem>)> {
+    let user_id = require_user(auth)?;
+    let created = app::facility_posts::create_use_plan(
+        &deps,
+        user_id,
+        FacilityId(body.facility_id),
+        body.starts_at,
+        body.ends_at,
+        &body.comment,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// sd37-2〜5: 建物一覧・位置(管理者)。
+async fn admin_list_facility_buildings(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminFacilitiesDeps>,
+) -> ApiResult<Json<BuildingsResponse>> {
+    let buildings = app::admin_facilities::list_buildings(&deps).await?;
+    Ok(Json(BuildingsResponse { buildings }))
+}
+
+/// sd37-8〜18: 建物の施設状況(管理者)。
+async fn admin_get_building_facility_status(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminFacilitiesDeps>,
+    Path(building_id): Path<i64>,
+) -> ApiResult<Json<AdminBuildingFacilityStatus>> {
+    let status = app::admin_facilities::get_building_status(&deps, BuildingId(building_id)).await?;
+    Ok(Json(status))
+}
+
+/// C40(sd37・施設.md): 屋外の施設状況(管理者)。
+async fn admin_get_outdoor_facility_status(
+    _auth: AuthenticatedAdmin,
+    State(deps): State<AdminFacilitiesDeps>,
+) -> ApiResult<Json<AdminOutdoorFacilityStatus>> {
+    let status = app::admin_facilities::get_outdoor_status(&deps).await?;
+    Ok(Json(status))
+}
+
+/// sd37-22〜38(混雑状況の削除): 混雑度状況の論理削除 + 管理者操作ログ(種別 13)。
+async fn admin_delete_congestion_status(
+    auth: AuthenticatedAdmin,
+    State(deps): State<AdminFacilitiesDeps>,
+    Path((facility_id, user_id)): Path<(i64, i64)>,
+) -> ApiResult<Json<AdminDeleteFacilityPostOutcome>> {
+    let outcome = app::admin_facilities::delete_congestion_status(
+        &deps,
+        auth.admin_id(),
+        FacilityId(facility_id),
+        UserId(user_id),
+    )
+    .await?;
+    Ok(Json(outcome))
+}
+
+/// sd37-22〜38(施設利用予定の削除): 施設利用予定の論理削除 + 管理者操作ログ(種別 12)。
+async fn admin_delete_facility_use_plan(
+    auth: AuthenticatedAdmin,
+    State(deps): State<AdminFacilitiesDeps>,
+    Path(use_plan_id): Path<i64>,
+) -> ApiResult<Json<AdminDeleteFacilityPostOutcome>> {
+    let outcome = app::admin_facilities::delete_use_plan(
+        &deps,
+        auth.admin_id(),
+        FacilityUsePlanId(use_plan_id),
+    )
+    .await?;
+    Ok(Json(outcome))
 }

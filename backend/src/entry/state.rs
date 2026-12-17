@@ -4,11 +4,14 @@ use axum::extract::FromRef;
 
 use crate::app::admin_accounts::AdminAccountsDeps;
 use crate::app::admin_auth::AdminAuthDeps;
+use crate::app::admin_facilities::AdminFacilitiesDeps;
 use crate::app::admin_logs::AdminLogsDeps;
 use crate::app::admin_permission_requests::AdminPermissionRequestsDeps;
 use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
+use crate::app::campus_map::CampusMapDeps;
+use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::register::RegisterDeps;
 use crate::app::settings::SettingsDeps;
 
@@ -32,6 +35,12 @@ pub struct AppState {
     pub admin_permission_requests: AdminPermissionRequestsDeps,
     /// 管理者プロフィール・編集・ログアウト(sd34・sd35)
     pub admin_profile: AdminProfileDeps,
+    /// 学内マップ(sd13)
+    pub campus_map: CampusMapDeps,
+    /// 施設の投稿(sd14)
+    pub facility_posts: FacilityPostsDeps,
+    /// 学内マップ(施設状況)(sd37)
+    pub admin_facilities: AdminFacilitiesDeps,
 }
 
 impl FromRef<AppState> for AuthDeps {
@@ -85,5 +94,23 @@ impl FromRef<AppState> for AdminPermissionRequestsDeps {
 impl FromRef<AppState> for AdminProfileDeps {
     fn from_ref(state: &AppState) -> Self {
         state.admin_profile.clone()
+    }
+}
+
+impl FromRef<AppState> for CampusMapDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.campus_map.clone()
+    }
+}
+
+impl FromRef<AppState> for FacilityPostsDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.facility_posts.clone()
+    }
+}
+
+impl FromRef<AppState> for AdminFacilitiesDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.admin_facilities.clone()
     }
 }

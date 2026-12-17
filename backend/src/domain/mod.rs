@@ -7,6 +7,7 @@ pub mod auto_login_token;
 pub mod clock;
 pub mod department;
 pub mod error;
+pub mod facility;
 pub mod google_account;
 pub mod health;
 pub mod notification_setting;
