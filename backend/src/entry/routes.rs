@@ -20,9 +20,11 @@ use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::campus_map::CampusMapDeps;
+use crate::app::dm::{DmDeps, SendDmCommand};
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::{CreatePostCommand, PostsDeps, SaveDraftCommand};
 use crate::app::register::RegisterDeps;
+use crate::app::search::{SearchCommand, SearchDeps};
 use crate::app::settings::SettingsDeps;
 use crate::domain::admin::{AdminListItem, AdminLoginOutcome, AdminProfile};
 use crate::domain::admin_operation_log::AdminOperationLogEntry;
@@ -31,6 +33,10 @@ use crate::domain::auth::{
 };
 use crate::domain::auto_login_token::{AdminId, Principal};
 use crate::domain::department::{DepartmentId, DepartmentOptions};
+use crate::domain::dm::{
+    DirectMessageRoomId, DmMessageItem, DmMessagesOutcome, DmRoomListOutcome, NewDmMedia,
+    OpenDmRoomOutcome,
+};
 use crate::domain::error::DomainError;
 use crate::domain::facility::{
     AdminBuildingFacilityStatus, AdminDeleteFacilityPostOutcome, AdminOutdoorFacilityStatus,
@@ -47,6 +53,7 @@ use crate::domain::post::{
     PollVoteOutcome, PostCountOutcome, PostDetailOutcome, PostFilter, PostId, PostItem,
     PostVisibility, ShareToggleOutcome, TimelineOutcome, TimelineTab,
 };
+use crate::domain::search::{SearchDiscoverOutcome, SearchOutcome, SearchTab};
 use crate::domain::settings::{
     DeleteAccountOutcome, LogoutOutcome, NotificationKindUpdated, NotifyOnUpdated, UserSettings,
 };
@@ -138,6 +145,12 @@ pub fn app_router(state: AppState) -> Router {
             delete(admin_delete_congestion_status),
         )
         .route("/admin/facilities/use-plans/{use_plan_id}", delete(admin_delete_facility_use_plan))
+        // --- 検索・DM 関連(sd15・sd17・sd18) ---
+        .route("/search/discover", get(search_discover))
+        .route("/search", get(search_execute))
+        .route("/dm/rooms", get(dm_list_rooms).post(dm_open_room))
+        .route("/dm/rooms/{room_id}/messages", get(dm_list_messages).post(dm_send_message))
+        .route("/dm/media/upload-urls", post(dm_issue_upload_urls))
         .with_state(state)
 }
 
@@ -1060,4 +1073,218 @@ async fn admin_delete_facility_use_plan(
     )
     .await?;
     Ok(Json(outcome))
+}
+
+// --- 検索・DM 関連(sd15・sd17・sd18) -----------------------------------------
+
+/// 検索・DM と認証だけで組み立てるルータ(sd15・sd17・sd18 の統合テスト用)。
+pub fn search_dm_router(
+    auth: AuthDeps,
+    search: SearchDeps,
+    dm: DmDeps,
+    dev_media_storage: DevMediaStorage,
+) -> Router {
+    #[derive(Clone)]
+    struct SearchDmTestState {
+        auth: AuthDeps,
+        search: SearchDeps,
+        dm: DmDeps,
+        dev_media_storage: DevMediaStorage,
+    }
+    impl axum::extract::FromRef<SearchDmTestState> for AuthDeps {
+        fn from_ref(s: &SearchDmTestState) -> Self {
+            s.auth.clone()
+        }
+    }
+    impl axum::extract::FromRef<SearchDmTestState> for SearchDeps {
+        fn from_ref(s: &SearchDmTestState) -> Self {
+            s.search.clone()
+        }
+    }
+    impl axum::extract::FromRef<SearchDmTestState> for DmDeps {
+        fn from_ref(s: &SearchDmTestState) -> Self {
+            s.dm.clone()
+        }
+    }
+    impl axum::extract::FromRef<SearchDmTestState> for DevMediaStorage {
+        fn from_ref(s: &SearchDmTestState) -> Self {
+            s.dev_media_storage.clone()
+        }
+    }
+    Router::new()
+        .route("/search/discover", get(search_discover))
+        .route("/search", get(search_execute))
+        .route("/dm/rooms", get(dm_list_rooms).post(dm_open_room))
+        .route("/dm/rooms/{room_id}/messages", get(dm_list_messages).post(dm_send_message))
+        .route("/dm/media/upload-urls", post(dm_issue_upload_urls))
+        .route(
+            "/dev/media/upload/{token}",
+            put(dev_media_upload).layer(DefaultBodyLimit::max(MAX_VIDEO_BYTES as usize + 1024)),
+        )
+        .route("/dev/media/files/{token}", get(dev_media_download))
+        .with_state(SearchDmTestState { auth, search, dm, dev_media_storage })
+}
+
+/// sd15-2〜15: 検索前の情報(最近の検索・話題・次の予定)を取得する。
+async fn search_discover(
+    auth: Authenticated,
+    State(deps): State<SearchDeps>,
+) -> ApiResult<Json<SearchDiscoverOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::search::get_discover(&deps, user_id).await?))
+}
+
+#[derive(Deserialize)]
+struct SearchQueryParams {
+    q: String,
+    tab: Option<String>,
+    college: Option<String>,
+    department_id: Option<i64>,
+    grade: Option<i32>,
+    record_history: Option<bool>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// sd15-16〜40: キーワード検索(投稿・施設・ユーザー・イベント)と検索履歴の登録。
+async fn search_execute(
+    auth: Authenticated,
+    State(deps): State<SearchDeps>,
+    Query(query): Query<SearchQueryParams>,
+) -> ApiResult<Json<SearchOutcome>> {
+    let user_id = require_user(auth)?;
+    let tab = SearchTab::parse(query.tab.as_deref())?;
+    let filter =
+        PostFilter::normalized(query.college.as_deref(), query.department_id, query.grade)?;
+    let out = app::search::search(
+        &deps,
+        user_id,
+        SearchCommand {
+            query: query.q,
+            tab,
+            filter,
+            record_history: query.record_history.unwrap_or(true),
+            limit: query.limit,
+            offset: query.offset,
+        },
+    )
+    .await?;
+    Ok(Json(out))
+}
+
+/// sd17-2〜9: DM ルーム一覧と未読件数を取得する。
+async fn dm_list_rooms(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+) -> ApiResult<Json<DmRoomListOutcome>> {
+    let user_id = require_user(auth)?;
+    Ok(Json(app::dm::list_rooms(&deps, user_id).await?))
+}
+
+#[derive(Deserialize)]
+struct OpenDmRoomRequest {
+    partner_user_id: i64,
+}
+
+/// sd18-1〜5: 相手ユーザーとの DM ルームを開く(初めての相手なら作成する)。
+async fn dm_open_room(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+    Json(body): Json<OpenDmRoomRequest>,
+) -> ApiResult<(StatusCode, Json<OpenDmRoomOutcome>)> {
+    let user_id = require_user(auth)?;
+    if body.partner_user_id <= 0 {
+        return Err(DomainError::Invalid("partner_user_id は 1 以上にする".into()).into());
+    }
+    let out = app::dm::open_room(&deps, user_id, UserId(body.partner_user_id)).await?;
+    let status = if out.created { StatusCode::CREATED } else { StatusCode::OK };
+    Ok((status, Json(out)))
+}
+
+#[derive(Deserialize)]
+struct DmMessagesQuery {
+    after_id: Option<i64>,
+    limit: Option<i64>,
+}
+
+/// sd18-2・6〜12: DM トークのメッセージ一覧を取得し、相手の未読メッセージを既読にする。
+async fn dm_list_messages(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+    Path(room_id): Path<i64>,
+    Query(query): Query<DmMessagesQuery>,
+) -> ApiResult<Json<DmMessagesOutcome>> {
+    let user_id = require_user(auth)?;
+    if room_id <= 0 {
+        return Err(DomainError::NotFound.into());
+    }
+    let out = app::dm::list_messages(
+        &deps,
+        user_id,
+        DirectMessageRoomId(room_id),
+        query.after_id,
+        query.limit,
+    )
+    .await?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct DmUploadUrlsRequest {
+    file_kind: MediaKind,
+    files: Vec<UploadFileSpec>,
+}
+
+#[derive(Serialize)]
+struct DmUploadUrlsResponse {
+    uploads: Vec<IssuedUploadUrl>,
+}
+
+/// sd18-16〜18: DM 添付の写真・動画の一時アップロード URL を発行する。
+async fn dm_issue_upload_urls(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+    Json(body): Json<DmUploadUrlsRequest>,
+) -> ApiResult<Json<DmUploadUrlsResponse>> {
+    let user_id = require_user(auth)?;
+    let uploads = app::dm::issue_upload_urls(&deps, user_id, body.file_kind, &body.files).await?;
+    Ok(Json(DmUploadUrlsResponse { uploads }))
+}
+
+#[derive(Deserialize)]
+struct DmMediaInput {
+    file_kind: MediaKind,
+    storage_paths: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct SendDmRequest {
+    body: Option<String>,
+    media: Option<DmMediaInput>,
+}
+
+/// sd18-20〜31: DM を送信する。
+async fn dm_send_message(
+    auth: Authenticated,
+    State(deps): State<DmDeps>,
+    Path(room_id): Path<i64>,
+    Json(body): Json<SendDmRequest>,
+) -> ApiResult<(StatusCode, Json<DmMessageItem>)> {
+    let user_id = require_user(auth)?;
+    if room_id <= 0 {
+        return Err(DomainError::NotFound.into());
+    }
+    let sent = app::dm::send_message(
+        &deps,
+        user_id,
+        DirectMessageRoomId(room_id),
+        SendDmCommand {
+            body: body.body,
+            media: body
+                .media
+                .map(|m| NewDmMedia { file_kind: m.file_kind, storage_paths: m.storage_paths }),
+        },
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(sent)))
 }

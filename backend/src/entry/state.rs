@@ -13,9 +13,11 @@ use crate::app::admin_profile::AdminProfileDeps;
 use crate::app::admin_suspended_users::AdminSuspendedUsersDeps;
 use crate::app::auth::AuthDeps;
 use crate::app::campus_map::CampusMapDeps;
+use crate::app::dm::DmDeps;
 use crate::app::facility_posts::FacilityPostsDeps;
 use crate::app::posts::PostsDeps;
 use crate::app::register::RegisterDeps;
+use crate::app::search::SearchDeps;
 use crate::app::settings::SettingsDeps;
 use crate::infra::local_storage::LocalDiskMediaStorage;
 
@@ -53,6 +55,10 @@ pub struct AppState {
     pub facility_posts: FacilityPostsDeps,
     /// 学内マップ(施設状況)(sd37)
     pub admin_facilities: AdminFacilitiesDeps,
+    /// 検索(sd15)
+    pub search: SearchDeps,
+    /// ダイレクトメッセージ(sd17・sd18)
+    pub dm: DmDeps,
 }
 
 impl FromRef<AppState> for AuthDeps {
@@ -136,5 +142,17 @@ impl FromRef<AppState> for FacilityPostsDeps {
 impl FromRef<AppState> for AdminFacilitiesDeps {
     fn from_ref(state: &AppState) -> Self {
         state.admin_facilities.clone()
+    }
+}
+
+impl FromRef<AppState> for SearchDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.search.clone()
+    }
+}
+
+impl FromRef<AppState> for DmDeps {
+    fn from_ref(state: &AppState) -> Self {
+        state.dm.clone()
     }
 }

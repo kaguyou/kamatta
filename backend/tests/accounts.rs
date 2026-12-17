@@ -734,7 +734,7 @@ impl TestEnv {
         };
         let posts = common::noop_posts_deps(
             Arc::new(InMemoryDepartments),
-            token_gen,
+            token_gen.clone(),
             self.logs.clone(),
             noop_admin.clone(),
             self.clock.clone(),
@@ -775,6 +775,8 @@ impl TestEnv {
             campus_map,
             facility_posts,
             admin_facilities,
+            search: common::noop_search_deps(self.clock.clone()),
+            dm: common::noop_dm_deps(token_gen, self.logs.clone(), self.clock.clone()),
         })
     }
 }
