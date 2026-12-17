@@ -87,6 +87,8 @@ class SearchPresenter(
 
     /** 検索結果から検索前の画面へ戻る。 */
     suspend fun backToDiscover() {
+        // 待っている検索の応答が後から届いても、結果の画面に戻さない
+        searchSeq++
         _state.update {
             it.copy(
                 activeKeyword = null,

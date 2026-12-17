@@ -3096,6 +3096,13 @@ async fn pg_dm_ルーム作成とメンバー外404と既読未読と添付送�
     assert_eq!(st, StatusCode::OK);
     assert_eq!(same["room_id"], room_id);
 
+    // 2b. まだメッセージが無い部屋は、どちらの DM 一覧にも出ない(product-specs/投稿とDM.md)
+    for tok in [tok1.clone(), tok2.clone()] {
+        let (st, list) = call(Method::GET, "/dm/rooms".into(), tok, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(list["rooms"].as_array().expect("rooms").len(), 0, "{list}");
+    }
+
     // 3. 部外者 u3 は 404
     let (st, _) =
         call(Method::GET, format!("/dm/rooms/{room_id}/messages"), tok3.clone(), None).await;
@@ -3211,7 +3218,9 @@ async fn pg_dm_ルーム作成とメンバー外404と既読未読と添付送�
     let (st, hist) =
         call(Method::GET, format!("/dm/rooms/{room_id}/messages"), tok1.clone(), None).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(hist["partner"]["is_suspended"], true);
+    // 停止中であることは見せず、送信できない相手であることだけを返す(product-specs/投稿とDM.md)
+    assert_eq!(hist["partner"]["can_send"], false);
+    assert!(hist["partner"].get("is_suspended").is_none());
 
     let (st, _) = call(
         Method::POST,

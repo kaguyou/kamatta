@@ -43,6 +43,10 @@ import jp.kamatta.app.platform.MediaPickResult
 import jp.kamatta.app.platform.MediaPicker
 import jp.kamatta.app.platform.PickedMedia
 import jp.kamatta.app.platform.TokenStorage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -86,6 +90,8 @@ private class FakeSearchApi : SearchApi {
         )
     }
     val recordedCalls = mutableListOf<Triple<String, SearchTab, Boolean>>()
+    /** 置くと、検索の応答をこれが完了するまで止める(応答待ちの間の操作を試すため)。 */
+    var searchGate: CompletableDeferred<Unit>? = null
     var searchResult: (String, SearchTab) -> SearchResponse = { q, tab ->
         SearchResponse(
             keyword = q,
@@ -117,6 +123,7 @@ private class FakeSearchApi : SearchApi {
         offset: Int,
     ): SearchResponse {
         recordedCalls.add(Triple(query, tab, recordHistory))
+        searchGate?.await()
         return searchResult(query, tab)
     }
 }
@@ -172,8 +179,8 @@ private class FakeDmApi : DmApi {
     )
     var uploadedCount = 0
     var fail401 = false
-    /** 送信とポーリングの行き違いを再現するため、after_id を無視して全件返す。 */
-    var ignoreAfterId = false
+    /** 受け取った after_id(本物と同じく、それより大きい ID だけを返す)。 */
+    val afterIds = mutableListOf<Long?>()
 
     override suspend fun listRooms(token: String): DmRoomListResponse {
         if (fail401) throw ApiException(401, "未認証")
@@ -192,11 +199,8 @@ private class FakeDmApi : DmApi {
         limit: Int,
     ): DmMessagesResponse {
         if (fail401) throw ApiException(401, "未認証")
-        val filtered = if (afterId == null || ignoreAfterId) {
-            messages.toList()
-        } else {
-            messages.filter { it.messageId > afterId }
-        }
+        afterIds.add(afterId)
+        val filtered = if (afterId == null) messages.toList() else messages.filter { it.messageId > afterId }
         return DmMessagesResponse(roomId = roomId, partner = partner, messages = filtered)
     }
 
@@ -272,6 +276,27 @@ class SearchDmPresentersTest {
         presenter.reset()
         assertNull(presenter.state.value.activeKeyword)
         assertTrue(presenter.state.value.recentKeywords.isEmpty())
+    }
+
+    @Test
+    fun sd15_検索の応答待ちに検索前の画面へ戻ったら届いた応答で結果画面に戻らない() = runTest {
+        val api = FakeSearchApi()
+        val presenter = SearchPresenter(api, StubPostApi(), SearchDmTokenStorage())
+        val gate = CompletableDeferred<Unit>()
+        api.searchGate = gate
+
+        val pending = launch { presenter.submitSearch("図書館") }
+        runCurrent()
+        assertTrue(presenter.state.value.isLoading)
+
+        api.searchGate = null
+        presenter.backToDiscover()
+        gate.complete(Unit)
+        pending.join()
+        advanceUntilIdle()
+
+        assertNull(presenter.state.value.activeKeyword)
+        assertTrue(presenter.state.value.posts.isEmpty())
     }
 
     @Test
@@ -353,7 +378,7 @@ class SearchDmPresentersTest {
     }
 
     @Test
-    fun sd18_送信とポーリングが行き違ってもメッセージはid順に重複なく並ぶ() = runTest {
+    fun sd18_相手の新着の後に自分が送信してもポーリングで相手の新着を取りこぼさない() = runTest {
         val api = FakeDmApi()
         val presenter = DmChatPresenter(
             initialRoomId = 1,
@@ -364,22 +389,29 @@ class SearchDmPresentersTest {
         )
         presenter.loadInitial()
 
-        // 相手のメッセージ 2 が届いた直後に自分が送信し(3)、古い after_id のポーリング応答が後から届く
-        val partnerMessage = DmMessageItem(
-            messageId = 2,
-            roomId = 1,
-            senderId = 2,
-            isMine = false,
-            body = "いま図書館です",
-            sentAt = "2026-12-17T04:05:00Z",
-            isRead = true,
+        // 相手が 2 を送り、次のポーリングより先に自分が 3 を送る
+        api.messages.add(
+            DmMessageItem(
+                messageId = 2,
+                roomId = 1,
+                senderId = 2,
+                isMine = false,
+                body = "いま図書館です",
+                sentAt = "2026-12-17T04:05:00Z",
+                isRead = true,
+            ),
         )
         presenter.updateMessageInput("了解です")
-        api.messages.add(partnerMessage)
         assertTrue(presenter.sendMessage())
-        api.ignoreAfterId = true
         presenter.pollNewMessages()
 
+        // 送信の応答ではカーソルを進めないので、ポーリングは after_id=1 で 2 と 3 を受け取る
+        assertEquals(1L, api.afterIds.last())
+        assertEquals(listOf(1L, 2L, 3L), presenter.state.value.messages.map { it.messageId })
+
+        // 次のポーリングは 3 より後だけを聞く
+        presenter.pollNewMessages()
+        assertEquals(3L, api.afterIds.last())
         assertEquals(listOf(1L, 2L, 3L), presenter.state.value.messages.map { it.messageId })
     }
 }

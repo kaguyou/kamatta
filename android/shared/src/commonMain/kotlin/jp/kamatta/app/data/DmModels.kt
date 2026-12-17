@@ -15,17 +15,16 @@ data class DmPartner(
     @SerialName("user_type") val userType: String,
     @SerialName("icon_url") val iconUrl: String? = null,
     @SerialName("is_deleted") val isDeleted: Boolean = false,
-    @SerialName("is_suspended") val isSuspended: Boolean = false,
+    // 停止中かどうかは backend が返さない(管理者の処分は他の利用者に見せない: product-specs/投稿とDM.md)
+    @SerialName("can_send") val canSend: Boolean = true,
 ) {
     val isStaff: Boolean
         get() = userType == "staff"
 
-    val isActive: Boolean
-        get() = !isDeleted && !isSuspended
-
+    /** 名前の横に出す印。退会済みはそう出し、それ以外で送れない相手は「送信できない相手」とだけ出す。 */
     fun inactiveStatusLabel(): String? = when {
         isDeleted -> "退会済み"
-        isSuspended -> "利用停止中"
+        !canSend -> "送信できない相手"
         else -> null
     }
 }

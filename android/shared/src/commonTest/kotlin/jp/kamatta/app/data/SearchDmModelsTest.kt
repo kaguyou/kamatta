@@ -107,7 +107,7 @@ class SearchDmModelsTest {
                     "display_name": "山田 花子",
                     "user_type": "student",
                     "is_deleted": false,
-                    "is_suspended": false
+                    "can_send": true
                   },
                   "last_message_body": null,
                   "last_message_media_kind": "photo",
@@ -122,7 +122,8 @@ class SearchDmModelsTest {
         val rooms = json.decodeFromString<DmRoomListResponse>(roomsRaw)
         assertTrue(rooms.hasUnreadDm)
         assertEquals("写真を送信しました", rooms.rooms.first().previewText())
-        assertTrue(rooms.rooms.first().partner.isActive)
+        assertTrue(rooms.rooms.first().partner.canSend)
+        assertEquals(null, rooms.rooms.first().partner.inactiveStatusLabel())
 
         val msgsRaw = """
             {
@@ -132,7 +133,7 @@ class SearchDmModelsTest {
                 "display_name": "山田 花子",
                 "user_type": "student",
                 "is_deleted": true,
-                "is_suspended": false
+                "can_send": false
               },
               "messages": [
                 {
@@ -151,9 +152,18 @@ class SearchDmModelsTest {
             }
         """.trimIndent()
         val msgs = json.decodeFromString<DmMessagesResponse>(msgsRaw)
-        assertFalse(msgs.partner.isActive)
+        assertFalse(msgs.partner.canSend)
         assertEquals("退会済み", msgs.partner.inactiveStatusLabel())
         assertEquals(1, msgs.messages.first().media.size)
         assertTrue(msgs.messages.first().isMine)
+    }
+
+    @Test
+    fun 送れない相手は停止中とは出さず送信できない相手とだけ出す() {
+        val raw = """
+            {"user_id": 4, "display_name": "佐藤", "user_type": "student", "is_deleted": false, "can_send": false}
+        """.trimIndent()
+        val partner = json.decodeFromString<DmPartner>(raw)
+        assertEquals("送信できない相手", partner.inactiveStatusLabel())
     }
 }

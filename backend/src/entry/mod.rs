@@ -351,14 +351,8 @@ pub fn build_app_state_with_storage(
         media_storage: media_storage.clone(),
         clock: clock.clone(),
     };
-    let dm = DmDeps {
-        rooms: pg_dm.clone(),
-        messages: pg_dm,
-        media_storage,
-        token_generator,
-        user_operation_logs,
-        clock,
-    };
+    let dm =
+        DmDeps { rooms: pg_dm.clone(), messages: pg_dm, media_storage, token_generator, clock };
 
     AppState {
         auth,

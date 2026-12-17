@@ -21,6 +21,7 @@ use kamatta_backend::domain::department::DepartmentId;
 use kamatta_backend::domain::dm::{
     DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo, DmPartner,
     DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMedia, StoredDmMessage,
+    dm_send_log_detail,
 };
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::facility::{BuildingId, CongestionSummary, FacilityId};
@@ -108,7 +109,7 @@ impl UserRepo for MemRepos {
     async fn find_state(&self, user_id: UserId) -> DomainResult<Option<UserAccountState>> {
         let s = self.0.lock().expect("lock");
         Ok(s.partners.get(&user_id).map(|p| {
-            if p.is_suspended {
+            if !p.can_send && !p.is_deleted {
                 UserAccountState::Suspended
             } else if p.is_deleted {
                 UserAccountState::Deleted
@@ -393,7 +394,9 @@ impl DirectMessageRoomRepo for MemRepos {
                 s.messages.iter().filter(|m| m.room_id == room.room_id).cloned().collect();
             let unread =
                 msgs.iter().filter(|m| m.sender_id != user_id && !m.is_read).count() as i64;
-            let last = msgs.last();
+            // 本物と同じく、メッセージが 1 件も無い部屋は出さない
+            let Some(last) = msgs.last() else { continue };
+            let last = Some(last);
             out.push(DmRoomSummary {
                 room_id: room.room_id,
                 partner,
@@ -534,6 +537,12 @@ impl DirectMessageRepo for MemRepos {
         if let Some(r) = s.rooms.iter_mut().find(|r| r.room_id == room_id) {
             r.last_message_at = Some(sent_at);
         }
+        // 本物は送信と同じトランザクションで操作ログ 45 を書く(ADR-0086)
+        s.user_logs.push((
+            sender_id,
+            UserOperation::SendDirectMessage,
+            Some(dm_send_log_detail(room_id, next_id)),
+        ));
         Ok(msg)
     }
 }
@@ -589,7 +598,7 @@ fn setup_router() -> (Router, Arc<Mutex<Store>>, String, String, String, String)
                 user_type: UserType::Student,
                 icon_url: None,
                 is_deleted: del,
-                is_suspended: susp,
+                can_send: !del && !susp,
             },
         );
     }
@@ -740,7 +749,6 @@ fn setup_router() -> (Router, Arc<Mutex<Store>>, String, String, String, String)
         messages: repos.clone(),
         media_storage,
         token_generator: token_gen,
-        user_operation_logs: repos,
         clock,
     };
 

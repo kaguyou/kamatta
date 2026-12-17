@@ -776,7 +776,7 @@ impl TestEnv {
             facility_posts,
             admin_facilities,
             search: common::noop_search_deps(self.clock.clone()),
-            dm: common::noop_dm_deps(token_gen, self.logs.clone(), self.clock.clone()),
+            dm: common::noop_dm_deps(token_gen, self.clock.clone()),
         })
     }
 }

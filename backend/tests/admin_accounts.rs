@@ -968,12 +968,12 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             repos.clone(),
             token_generator.clone(),
             repos.clone(),
-            repos.clone(),
+            repos,
             clock.clone(),
         ),
         dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
         search: common::noop_search_deps(clock.clone()),
-        dm: common::noop_dm_deps(token_generator, repos, clock),
+        dm: common::noop_dm_deps(token_generator, clock),
     };
     (app_router(state), store, user_token)
 }

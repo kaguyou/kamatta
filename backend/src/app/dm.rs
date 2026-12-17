@@ -3,7 +3,7 @@
 //! - `open_room`: sd18-1〜5(相手ユーザーとのルームを開く/初めての相手なら作成)
 //! - `list_messages`: sd18-2・6〜12(メッセージ取得・相手の未読を既読化・差分ポーリング: ADR-0092)
 //! - `issue_upload_urls`: sd18-16〜18(写真・動画の一時アップロード URL 発行: ADR-0069)
-//! - `send_message`: sd18-20〜31(本文・添付 `stat` 検証・トランザクション登録: ADR-0086・操作ログ 45)
+//! - `send_message`: sd18-20〜31(本文・添付 `stat` 検証・操作ログ 45 も含めたトランザクション登録: ADR-0086)
 use std::sync::Arc;
 
 use crate::domain::auto_login_token::TokenGenerator;
@@ -20,7 +20,6 @@ use crate::domain::media::{
     validate_stored_object, validate_upload_request,
 };
 use crate::domain::user::UserId;
-use crate::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
 
 /// DM(sd17・sd18)の依存まとめ(ADR-0085)。
 #[derive(Clone)]
@@ -29,7 +28,6 @@ pub struct DmDeps {
     pub messages: Arc<dyn DirectMessageRepo>,
     pub media_storage: Arc<dyn MediaStorage>,
     pub token_generator: Arc<dyn TokenGenerator>,
-    pub user_operation_logs: Arc<dyn UserOperationLogRepo>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -68,7 +66,7 @@ pub async fn open_room(
     // 初めての相手: 存在しない・退会済み・利用停止中なら 404(仮仕様 #149)
     let partner =
         deps.rooms.find_partner_profile(partner_user_id).await?.ok_or(DomainError::NotFound)?;
-    if !partner.is_active() {
+    if !partner.can_send {
         return Err(DomainError::NotFound);
     }
 
@@ -159,7 +157,7 @@ pub async fn send_message(
         deps.rooms.find_room_for_member(room_id, sender_id).await?.ok_or(DomainError::NotFound)?;
 
     // 相手が退会済み・利用停止中なら送信を断る(仮仕様 #149: product-specs/投稿とDM.md)
-    if !access.partner.is_active() {
+    if !access.partner.can_send {
         return Err(DomainError::Invalid("この相手にはメッセージを送信できない".into()));
     }
 
@@ -187,16 +185,11 @@ pub async fn send_message(
     }
 
     let now = deps.clock.now();
-    // sd18-21〜26: メッセージ・添付ファイル登録とルーム最終日時更新を 1 トランザクションで行う(ADR-0086)
+    // sd18-21〜29: メッセージ・添付ファイルの登録、ルームの最終日時の更新、ユーザー操作ログ(45)を
+    // 1 トランザクションで行う(ADR-0086 形 1。図の sd18-27 は非同期の矢印だが、送信とログがずれないようにまとめる)
     let stored = deps
         .messages
         .create_message(room_id, sender_id, body.as_deref(), media.as_ref(), now)
-        .await?;
-
-    // sd18-27〜29: ユーザー操作ログに記録する(操作種別 45)
-    let log_detail = format!("room_id={},message_id={}", room_id.0, stored.message_id.0);
-    deps.user_operation_logs
-        .record(sender_id, UserOperation::SendDirectMessage, Some(&log_detail), now)
         .await?;
 
     sign_message_list(deps, sender_id, vec![stored])
@@ -252,10 +245,12 @@ mod tests {
 
     use super::*;
     use crate::domain::auto_login_token::RawToken;
-    use crate::domain::dm::{DmPartner, DmRoomAccess, DmRoomSummary, StoredDmMedia};
+    use crate::domain::dm::{
+        DmPartner, DmRoomAccess, DmRoomSummary, StoredDmMedia, dm_send_log_detail,
+    };
     use crate::domain::media::{MAX_PHOTO_BYTES, StoredObjectInfo, UPLOAD_URL_TTL_SECS};
     use crate::domain::user::UserType;
-    use crate::domain::user_operation_log::UserOperationLogEntry;
+    use crate::domain::user_operation_log::UserOperation;
 
     fn utc(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(y, m, d, h, min, 0).single().expect("valid utc")
@@ -277,28 +272,7 @@ mod tests {
         }
     }
 
-    struct FakeUserLogRepo(Mutex<Vec<(UserId, UserOperation, Option<String>)>>);
-    #[async_trait]
-    impl UserOperationLogRepo for FakeUserLogRepo {
-        async fn record(
-            &self,
-            user_id: UserId,
-            operation: UserOperation,
-            detail: Option<&str>,
-            _logged_at: DateTime<Utc>,
-        ) -> DomainResult<()> {
-            self.0.lock().expect("lock").push((user_id, operation, detail.map(String::from)));
-            Ok(())
-        }
-
-        async fn list_recent(
-            &self,
-            _limit: i64,
-            _offset: i64,
-        ) -> DomainResult<Vec<UserOperationLogEntry>> {
-            Ok(Vec::new())
-        }
-    }
+    type LoggedOps = Arc<Mutex<Vec<(UserId, UserOperation, Option<String>)>>>;
 
     struct FakeMediaStorage {
         objects: HashMap<String, StoredObjectInfo>,
@@ -377,7 +351,9 @@ mod tests {
                 let unread_count =
                     room_msgs.iter().filter(|m| m.sender_id != user_id && !m.is_read).count()
                         as i64;
-                let last = room_msgs.last();
+                // 本物と同じく、メッセージが 1 件も無い部屋は出さない
+                let Some(last) = room_msgs.last() else { continue };
+                let last = Some(last);
                 out.push(DmRoomSummary {
                     room_id: room.room_id,
                     partner: access.partner,
@@ -442,6 +418,8 @@ mod tests {
 
     struct FakeMessageRepo {
         messages: Arc<Mutex<Vec<StoredDmMessage>>>,
+        /// 本物はメッセージと同じトランザクションでユーザー操作ログ(45)を書く(ADR-0086)
+        logs: LoggedOps,
     }
 
     #[async_trait]
@@ -514,6 +492,11 @@ mod tests {
                 media: media_items,
             };
             guard.push(stored.clone());
+            self.logs.lock().expect("lock").push((
+                sender_id,
+                UserOperation::SendDirectMessage,
+                Some(dm_send_log_detail(room_id, next_id)),
+            ));
             Ok(stored)
         }
     }
@@ -525,14 +508,14 @@ mod tests {
             user_type: UserType::Student,
             icon_url: None,
             is_deleted: deleted,
-            is_suspended: suspended,
+            can_send: DmPartner::can_send_to(deleted, suspended),
         }
     }
 
     fn build_deps(
         objects: HashMap<String, StoredObjectInfo>,
         missing_sign: Vec<String>,
-    ) -> (DmDeps, Arc<FakeUserLogRepo>) {
+    ) -> (DmDeps, LoggedOps) {
         let now = utc(2026, 12, 17, 4, 0);
         let messages = Arc::new(Mutex::new(vec![StoredDmMessage {
             message_id: DirectMessageId(1),
@@ -577,13 +560,12 @@ mod tests {
             ]),
             messages: messages.clone(),
         });
-        let logs = Arc::new(FakeUserLogRepo(Mutex::new(Vec::new())));
+        let logs: LoggedOps = Arc::new(Mutex::new(Vec::new()));
         let deps = DmDeps {
             rooms,
-            messages: Arc::new(FakeMessageRepo { messages }),
+            messages: Arc::new(FakeMessageRepo { messages, logs: logs.clone() }),
             media_storage: Arc::new(FakeMediaStorage { objects, missing_sign }),
             token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
-            user_operation_logs: logs.clone(),
             clock: Arc::new(FixedClock(now)),
         };
         (deps, logs)
@@ -594,7 +576,8 @@ mod tests {
         let (deps, _) = build_deps(HashMap::new(), vec![]);
         let list = list_rooms(&deps, UserId(1)).await.expect("list ok");
         assert!(list.has_unread_dm);
-        assert_eq!(list.rooms.len(), 2);
+        // ルーム 2 はメッセージが無いので出ない(product-specs/投稿とDM.md)
+        assert_eq!(list.rooms.len(), 1);
         assert_eq!(list.rooms[0].room_id, DirectMessageRoomId(1));
         assert_eq!(list.rooms[0].unread_count, 1);
     }
@@ -754,7 +737,7 @@ mod tests {
         assert_eq!(sent.media.len(), 1);
         assert_eq!(sent.media[0].url, "https://signed.example/dm/1/photo1.jpg");
 
-        let recorded = logs.0.lock().expect("lock");
+        let recorded = logs.lock().expect("lock");
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].1, UserOperation::SendDirectMessage);
         assert_eq!(recorded[0].2.as_deref(), Some("room_id=1,message_id=2"));

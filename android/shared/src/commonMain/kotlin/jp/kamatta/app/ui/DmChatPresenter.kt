@@ -37,7 +37,7 @@ data class DmChatUiState(
     val sessionExpired: Boolean = false,
 ) {
     val canSendToPartner: Boolean
-        get() = partner?.isActive ?: true
+        get() = partner?.canSend ?: true
 
     val hasPhotos: Boolean
         get() = attachedMedia.any { !it.isVideo }
@@ -58,6 +58,22 @@ class DmChatPresenter(
 ) {
     private val _state = MutableStateFlow(DmChatUiState(roomId = initialRoomId))
     val state: StateFlow<DmChatUiState> = _state.asStateFlow()
+
+    /**
+     * ポーリングの after_id(ADR-0092)。メッセージ一覧の取得(`listMessages`)の応答でだけ進める。
+     * 自分の送信の応答は表示に足すだけで、ここは動かさない(動かすと、送信より前に届いた相手の新着を飛ばしてしまう)。
+     */
+    private var pollCursor: Long? = null
+
+    private fun advanceCursor(messages: List<DmMessageItem>) {
+        val maxId = messages.maxOfOrNull { it.messageId } ?: return
+        pollCursor = maxOf(pollCursor ?: maxId, maxId)
+    }
+
+    private fun mergeById(current: List<DmMessageItem>, incoming: List<DmMessageItem>): List<DmMessageItem> {
+        val existingIds = current.mapTo(HashSet()) { it.messageId }
+        return (current + incoming.filterNot { it.messageId in existingIds }).sortedBy { it.messageId }
+    }
 
     /** sd18-1〜12: ルームを開き(未作成なら作成し)、メッセージ一覧を取得して既読にする。 */
     suspend fun loadInitial() {
@@ -86,6 +102,7 @@ class DmChatPresenter(
 
         runCatching { api.listMessages(token, resolvedRoomId) }.fold(
             onSuccess = { res ->
+                advanceCursor(res.messages)
                 _state.update {
                     it.copy(
                         isLoading = false,
@@ -105,20 +122,14 @@ class DmChatPresenter(
         val roomId = _state.value.roomId ?: return
         if (_state.value.isLoading || _state.value.sessionExpired) return
         val token = tokenStorage.load() ?: return expireSession()
-        val lastId = _state.value.messages.maxOfOrNull { it.messageId }
+        val cursor = pollCursor
 
-        runCatching { api.listMessages(token, roomId, afterId = lastId) }.fold(
+        runCatching { api.listMessages(token, roomId, afterId = cursor) }.fold(
             onSuccess = { res ->
+                advanceCursor(res.messages)
                 _state.update { s ->
-                    val merged = if (lastId == null) {
-                        res.messages
-                    } else {
-                        val existingIds = s.messages.mapTo(HashSet()) { it.messageId }
-                        // 送信の応答と行き違いで ID が前後しても、表示はメッセージ ID の昇順にそろえる
-                        (s.messages + res.messages.filterNot { it.messageId in existingIds })
-                            .sortedBy { it.messageId }
-                    }
-                    s.copy(partner = res.partner, messages = merged)
+                    // 自分の送信の応答で表示済みのものは重ねず、メッセージ ID の昇順にそろえる
+                    s.copy(partner = res.partner, messages = mergeById(s.messages, res.messages))
                 }
             },
             onFailure = { err ->
@@ -261,13 +272,13 @@ class DmChatPresenter(
             api.sendMessage(token, roomId, SendDmRequest(body = trimmedBody, media = mediaInput))
         }.fold(
             onSuccess = { sent ->
+                // 表示に足すだけ。pollCursor は進めない(相手の新着を取りこぼさないため)
                 _state.update { s ->
-                    val exists = s.messages.any { it.messageId == sent.messageId }
                     s.copy(
                         isSending = false,
                         messageInput = "",
                         attachedMedia = emptyList(),
-                        messages = if (exists) s.messages else (s.messages + sent).sortedBy { it.messageId },
+                        messages = mergeById(s.messages, listOf(sent)),
                         validationError = null,
                         errorMessage = null,
                     )

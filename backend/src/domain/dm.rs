@@ -80,6 +80,11 @@ pub fn validate_dm_body(raw: Option<&str>) -> DomainResult<Option<String>> {
     Ok(Some(trimmed.to_string()))
 }
 
+/// DM 送信のユーザー操作ログ(種別 45)の `operation_detail`(`docs/design-docs/user-operation-types.md`)。
+pub fn dm_send_log_detail(room_id: DirectMessageRoomId, message_id: DirectMessageId) -> String {
+    format!("room_id={},message_id={}", room_id.0, message_id.0)
+}
+
 /// DM の相手ユーザー情報。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DmPartner {
@@ -88,13 +93,15 @@ pub struct DmPartner {
     pub user_type: UserType,
     pub icon_url: Option<String>,
     pub is_deleted: bool,
-    pub is_suspended: bool,
+    /// 新しいルームの作成・新しいメッセージの送信ができる相手か(退会済み・利用停止中なら false。仮仕様 #149)。
+    /// 利用停止中であること自体は、管理者の処分なので他の利用者には見せない(product-specs/投稿とDM.md)。
+    pub can_send: bool,
 }
 
 impl DmPartner {
-    /// 退会済み・利用停止中でないときだけ新規ルーム作成・新規送信を許可する(仮仕様 #149)。
-    pub fn is_active(&self) -> bool {
-        !self.is_deleted && !self.is_suspended
+    /// `users.is_deleted` と Googleアカウント の利用停止から、送信できる相手かを決める。
+    pub fn can_send_to(is_deleted: bool, is_suspended: bool) -> bool {
+        !is_deleted && !is_suspended
     }
 }
 
@@ -209,6 +216,7 @@ pub struct DmMessagesOutcome {
 #[async_trait]
 pub trait DirectMessageRoomRepo: Send + Sync {
     /// sd17-3〜8: 自分が参加しているルーム一覧を新しい順に取得する(未読件数・最新メッセージ含む)。
+    /// メッセージが 1 件も無い部屋は出さない(product-specs/投稿とDM.md)。
     async fn list_rooms_for_user(&self, user_id: UserId) -> DomainResult<Vec<DmRoomSummary>>;
 
     /// sd18: 指定ルームが存在し、`viewer_id` がメンバーのときだけルーム情報を返す。メンバー外・不存在は `None`。
@@ -256,8 +264,9 @@ pub trait DirectMessageRepo: Send + Sync {
         reader_id: UserId,
     ) -> DomainResult<u64>;
 
-    /// sd18-21〜26(ダイレクトメッセージDM・写真・動画DM・ダイレクトメッセージルームDM):
-    /// メッセージ登録・添付ファイル登録・ルームの `last_message_at` 更新を 1 トランザクションで行う(ADR-0086 形 1)。
+    /// sd18-21〜29(ダイレクトメッセージDM・写真・動画DM・ダイレクトメッセージルームDM・ユーザー操作ログDM):
+    /// メッセージ登録・添付ファイル登録・ルームの `last_message_at` 更新・ユーザー操作ログ(45)を
+    /// 1 トランザクションで行う(ADR-0086 形 1)。ログの中身は `dm_send_log_detail`。
     async fn create_message(
         &self,
         room_id: DirectMessageRoomId,

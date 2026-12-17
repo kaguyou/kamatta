@@ -423,18 +423,13 @@ pub fn noop_search_deps(clock: Arc<dyn Clock>) -> SearchDeps {
     }
 }
 
-pub fn noop_dm_deps(
-    token_generator: Arc<dyn TokenGenerator>,
-    user_operation_logs: Arc<dyn UserOperationLogRepo>,
-    clock: Arc<dyn Clock>,
-) -> DmDeps {
+pub fn noop_dm_deps(token_generator: Arc<dyn TokenGenerator>, clock: Arc<dyn Clock>) -> DmDeps {
     let noop = Arc::new(NoopPosts);
     DmDeps {
         rooms: noop.clone(),
         messages: noop.clone(),
         media_storage: noop,
         token_generator,
-        user_operation_logs,
         clock,
     }
 }

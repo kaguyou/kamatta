@@ -1,6 +1,6 @@
 //! ダイレクトメッセージ(sd17・sd18)の PostgreSQL 実装。
 //! - `DirectMessageRoomRepo`: ルーム一覧・メンバー検証・ルーム作成
-//! - `DirectMessageRepo`: メッセージ一覧・既読更新・トランザクション付きメッセージ送信(ADR-0086 形 1)
+//! - `DirectMessageRepo`: メッセージ一覧・既読更新・操作ログ込みのトランザクション付きメッセージ送信(ADR-0086 形 1)
 use std::collections::HashMap;
 
 use async_trait::async_trait;
@@ -10,10 +10,12 @@ use sqlx::PgPool;
 use crate::domain::dm::{
     DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo, DmPartner,
     DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMedia, StoredDmMessage,
+    dm_send_log_detail,
 };
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::MediaKind;
 use crate::domain::user::{UserId, UserType};
+use crate::domain::user_operation_log::UserOperation;
 use crate::infra::db_err;
 
 pub struct PgDmRepo {
@@ -96,7 +98,10 @@ impl RoomAccessRow {
                 user_type: UserType::try_from(self.partner_user_type)?,
                 icon_url: self.partner_icon_url,
                 is_deleted: self.partner_is_deleted,
-                is_suspended: self.partner_user_status != 1,
+                can_send: DmPartner::can_send_to(
+                    self.partner_is_deleted,
+                    self.partner_user_status != 1,
+                ),
             },
         })
     }
@@ -167,7 +172,9 @@ impl DirectMessageRoomRepo for PgDmRepo {
                     ORDER BY dm.sent_at DESC, dm.direct_message_id DESC
                     LIMIT 1
                ) lm ON true
-              WHERE r.member1_id = $1 OR r.member2_id = $1
+              WHERE (r.member1_id = $1 OR r.member2_id = $1)
+                -- メッセージが 1 件も無い部屋(開いただけ)は一覧に出さない(product-specs/投稿とDM.md)
+                AND lm.sent_at IS NOT NULL
               ORDER BY COALESCE(lm.sent_at, r.last_message_at, r.created_at) DESC,
                        r.direct_message_room_id DESC",
         )
@@ -186,7 +193,10 @@ impl DirectMessageRoomRepo for PgDmRepo {
                     user_type: UserType::try_from(r.partner_user_type)?,
                     icon_url: r.partner_icon_url,
                     is_deleted: r.partner_is_deleted,
-                    is_suspended: r.partner_user_status != 1,
+                    can_send: DmPartner::can_send_to(
+                        r.partner_is_deleted,
+                        r.partner_user_status != 1,
+                    ),
                 },
                 last_message_body: r.last_message_body,
                 last_message_media_kind: r
@@ -291,7 +301,7 @@ impl DirectMessageRoomRepo for PgDmRepo {
                 user_type: UserType::try_from(r.user_type)?,
                 icon_url: r.icon_url,
                 is_deleted: r.is_deleted,
-                is_suspended: r.user_status != 1,
+                can_send: DmPartner::can_send_to(r.is_deleted, r.user_status != 1),
             })),
         }
     }
@@ -479,6 +489,19 @@ impl DirectMessageRepo for PgDmRepo {
         )
         .bind(room_id.0)
         .bind(sent_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        // sd18-27〜29(ユーザー操作ログDM): 送信を記録する(種別 45)。送信と同じトランザクションに入れる(ADR-0086 形 1)
+        sqlx::query(
+            "INSERT INTO user_operation_logs (user_id, logged_at, operation, operation_detail)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(sender_id.0)
+        .bind(sent_at)
+        .bind(UserOperation::SendDirectMessage.code())
+        .bind(dm_send_log_detail(room_id, DirectMessageId(message_id)))
         .execute(&mut *tx)
         .await
         .map_err(db_err)?;
