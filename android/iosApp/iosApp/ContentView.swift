@@ -4,7 +4,12 @@ import UIKit
 
 struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
+        #if DEBUG
+        let isDebug = true
+        #else
+        let isDebug = false
+        #endif
+        return MainViewControllerKt.MainViewController(isDebug: isDebug)
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
