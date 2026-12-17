@@ -95,3 +95,4 @@ make container-build  # 本番と同じコンテナを作る。デプロイは m
 - 名前・ID を変えたのに、クラス図や注記に古いものが残った(2026-12-10 #97、2026-12-11 #111)→ 古い名前で `git grep` して、図・注記・product-specs まで直してから PR を出す(機械では見られない)
 - コンパイル時にファイルを埋め込むマクロ(`sqlx::migrate!`)を、build.rs の `rerun-if-changed` なしで入れた(2026-12-17 #141)→ `include_*!`・`migrate!` を足すときは build.rs で埋め込み元を見張らせる
 - domain に外部 crate を足したのに、層ごとの「依存してよい」一覧を直さなかった(2026-12-17 #141)→ domain で新しい crate を use したら、ARCHITECTURE.md §2・domain/AGENTS.md と ADR を同じ PR で直す
+- 表を消すテストが、本番と同じ名前の `DATABASE_URL` を読んでいた(2026-12-17 #141)→ 破壊的なテストは専用の環境変数(`KAMATTA_TEST_*`)だけを読み、つないだ先の DB 名を確かめてから消す

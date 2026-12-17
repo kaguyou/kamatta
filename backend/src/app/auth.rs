@@ -74,7 +74,7 @@ pub async fn authenticate(deps: &AuthDeps, raw_token: &str) -> DomainResult<Opti
     }
 }
 
-/// sd01-6〜13: 解決済みのトークンからユーザーの利用状態を確かめる(`entry` の extractor と共有する)。
+/// sd01-6〜13: 解決済みのトークンからユーザーの利用状態を確かめる(`check_session` から呼ぶ)。
 pub async fn check_session_with_resolved(
     deps: &AuthDeps,
     resolved: Option<ResolvedToken>,

@@ -2,7 +2,8 @@
 //!
 //! - `cargo test` だけでは実行しない(`#[ignore]`)
 //! - `make test-db` が使い捨ての PostgreSQL 17 コンテナに対して `--ignored` で実行する
-//! - `DATABASE_URL` が未設定ならスキップせず必ず失敗させる(ADR-0002)
+//! - 表を消すので、本番と同じ `DATABASE_URL` は読まない。専用の `KAMATTA_TEST_DATABASE_URL` だけを読み、
+//!   つないだ先の DB 名が `kamatta_infra_test` でなければ消す前に止める。未設定ならスキップせず必ず失敗させる(ADR-0002)
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -30,10 +31,18 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+/// 表を消してよい DB の名前。`make test-db`(scripts/test-migrations.sh)が使い捨てのコンテナに作る。
+const TEST_DB_NAME: &str = "kamatta_infra_test";
+
 async fn connect_test_db() -> PgPool {
-    let url = std::env::var("DATABASE_URL")
-        .expect("DATABASE_URL が未設定。make test-db から実行すること(スキップしない)");
-    db::connect(&url).await.expect("PostgreSQL への接続とマイグレーション適用に失敗")
+    let url = std::env::var("KAMATTA_TEST_DATABASE_URL").expect(
+        "KAMATTA_TEST_DATABASE_URL が未設定。make test-db から実行すること(スキップしない)",
+    );
+    let pool = db::connect(&url).await.expect("PostgreSQL への接続とマイグレーション適用に失敗");
+    let (name,): (String,) =
+        sqlx::query_as("SELECT current_database()").fetch_one(&pool).await.expect("DB 名");
+    assert_eq!(name, TEST_DB_NAME, "表を消すテストなので、{TEST_DB_NAME} 以外の DB では回さない");
+    pool
 }
 
 async fn reset_auth_tables(pool: &PgPool) {

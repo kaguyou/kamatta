@@ -80,7 +80,7 @@ if [ "$status" -eq 0 ]; then
     exit 1
   fi
   echo "[test-db] infra DB テストを実行する(127.0.0.1:${host_port}/kamatta_infra_test)"
-  if ! (cd backend && DATABASE_URL="postgresql://postgres:test@127.0.0.1:${host_port}/kamatta_infra_test" \
+  if ! (cd backend && KAMATTA_TEST_DATABASE_URL="postgresql://postgres:test@127.0.0.1:${host_port}/kamatta_infra_test" \
         cargo test --test infra_db -- --ignored --test-threads=1); then
     echo "[test-db] infra DB テストが落ちた" >&2
     status=1
