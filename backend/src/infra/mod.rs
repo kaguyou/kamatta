@@ -2,6 +2,7 @@
 //! domain の trait を実装する。app・entry を import しない(ARCHITECTURE.md §2)。
 pub mod crypto;
 pub mod db;
+pub mod dev_auth;
 pub mod google;
 pub mod pg_auto_login_tokens;
 pub mod pg_google_accounts;

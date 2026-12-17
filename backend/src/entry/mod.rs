@@ -2,8 +2,10 @@
 pub mod auth;
 mod error;
 mod routes;
+pub mod state;
 
-pub use routes::{router, router_with_deps};
+pub use routes::{app_router, router, router_with_deps};
+pub use state::AppState;
 
 use std::sync::Arc;
 
@@ -23,6 +25,8 @@ pub struct Config {
     pub database_url: String,
     pub google_client_ids: Vec<String>,
     pub allowed_hd: String,
+    /// 開発用の ID トークン(`dev:<sub>:<email>`)を受け付けるか(ADR-0060)
+    pub dev_auth: bool,
 }
 
 impl Config {
@@ -42,8 +46,27 @@ impl Config {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| DEFAULT_ALLOWED_HD.to_string());
-        Ok(Self { port, database_url, google_client_ids, allowed_hd })
+        let dev_auth = dev_auth_enabled(
+            std::env::var("KAMATTA_DEV_AUTH").ok().as_deref(),
+            std::env::var("K_SERVICE").ok().as_deref(),
+        )?;
+        Ok(Self { port, database_url, google_client_ids, allowed_hd, dev_auth })
     }
+}
+
+/// `KAMATTA_DEV_AUTH=1` なら開発用のログインを有効にする。Cloud Run(`K_SERVICE` が入る)では起動を止める(ADR-0060)。
+fn dev_auth_enabled(flag: Option<&str>, k_service: Option<&str>) -> Result<bool, String> {
+    let on = match flag.map(str::trim) {
+        None | Some("") | Some("0") => false,
+        Some("1") => true,
+        Some(other) => {
+            return Err(format!("KAMATTA_DEV_AUTH は 1 か 0(または空)にする: {other:?}"));
+        }
+    };
+    if on && k_service.is_some_and(|v| !v.is_empty()) {
+        return Err("KAMATTA_DEV_AUTH は Cloud Run では使えない(ADR-0060)".to_string());
+    }
+    Ok(on)
 }
 
 /// DB 接続プールと本番用の暗号・時刻実装から `AuthDeps` を組み立てる。
@@ -78,19 +101,31 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let config = Config::from_env()?;
-    if config.google_client_ids.is_empty() {
+    if config.google_client_ids.is_empty() && !config.dev_auth {
         tracing::warn!("GOOGLE_CLIENT_ID が空。Google の ID トークン検証はすべて拒否される(401)");
     }
     let pool = infra::db::connect(&config.database_url).await?;
     let clock: Arc<dyn Clock> = Arc::new(infra::crypto::SystemClock);
-    let verifier: Arc<dyn IdTokenVerifier> = Arc::new(infra::google::GoogleIdTokenVerifier::new(
-        config.google_client_ids,
-        clock.clone(),
-    )?);
+    let verifier: Arc<dyn IdTokenVerifier> = if config.dev_auth {
+        tracing::warn!(
+            "KAMATTA_DEV_AUTH=1: 開発用の ID トークン(dev:<sub>:<email>)を受け付ける。本番では使わない"
+        );
+        Arc::new(infra::dev_auth::DevIdTokenVerifier)
+    } else {
+        Arc::new(infra::google::GoogleIdTokenVerifier::new(
+            config.google_client_ids.clone(),
+            clock.clone(),
+        )?)
+    };
     let deps = build_auth_deps(pool, verifier, clock, &config.allowed_hd);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port)).await?;
+    // 開発用のログインが有効なら、同じネットワークの他人がなりすませないよう自分の機械からだけ受ける
+    // (エミュレータからは 10.0.2.2 で届く。ADR-0060)
+    let host = if config.dev_auth { "127.0.0.1" } else { "0.0.0.0" };
+    let listener = tokio::net::TcpListener::bind((host, config.port)).await?;
     tracing::info!(port = config.port, allowed_hd = %config.allowed_hd, "kamatta-backend を起動");
-    axum::serve(listener, router_with_deps(deps)).with_graceful_shutdown(shutdown_signal()).await?;
+    axum::serve(listener, app_router(AppState { auth: deps }))
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }
 
@@ -112,4 +147,22 @@ async fn shutdown_signal() {
         _ = terminate => {},
     }
     tracing::info!("停止信号を受けたので終了する");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 開発用ログインは_1_のときだけ有効で_cloud_run_では起動を止める() {
+        assert_eq!(dev_auth_enabled(None, None), Ok(false));
+        assert_eq!(dev_auth_enabled(Some("0"), None), Ok(false));
+        assert_eq!(dev_auth_enabled(Some("1"), None), Ok(true));
+        assert_eq!(dev_auth_enabled(Some("1"), Some("")), Ok(true));
+        assert!(dev_auth_enabled(Some("1"), Some("kamatta-backend")).is_err());
+        assert_eq!(dev_auth_enabled(None, Some("kamatta-backend")), Ok(false));
+        // 1・0・空 以外は黙って無効にせず、起動を止める
+        assert!(dev_auth_enabled(Some("true"), None).is_err());
+        assert!(dev_auth_enabled(Some("yes"), None).is_err());
+    }
 }

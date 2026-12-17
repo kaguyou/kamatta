@@ -16,6 +16,8 @@
 ## ADR 一覧(新しいものを上に追記)
 | 番号 | 題名 | 状態 | 日付 |
 |---|---|---|---|
+| 0085 | [ルータの状態は AppState 1 つにまとめ、機能ごとの依存を FromRef で取り出す](adr/0085-ルータの状態はAppState1つにまとめ機能ごとの依存をFromRefで取り出す.md) | 採用 | 2026-12-17 |
+| 0060 | [開発用のログインを KAMATTA_DEV_AUTH で有効にし、Cloud Run では止める](adr/0060-開発用のログインをKAMATTA_DEV_AUTHで有効にしCloud-Runでは止める.md) | 採用 | 2026-12-17 |
 | 0059 | [domain は serde に加えて thiserror・chrono・async-trait に依存してよい](adr/0059-domainはserdeに加えてthiserror・chrono・async-traitに依存してよい.md) | 採用 | 2026-12-17 |
 | 0058 | [マイグレーションは backend の起動時に sqlx で当てる](adr/0058-マイグレーションはbackendの起動時にsqlxで当てる.md) | 採用 | 2026-12-17 |
 | 0057 | [iOS の配布方法が決まる前に iOS ターゲットを実装し、macOS の CI で検査する](adr/0057-iOSの配布方法が決まる前にiOSターゲットを実装しmacOSのCIで検査する.md) | 採用 | 2026-12-17 |

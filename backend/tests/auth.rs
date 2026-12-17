@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
+use axum::extract::FromRef;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::routing::get;
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
@@ -344,6 +345,28 @@ async fn authenticated_extractor_は利用中のユーザーだけを通し未�
         send_json(protected(), Method::GET, "/whoami", Some(&user_raw), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({ "kind": "user", "id": 11 }));
+
+    // AuthDeps そのものでない状態(本番の AppState のように、ほかの機能の依存と並べたもの)からも、
+    // FromRef で AuthDeps を取り出して本人を確かめられる(ADR-0085)
+    #[derive(Clone)]
+    struct WiderState {
+        auth: AuthDeps,
+        _other: u8,
+    }
+    impl FromRef<WiderState> for AuthDeps {
+        fn from_ref(state: &WiderState) -> Self {
+            state.auth.clone()
+        }
+    }
+    let wider = Router::new()
+        .route("/whoami", get(whoami))
+        .with_state(WiderState { auth: env.deps(), _other: 0 });
+    let (status, body) =
+        send_json(wider.clone(), Method::GET, "/whoami", Some(&user_raw), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "kind": "user", "id": 11 }));
+    let (status, _) = send_json(wider, Method::GET, "/whoami", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // 管理者 → 管理者の状態を見る仕組み(sd24)ができるまでは 401。トークンは消さない
     let (status, _) = send_json(protected(), Method::GET, "/whoami", Some(&admin_raw), None).await;

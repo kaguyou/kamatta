@@ -1,6 +1,6 @@
 //! 認証の extractor(ADR-0010)。
 //! `Authorization: Bearer <トークン>` から本人(ID と「ユーザーか管理者か」の区別)を取り出す。
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRef, FromRequestParts};
 use axum::http::HeaderMap;
 use axum::http::request::Parts;
 
@@ -37,16 +37,18 @@ impl Authenticated {
     }
 }
 
-impl FromRequestParts<AuthDeps> for Authenticated {
+impl<S> FromRequestParts<S> for Authenticated
+where
+    AuthDeps: FromRef<S>,
+    S: Send + Sync,
+{
     type Rejection = ApiError;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AuthDeps,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let deps = AuthDeps::from_ref(state);
         let raw_token = extract_bearer(&parts.headers).ok_or(DomainError::Unauthorized)?;
         let principal =
-            auth::authenticate(state, raw_token).await?.ok_or(DomainError::Unauthorized)?;
+            auth::authenticate(&deps, raw_token).await?.ok_or(DomainError::Unauthorized)?;
         Ok(Self { principal })
     }
 }
