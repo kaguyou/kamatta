@@ -1,6 +1,7 @@
-// sd38 イベントカレンダー画面（管理者・読み取り専用。削除は S4 の sd40 合流後に接続: #152）
+// sd38 イベントカレンダー画面（管理者）
 import { useEffect, useMemo, useState } from "react";
 import {
+  deleteEventByAdmin,
   eventDisplayStatusLabel,
   fetchAdminEventCalendar,
   fetchAdminEventDetail,
@@ -72,6 +73,10 @@ export function AdminEventCalendarPage({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<AdminEventDetail | null>(null);
 
@@ -97,7 +102,7 @@ export function AdminEventCalendarPage({
     return () => {
       active = false;
     };
-  }, [year, month, onUnauthorized]);
+  }, [year, month, onUnauthorized, reloadTick]);
 
   const eventsByDay = useMemo(() => {
     const map = new Map<string, AdminEventCalendarItem[]>();
@@ -146,6 +151,37 @@ export function AdminEventCalendarPage({
     }
   }
 
+  // sd38 ref イベントの削除(sd40): DELETE /events/{event_id} を再利用して削除する
+  async function handleDelete(event: { event_id: number; event_title: string }) {
+    const confirmed = window.confirm(
+      `イベント「${event.event_title}」を削除しますか？\n参加者には中止のお知らせが届きます。元に戻せません。`,
+    );
+    if (!confirmed) return;
+    setDeletingId(event.event_id);
+    setActionError(null);
+    setNotice(null);
+    try {
+      await deleteEventByAdmin(event.event_id);
+      setEvents((prev) => prev.filter((e) => e.event_id !== event.event_id));
+      setSelectedDetail((prev) => (prev?.event_id === event.event_id ? null : prev));
+      setNotice(`イベント「${event.event_title}」を削除しました。`);
+    } catch (e: unknown) {
+      if (e instanceof ApiClientError && e.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
+      const message =
+        e instanceof Error && e.message ? e.message : "時間をおいて再度お試しください。";
+      setActionError(`イベントを削除できませんでした: ${message}`);
+      if (e instanceof ApiClientError && e.status === 404) {
+        setSelectedDetail((prev) => (prev?.event_id === event.event_id ? null : prev));
+        setReloadTick((t) => t + 1);
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   const dayEvents = selectedDateKey ? (eventsByDay.get(selectedDateKey) ?? []) : [];
 
   return (
@@ -167,6 +203,11 @@ export function AdminEventCalendarPage({
         </div>
       </div>
 
+      {notice && (
+        <p role="status" className="alert-info">
+          {notice}
+        </p>
+      )}
       {loadError && (
         <p role="alert" className="alert-error">
           {loadError}
@@ -175,6 +216,11 @@ export function AdminEventCalendarPage({
       {detailError && (
         <p role="alert" className="alert-error">
           {detailError}
+        </p>
+      )}
+      {actionError && (
+        <p role="alert" className="alert-error">
+          {actionError}
         </p>
       )}
       {loading && <p>読み込み中...</p>}
@@ -258,13 +304,23 @@ export function AdminEventCalendarPage({
                     <div className="muted">
                       {formatDateTime(ev.starts_at)} 〜 {formatDateTime(ev.ends_at)}
                     </div>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => void handleOpenDetail(ev.event_id)}
-                    >
-                      詳細
-                    </button>
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => void handleOpenDetail(ev.event_id)}
+                      >
+                        詳細
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-danger"
+                        disabled={deletingId === ev.event_id}
+                        onClick={() => void handleDelete(ev)}
+                      >
+                        {deletingId === ev.event_id ? "削除中..." : "削除"}
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -300,9 +356,23 @@ export function AdminEventCalendarPage({
               <dt>説明</dt>
               <dd className="preserve-lines">{selectedDetail.description ?? "—"}</dd>
             </dl>
-            <button type="button" className="btn-secondary" onClick={() => setSelectedDetail(null)}>
-              閉じる
-            </button>
+            <div className="button-row">
+              <button
+                type="button"
+                className="btn-danger"
+                disabled={deletingId === selectedDetail.event_id}
+                onClick={() => void handleDelete(selectedDetail)}
+              >
+                {deletingId === selectedDetail.event_id ? "削除中..." : "このイベントを削除"}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setSelectedDetail(null)}
+              >
+                閉じる
+              </button>
+            </div>
           </div>
         </div>
       )}

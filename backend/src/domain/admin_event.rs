@@ -1,6 +1,5 @@
-//! 管理者向けのイベント一覧(sd36)・イベントカレンダー(sd38)の読み取り専用型と query trait。
-//! イベント本体とイベント削除(sd40)は別スライス(S4)と並行開発中のため、
-//! 読み取り専用の小さな trait に分け、S4 合流後に整理・sd40 へ接続する(#152)。
+//! 管理者向けのイベント一覧(sd36)・イベントカレンダー(sd38)の照会用型と query trait。
+//! 照会用の小さな trait に分けており、`EventRepo` への統合は #152 で整理する。
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
 use serde::Serialize;

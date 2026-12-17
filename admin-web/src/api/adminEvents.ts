@@ -1,5 +1,4 @@
-// sd36 イベント画面（管理者）・sd38 イベントカレンダー画面（管理者）の読み取り専用 API クライアント
-// イベント削除(sd40)は S4 合流後に接続する(#152)
+// sd36 イベント画面（管理者）・sd38 イベントカレンダー画面（管理者）・sd40 イベント削除再利用の API クライアント
 import { apiRequest } from "./client";
 
 export type AdminEventStatusFilter = "all" | "upcoming" | "canceled" | "ended" | "reported";
@@ -101,4 +100,13 @@ export async function fetchAdminEventCalendar(
   return apiRequest<AdminEventCalendarOutcome>(
     qs ? `/admin/events/calendar?${qs}` : "/admin/events/calendar",
   );
+}
+
+// sd40: 既存のイベント削除エンドポイントを管理者トークンで再利用する
+export async function deleteEventByAdmin(
+  eventId: number,
+): Promise<{ event_id: number; status: string }> {
+  return apiRequest<{ event_id: number; status: string }>(`/events/${eventId}`, {
+    method: "DELETE",
+  });
 }

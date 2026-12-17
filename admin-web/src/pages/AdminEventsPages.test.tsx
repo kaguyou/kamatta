@@ -2,68 +2,62 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AdminEventCalendarPage } from "./AdminEventCalendarPage";
 import { AdminEventsPage } from "./AdminEventsPage";
 
-describe("AdminEventsPage (sd36 読み取り専用)", () => {
-  it("イベント一覧・状態絞り込み・通報バッジ・詳細表示が動き、削除ボタンは出さない", async () => {
+const sampleEventListItem = {
+  event_id: 100,
+  event_title: "12月LT大会",
+  organizer_id: 5,
+  organizer_display_name: "ITサークル",
+  starts_at: "2026-12-20T05:00:00Z",
+  ends_at: "2026-12-20T07:00:00Z",
+  venue_type: 1,
+  place_display: "3号館 1F 大ホール",
+  visibility: 2,
+  has_capacity: true,
+  capacity: 50,
+  participant_count: 12,
+  event_status: 1,
+  display_status: "upcoming",
+  cancel_reason: null,
+  report_count: 2,
+  pending_report_count: 1,
+};
+
+const sampleEventDetail = {
+  ...sampleEventListItem,
+  doors_open_at: null,
+  entry_deadline: null,
+  visibility_department_names: ["情報処理科"],
+  description: "LT 発表会です",
+  canceled_at: null,
+  like_count: 3,
+  share_count: 1,
+  posted_at: "2026-12-10T00:00:00Z",
+};
+
+describe("AdminEventsPage (sd36)", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("イベント一覧・通報バッジ・詳細表示と、sd40 による削除が動く", async () => {
+    const calls: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url.endsWith("/admin/events/100")) {
-          return new Response(
-            JSON.stringify({
-              event_id: 100,
-              event_title: "12月LT大会",
-              organizer_id: 5,
-              organizer_display_name: "ITサークル",
-              starts_at: "2026-12-20T05:00:00Z",
-              ends_at: "2026-12-20T07:00:00Z",
-              doors_open_at: null,
-              entry_deadline: null,
-              venue_type: 1,
-              place_display: "3号館 1F 大ホール",
-              visibility: 2,
-              visibility_department_names: ["情報処理科"],
-              has_capacity: true,
-              capacity: 50,
-              participant_count: 12,
-              description: "LT 発表会です",
-              event_status: 1,
-              display_status: "upcoming",
-              cancel_reason: null,
-              canceled_at: null,
-              like_count: 3,
-              share_count: 1,
-              posted_at: "2026-12-10T00:00:00Z",
-              report_count: 2,
-              pending_report_count: 1,
-            }),
-          );
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        if (method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ event_id: 100, status: "deleted" }));
         }
-        return new Response(
-          JSON.stringify({
-            events: [
-              {
-                event_id: 100,
-                event_title: "12月LT大会",
-                organizer_id: 5,
-                organizer_display_name: "ITサークル",
-                starts_at: "2026-12-20T05:00:00Z",
-                ends_at: "2026-12-20T07:00:00Z",
-                venue_type: 1,
-                place_display: "3号館 1F 大ホール",
-                visibility: 2,
-                has_capacity: true,
-                capacity: 50,
-                participant_count: 12,
-                event_status: 1,
-                display_status: "upcoming",
-                cancel_reason: null,
-                report_count: 2,
-                pending_report_count: 1,
-              },
-            ],
-          }),
-        );
+        if (url.endsWith("/admin/events/100")) {
+          return new Response(JSON.stringify(sampleEventDetail));
+        }
+        return new Response(JSON.stringify({ events: [sampleEventListItem] }));
       }),
     );
 
@@ -72,16 +66,189 @@ describe("AdminEventsPage (sd36 読み取り専用)", () => {
     expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
     expect(screen.getByText("通報 2 件")).toBeInTheDocument();
     expect(screen.getByText("12 / 50 名")).toBeInTheDocument();
-    // 読み取り専用(sd40 未接続)なので削除ボタンは無い
-    expect(screen.queryByRole("button", { name: "削除" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "詳細" }));
     expect(await screen.findByRole("dialog", { name: "イベント詳細" })).toBeInTheDocument();
     expect(screen.getByText("LT 発表会です")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "削除" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "イベント「12月LT大会」を削除しました",
+    );
+    expect(screen.queryByText("12月LT大会")).not.toBeInTheDocument();
+    expect(calls).toContain("DELETE /api/events/100");
+  });
+
+  it("詳細モーダルからも sd40 で削除でき、モーダルを閉じて一覧から消す", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ event_id: 100, status: "deleted" }));
+        }
+        if (url.endsWith("/admin/events/100")) {
+          return new Response(JSON.stringify(sampleEventDetail));
+        }
+        return new Response(JSON.stringify({ events: [sampleEventListItem] }));
+      }),
+    );
+
+    render(<AdminEventsPage />);
+    expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "詳細" }));
+    expect(await screen.findByRole("dialog", { name: "イベント詳細" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "このイベントを削除" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "イベント「12月LT大会」を削除しました",
+    );
+    expect(screen.queryByRole("dialog", { name: "イベント詳細" })).not.toBeInTheDocument();
+    expect(screen.queryByText("12月LT大会")).not.toBeInTheDocument();
+  });
+
+  it("削除が 404(既に削除済み)のときはエラー表示して一覧を再取得する", async () => {
+    let listCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "見つからない" }), { status: 404 });
+        }
+        listCalls += 1;
+        return new Response(
+          JSON.stringify({ events: listCalls === 1 ? [sampleEventListItem] : [] }),
+        );
+      }),
+    );
+
+    render(<AdminEventsPage />);
+    expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "削除" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 見つからない",
+    );
+    await waitFor(() => expect(listCalls).toBe(2));
+  });
+
+  it("削除が API エラー(500)のときはエラー表示し一覧を残す", async () => {
+    let listCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "削除に失敗しました" }), { status: 500 });
+        }
+        listCalls += 1;
+        return new Response(JSON.stringify({ events: [sampleEventListItem] }));
+      }),
+    );
+
+    render(<AdminEventsPage />);
+    expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "削除" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 削除に失敗しました",
+    );
+    expect(screen.getByText("12月LT大会")).toBeInTheDocument();
+    expect(listCalls).toBe(1);
+  });
+
+  it("削除確認でキャンセルすると DELETE を送らない", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        return new Response(JSON.stringify({ events: [sampleEventListItem] }));
+      }),
+    );
+
+    render(<AdminEventsPage />);
+    expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "削除" }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0]).toContain("12月LT大会");
+    expect(confirmSpy.mock.calls[0][0]).toContain("中止のお知らせ");
+    expect(confirmSpy.mock.calls[0][0]).toContain("元に戻せません");
+    expect(calls.some((c) => c.startsWith("DELETE "))).toBe(false);
+    expect(screen.getByText("12月LT大会")).toBeInTheDocument();
+  });
+
+  it("削除中に 401 が返ったら onUnauthorized を呼ぶ", async () => {
+    const onUnauthorized = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "認証が必要です" }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ events: [sampleEventListItem] }));
+      }),
+    );
+
+    render(<AdminEventsPage onUnauthorized={onUnauthorized} />);
+    expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "削除" }));
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
-describe("AdminEventCalendarPage (sd38 読み取り専用)", () => {
+describe("AdminEventCalendarPage (sd38)", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const calendarEvents = [
+    {
+      event_id: 100,
+      event_title: "通報イベント",
+      organizer_id: 5,
+      organizer_display_name: "ITサークル",
+      starts_at: "2026-12-20T05:00:00Z",
+      ends_at: "2026-12-20T07:00:00Z",
+      venue_type: 1,
+      place_display: "3号館 1F 大ホール",
+      event_status: 1,
+      display_status: "upcoming",
+      cancel_reason: null,
+      report_count: 1,
+      pending_report_count: 1,
+    },
+    {
+      event_id: 101,
+      event_title: "中止イベント",
+      organizer_id: 5,
+      organizer_display_name: "実行委",
+      starts_at: "2026-12-20T08:00:00Z",
+      ends_at: "2026-12-20T09:00:00Z",
+      venue_type: 2,
+      place_display: "蒲田駅前",
+      event_status: 2,
+      display_status: "canceled",
+      cancel_reason: "悪天候",
+      report_count: 0,
+      pending_report_count: 0,
+    },
+  ];
+
   it("月切り替え・通報あり赤表示・中止取り消し線・日付選択の右側一覧が動く", async () => {
     const requestedMonths: string[] = [];
     vi.stubGlobal(
@@ -93,38 +260,7 @@ describe("AdminEventCalendarPage (sd38 読み取り専用)", () => {
           JSON.stringify({
             year: 2026,
             month: 12,
-            events: [
-              {
-                event_id: 100,
-                event_title: "通報イベント",
-                organizer_id: 5,
-                organizer_display_name: "ITサークル",
-                starts_at: "2026-12-20T05:00:00Z",
-                ends_at: "2026-12-20T07:00:00Z",
-                venue_type: 1,
-                place_display: "3号館 1F 大ホール",
-                event_status: 1,
-                display_status: "upcoming",
-                cancel_reason: null,
-                report_count: 1,
-                pending_report_count: 1,
-              },
-              {
-                event_id: 101,
-                event_title: "中止イベント",
-                organizer_id: 5,
-                organizer_display_name: "実行委",
-                starts_at: "2026-12-20T08:00:00Z",
-                ends_at: "2026-12-20T09:00:00Z",
-                venue_type: 2,
-                place_display: "蒲田駅前",
-                event_status: 2,
-                display_status: "canceled",
-                cancel_reason: "悪天候",
-                report_count: 0,
-                pending_report_count: 0,
-              },
-            ],
+            events: calendarEvents,
           }),
         );
       }),
@@ -146,5 +282,185 @@ describe("AdminEventCalendarPage (sd38 読み取り専用)", () => {
     await waitFor(() =>
       expect(requestedMonths.some((u) => u.includes("year=2027&month=1"))).toBe(true),
     );
+  });
+
+  it("選択日の一覧から sd40 で削除すると月カレンダーと右側一覧の両方から消える", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        if (method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ event_id: 100, status: "deleted" }));
+        }
+        return new Response(JSON.stringify({ year: 2026, month: 12, events: calendarEvents }));
+      }),
+    );
+
+    render(<AdminEventCalendarPage initialYear={2026} initialMonth={12} />);
+    expect(await screen.findByText("通報イベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "イベント「通報イベント」を削除しました",
+    );
+    expect(screen.queryByText("通報イベント")).not.toBeInTheDocument();
+    expect(screen.getByText("【中止】中止イベント")).toBeInTheDocument();
+    expect(calls).toContain("DELETE /api/events/100");
+  });
+
+  it("詳細モーダルからも sd40 で削除でき、モーダルを閉じてカレンダーから消す", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ event_id: 100, status: "deleted" }));
+        }
+        if (url.endsWith("/admin/events/100")) {
+          return new Response(
+            JSON.stringify({
+              ...sampleEventDetail,
+              event_title: "通報イベント",
+            }),
+          );
+        }
+        return new Response(JSON.stringify({ year: 2026, month: 12, events: calendarEvents }));
+      }),
+    );
+
+    render(<AdminEventCalendarPage initialYear={2026} initialMonth={12} />);
+    expect(await screen.findByText("通報イベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "詳細" })[0]);
+    expect(await screen.findByRole("dialog", { name: "イベント詳細" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "このイベントを削除" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "イベント「通報イベント」を削除しました",
+    );
+    expect(screen.queryByRole("dialog", { name: "イベント詳細" })).not.toBeInTheDocument();
+    expect(screen.queryByText("通報イベント")).not.toBeInTheDocument();
+  });
+
+  it("削除が 404(既に削除済み)のときはエラー表示してカレンダーを再取得する", async () => {
+    let calendarCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "見つからない" }), { status: 404 });
+        }
+        calendarCalls += 1;
+        return new Response(
+          JSON.stringify({
+            year: 2026,
+            month: 12,
+            events: calendarCalls === 1 ? calendarEvents : [calendarEvents[1]],
+          }),
+        );
+      }),
+    );
+
+    render(<AdminEventCalendarPage initialYear={2026} initialMonth={12} />);
+    expect(await screen.findByText("通報イベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: 見つからない",
+    );
+    await waitFor(() => expect(calendarCalls).toBe(2));
+  });
+
+  it("削除が API エラー(500)のときはエラー表示しカレンダーを残す", async () => {
+    let calendarCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "サーバーエラー" }), { status: 500 });
+        }
+        calendarCalls += 1;
+        return new Response(JSON.stringify({ year: 2026, month: 12, events: calendarEvents }));
+      }),
+    );
+
+    render(<AdminEventCalendarPage initialYear={2026} initialMonth={12} />);
+    expect(await screen.findByText("通報イベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "イベントを削除できませんでした: サーバーエラー",
+    );
+    expect(screen.getAllByText("通報イベント").length).toBeGreaterThanOrEqual(1);
+    expect(calendarCalls).toBe(1);
+  });
+
+  it("削除確認でキャンセルすると DELETE を送らない", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${url}`);
+        return new Response(JSON.stringify({ year: 2026, month: 12, events: calendarEvents }));
+      }),
+    );
+
+    render(<AdminEventCalendarPage initialYear={2026} initialMonth={12} />);
+    expect(await screen.findByText("通報イベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0]).toContain("通報イベント");
+    expect(confirmSpy.mock.calls[0][0]).toContain("中止のお知らせ");
+    expect(confirmSpy.mock.calls[0][0]).toContain("元に戻せません");
+    expect(calls.some((c) => c.startsWith("DELETE "))).toBe(false);
+    expect(screen.getAllByText("通報イベント").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("削除中に 401 が返ったら onUnauthorized を呼ぶ", async () => {
+    const onUnauthorized = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.endsWith("/events/100")) {
+          return new Response(JSON.stringify({ error: "認証が必要です" }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ year: 2026, month: 12, events: calendarEvents }));
+      }),
+    );
+
+    render(
+      <AdminEventCalendarPage
+        initialYear={2026}
+        initialMonth={12}
+        onUnauthorized={onUnauthorized}
+      />,
+    );
+    expect(await screen.findByText("通報イベント")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "2026年12月20日" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0]);
+
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
