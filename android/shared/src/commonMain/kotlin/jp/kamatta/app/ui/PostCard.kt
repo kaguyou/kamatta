@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +49,12 @@ fun PostCard(
     onVotePoll: ((Int) -> Unit)? = null,
     onDeleteConfirmed: (() -> Unit)? = null,
     maxBodyLines: Int = Int.MAX_VALUE,
+    // sd22-1: 投稿者を押したらユーザープロフィール画面へ(null なら押せない)
+    onClickAuthor: ((Long) -> Unit)? = null,
+    // sd06-1: 他人の投稿の「通報」(null なら出さない)
+    onReport: (() -> Unit)? = null,
+    // sd19-25・36: 自分のプロフィールの投稿だけに出す「編集」「固定」などの追加ボタン
+    extraActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -99,7 +106,15 @@ fun PostCard(
 
             // 投稿者ヘッダー
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (onClickAuthor != null) {
+                            Modifier.clickable { onClickAuthor(post.author.userId) }
+                        } else {
+                            Modifier
+                        },
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -292,6 +307,23 @@ fun PostCard(
                         )
                     }
                 }
+                if (onReport != null && !post.canDelete) {
+                    TextButton(onClick = onReport) {
+                        Text(
+                            text = "通報",
+                            fontSize = 12.sp,
+                            color = KamattaColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+            if (extraActions != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                    content = extraActions,
+                )
             }
         }
     }

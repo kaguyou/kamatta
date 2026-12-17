@@ -1,0 +1,221 @@
+package jp.kamatta.app.ui
+
+import jp.kamatta.app.data.ApiException
+import jp.kamatta.app.data.SocialApi
+import jp.kamatta.app.data.UpdateProfileRequest
+import jp.kamatta.app.data.UploadFileSpec
+import jp.kamatta.app.platform.MediaPickResult
+import jp.kamatta.app.platform.MediaPicker
+import jp.kamatta.app.platform.TokenStorage
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class ProfileEditUiState(
+    val isLoading: Boolean = true,
+    val isStaff: Boolean = false,
+    val college: String? = null,
+    val departmentName: String? = null,
+    val availableGrades: List<Int> = emptyList(),
+    val displayName: String = "",
+    val grade: Int? = null,
+    val bio: String = "",
+    val iconUrlInput: String = "",
+    val headerUrlInput: String = "",
+    val isUploadingImage: Boolean = false,
+    val isSaving: Boolean = false,
+    val saved: Boolean = false,
+    val validationError: String? = null,
+    val infoMessage: String? = null,
+    val errorMessage: String? = null,
+    val sessionExpired: Boolean = false,
+)
+
+/** sd20 プロフィール編集画面の Presenter。 */
+class ProfileEditPresenter(
+    private val socialApi: SocialApi,
+    private val tokenStorage: TokenStorage,
+    private val mediaPicker: MediaPicker,
+) {
+    private val _state = MutableStateFlow(ProfileEditUiState())
+    val state: StateFlow<ProfileEditUiState> = _state.asStateFlow()
+
+    /** sd20-1〜9: 編集対象のプロフィール初期情報を取得する。 */
+    suspend fun load() {
+        val token = tokenStorage.load()
+        if (token.isNullOrBlank()) {
+            expireSession()
+            return
+        }
+        _state.update { it.copy(isLoading = true, errorMessage = null) }
+        runCatching { socialApi.getEditableProfile(token) }.fold(
+            onSuccess = { res ->
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isStaff = res.isStaff,
+                        college = res.college,
+                        departmentName = res.departmentName,
+                        availableGrades = res.availableGrades,
+                        displayName = res.displayName,
+                        grade = res.grade,
+                        bio = res.bio.orEmpty(),
+                        iconUrlInput = res.iconStoragePath.orEmpty(),
+                        headerUrlInput = res.headerStoragePath.orEmpty(),
+                        errorMessage = null,
+                    )
+                }
+            },
+            onFailure = { handleFailure(it) },
+        )
+    }
+
+    fun updateDisplayName(value: String) {
+        _state.update { it.copy(displayName = value, validationError = null) }
+    }
+
+    fun selectGrade(grade: Int?) {
+        _state.update { it.copy(grade = grade, validationError = null) }
+    }
+
+    fun updateBio(value: String) {
+        _state.update { it.copy(bio = value, validationError = null) }
+    }
+
+    fun updateIconUrlInput(value: String) {
+        _state.update { it.copy(iconUrlInput = value, validationError = null) }
+    }
+
+    fun updateHeaderUrlInput(value: String) {
+        _state.update { it.copy(headerUrlInput = value, validationError = null) }
+    }
+
+    /** sd20-10・16〜19: 端末からアイコン画像を選び、署名付き URL へアップロードする。 */
+    suspend fun pickAndUploadIcon() {
+        pickAndUpload(isHeader = false)
+    }
+
+    /** sd20-10・16〜19: 端末からヘッダー画像を選び、署名付き URL へアップロードする。 */
+    suspend fun pickAndUploadHeader() {
+        pickAndUpload(isHeader = true)
+    }
+
+    private suspend fun pickAndUpload(isHeader: Boolean) {
+        val token = tokenStorage.load() ?: return expireSession()
+        when (val picked = mediaPicker.pickPhotos(maxCount = 1)) {
+            MediaPickResult.Cancelled -> return
+            is MediaPickResult.Error -> {
+                _state.update { it.copy(errorMessage = picked.message) }
+                return
+            }
+            is MediaPickResult.Success -> {
+                val file = picked.items.firstOrNull() ?: return
+                _state.update { it.copy(isUploadingImage = true, errorMessage = null, infoMessage = null) }
+                runCatching {
+                    val issued = socialApi.issueProfileImageUploadUrl(
+                        token,
+                        UploadFileSpec(
+                            contentType = file.contentType,
+                            sizeBytes = file.bytes.size.toLong(),
+                        ),
+                    )
+                    socialApi.uploadBinary(issued.uploadUrl, issued.contentType, file.bytes)
+                    issued.storagePath
+                }.fold(
+                    onSuccess = { storagePath ->
+                        _state.update { s ->
+                            if (isHeader) {
+                                s.copy(
+                                    isUploadingImage = false,
+                                    headerUrlInput = storagePath,
+                                    infoMessage = "ヘッダー画像をアップロードしました。保存を押すと反映されます",
+                                )
+                            } else {
+                                s.copy(
+                                    isUploadingImage = false,
+                                    iconUrlInput = storagePath,
+                                    infoMessage = "アイコン画像をアップロードしました。保存を押すと反映されます",
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { handleFailure(it) },
+                )
+            }
+        }
+    }
+
+    /** sd20-14〜28: 入力内容を検証してプロフィールを更新する。 */
+    suspend fun save(): Boolean {
+        val token = tokenStorage.load()
+        if (token.isNullOrBlank()) {
+            expireSession()
+            return false
+        }
+        val current = _state.value
+        val name = current.displayName.trim()
+        if (name.isEmpty()) {
+            // sd20-28: 名前の入力が必要であることを表示する
+            _state.update { it.copy(validationError = "名前を入力してください") }
+            return false
+        }
+        if (name.length > 100) {
+            _state.update { it.copy(validationError = "名前は 100 文字以内で入力してください") }
+            return false
+        }
+        val bio = current.bio.trim().takeIf { it.isNotEmpty() }
+        if (bio != null && bio.length > 200) {
+            _state.update { it.copy(validationError = "自己紹介は 200 文字以内で入力してください") }
+            return false
+        }
+        val grade = if (current.isStaff) null else current.grade
+        val icon = current.iconUrlInput.trim().takeIf { it.isNotEmpty() }
+        val header = current.headerUrlInput.trim().takeIf { it.isNotEmpty() }
+
+        _state.update { it.copy(isSaving = true, validationError = null, errorMessage = null) }
+        return runCatching {
+            socialApi.updateProfile(
+                token,
+                UpdateProfileRequest(
+                    displayName = name,
+                    grade = grade,
+                    bio = bio,
+                    iconUrl = icon,
+                    headerUrl = header,
+                ),
+            )
+        }.fold(
+            onSuccess = {
+                _state.update { it.copy(isSaving = false, saved = true) }
+                true
+            },
+            onFailure = { e ->
+                handleFailure(e)
+                false
+            },
+        )
+    }
+
+    private fun expireSession() {
+        tokenStorage.clear()
+        _state.update {
+            it.copy(isLoading = false, isUploadingImage = false, isSaving = false, sessionExpired = true)
+        }
+    }
+
+    private fun handleFailure(e: Throwable) {
+        if (e is ApiException && e.statusCode == 401) {
+            expireSession()
+        } else {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    isUploadingImage = false,
+                    isSaving = false,
+                    errorMessage = e.message ?: "通信エラーが発生しました",
+                )
+            }
+        }
+    }
+}

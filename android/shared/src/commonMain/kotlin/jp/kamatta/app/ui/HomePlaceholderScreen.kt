@@ -52,6 +52,12 @@ fun HomePlaceholderScreen(
     onSessionExpired: () -> Unit,
     initialTab: HomeTab = HomeTab.TIMELINE,
     mapTabContent: (@Composable () -> Unit)? = null,
+    // sd19-1: 左上のプロフィール(fragment_timeline.xml btn1)。null なら出さない
+    onOpenProfile: (() -> Unit)? = null,
+    // sd16-1: 右上の通知ベル(fragment_timeline.xml btn2)。null なら出さない
+    onOpenNotifications: (() -> Unit)? = null,
+    onOpenUserProfile: ((Long) -> Unit)? = null,
+    onReportPost: ((Long) -> Unit)? = null,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var hasUnreadDm by remember { mutableStateOf(false) }
@@ -67,19 +73,43 @@ fun HomePlaceholderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = selectedTab.label,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
-                    )
-                    TextButton(onClick = onOpenSettings) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onOpenProfile != null) {
+                            TextButton(onClick = onOpenProfile) {
+                                Text(
+                                    text = "プロフィール",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KamattaColors.OnPrimaryContainer,
+                                )
+                            }
+                        }
                         Text(
-                            text = "設定",
-                            fontSize = 14.sp,
+                            text = selectedTab.label,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = KamattaColors.OnPrimaryContainer,
+                            color = KamattaColors.TextPrimary,
                         )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onOpenNotifications != null) {
+                            TextButton(onClick = onOpenNotifications) {
+                                Text(
+                                    text = "通知",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KamattaColors.OnPrimaryContainer,
+                                )
+                            }
+                        }
+                        TextButton(onClick = onOpenSettings) {
+                            Text(
+                                text = "設定",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = KamattaColors.OnPrimaryContainer,
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(color = KamattaColors.Border)
@@ -128,6 +158,8 @@ fun HomePlaceholderScreen(
                     onOpenPostDetail = onOpenPostDetail,
                     onUnreadDmChanged = { hasUnreadDm = it },
                     onSessionExpired = onSessionExpired,
+                    onOpenUserProfile = onOpenUserProfile,
+                    onReportPost = onReportPost,
                 )
             } else {
                 Column(
