@@ -102,6 +102,8 @@ gen-docs: gen-classdiag
 	 else echo "WARNING: SEQDIAG_PDF=$(SEQDIAG_PDF) が無いので docs/references/seqdiag/ は作り直さない(make gen-seqdiag SEQDIAG_PDF=<PDF>)" >&2; fi
 	@./scripts/gen-db-schema.sh > docs/generated/db-schema.md
 	@echo "docs/generated/db-schema.md を再生成した"
+	@bash -c '. scripts/find-python.sh; "$${PY[@]}" scripts/gen-table-layout.py'
+	@echo "docs/generated/table-layout/*.md を再生成した"
 
 # 日本語フォントの無い環境で作ると、文字の幅が狭く測られて SVG の文字がつぶれる(make lint-repo が見つけて落とす)
 gen-classdiag:
