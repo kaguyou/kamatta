@@ -658,32 +658,12 @@ td.empty {
   font-size: 24px;
 }
 
-.gbtn-wrap {
-  position: relative;
+/* Google の公式ボタン(GIS の renderButton)をデザインのボタンの場所にそのまま出す(ADR-0108 の追記)。
+   高さは公式ボタンの large(40px)。読み込む前に下の文がずれないよう、同じ高さを先に取っておく */
+.gis-btn {
   display: flex;
-  flex-direction: column;
-}
-
-.gbtn {
-  background: #fff;
-  color: var(--ink);
-  border: 1px solid var(--field);
-  min-height: 52px;
-  display: flex;
-  align-items: center;
   justify-content: center;
-  gap: 10px;
-}
-
-/* Google の公式ボタンを同じ場所に透明で重ねる(ADR-0108) */
-.gis-overlay {
-  position: absolute;
-  inset: 0;
-  opacity: 0.01;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  min-height: 40px;
 }
 
 /* ---- 2 段組み(学内マップ・カレンダー) ---- */

@@ -7,6 +7,13 @@ describe("AdminLoginPage (sd24)", () => {
     window.sessionStorage.clear();
   });
 
+  afterEach(() => {
+    delete window.google;
+    document
+      .querySelectorAll('script[src="https://accounts.google.com/gsi/client"]')
+      .forEach((el) => el.remove());
+  });
+
   it("開発用ログインで dev:<sub>:<email> を送り成功時に sessionStorage へ保存する", async () => {
     const onLoginSuccess = vi.fn();
     const fetchMock = vi.fn(
@@ -89,6 +96,74 @@ describe("AdminLoginPage (sd24)", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/admin/auth/login",
       expect.objectContaining({ body: JSON.stringify({ id_token: idToken }) }),
+    );
+  });
+
+  it("Google の公式ボタンを隠さずにそのまま描き、デザインの偽のボタンは出さない", () => {
+    const initialize = vi.fn();
+    const renderButton = vi.fn();
+    window.google = { accounts: { id: { initialize, renderButton } } };
+
+    render(
+      <AdminLoginPage
+        onLoginSuccess={vi.fn()}
+        googleClientId="test-client-id"
+        devAuthEnabled={false}
+      />,
+    );
+
+    expect(initialize).toHaveBeenCalledWith(
+      expect.objectContaining({ client_id: "test-client-id" }),
+    );
+    const container = screen.getByTestId("gis-button-container");
+    expect(renderButton).toHaveBeenCalledWith(
+      container,
+      expect.objectContaining({
+        theme: "outline",
+        size: "large",
+        text: "signin_with",
+        width: 376,
+        locale: "ja",
+      }),
+    );
+    // 透明に重ねる形をやめた(ADR-0108 の追記): 公式ボタンの入れ物は見える、偽のボタンは無い
+    expect(container).not.toHaveClass("gis-overlay");
+    expect(screen.queryByRole("button", { name: /Googleでログイン/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("Google ログインのスクリプトを読み込めなかったら、見える形で知らせる", async () => {
+    render(
+      <AdminLoginPage
+        onLoginSuccess={vi.fn()}
+        googleClientId="test-client-id"
+        devAuthEnabled={false}
+      />,
+    );
+
+    const script = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]',
+    );
+    expect(script).not.toBeNull();
+    fireEvent.error(script!);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Google ログインを読み込めませんでした。通信や拡張機能の設定を確かめて、再読み込みしてください。",
+    );
+  });
+
+  it("Google ログインのスクリプトが決まった時間内に使えるようにならなければ、見える形で知らせる", async () => {
+    render(
+      <AdminLoginPage
+        onLoginSuccess={vi.fn()}
+        googleClientId="test-client-id"
+        devAuthEnabled={false}
+        gisLoadTimeoutMs={10}
+      />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Google ログインを読み込めませんでした。",
     );
   });
 });

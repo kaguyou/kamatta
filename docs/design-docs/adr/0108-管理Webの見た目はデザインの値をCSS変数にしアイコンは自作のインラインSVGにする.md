@@ -31,3 +31,13 @@ UI ライブラリや CSS の仕組み(Tailwind・CSS Modules・アイコンの�
 - 良くなること: 全画面の色・大きさ・角丸・部品の形がデザインと揃う。デザインの値が変わったら `index.css` の変数とクラスを直せば全画面に効く
 - 悪くなること: クラス名が全体で共有になるので、新しいクラスを足すときに既存の名前と衝突しないか確かめる必要がある(デザインの `.nw` は「変更後」の印だが、管理 Web では折り返さない列に使っているので、印は `.newb` にした)
 - 変わるファイル・文書: `admin-web/index.html`、`admin-web/src/index.css`、`admin-web/src/components/icons.tsx`、`admin-web/src/components/Dialog.tsx`、`admin-web/src/components/Banner.tsx`、`admin-web/src/components/KeyValue.tsx`、`admin-web/src/components/LogoutDialog.tsx`、`admin-web/src/components/EventParts.tsx`、`admin-web/src/utils/dateFormat.ts`、`admin-web/AGENTS.md`、`docs/design-docs/admin-web-design-map.md`、`docs/design-docs/index.md`
+
+## 追記(2026-12-21 レビュー対応): Google ログインは公式ボタンをそのまま見せる
+- 変えたこと: 「決めたこと」の最後の項目(デザインのボタンの上に公式ボタンを透明に重ねる)をやめ、Google の公式ボタン(GIS の `renderButton`。`theme: "outline"`・`size: "large"`・`text: "signin_with"`・`locale: "ja"`・幅 376px)をデザインのカードの中のボタンの場所にそのまま出す。デザインの白いボタン(G のロゴと「Googleでログイン」)は描かない。上の「検討した選択肢」の「Google の公式ボタンをそのまま出す」を採る
+- 理由:
+  - Google のブランドの決まり(Sign in with Google branding guidelines)は、公式ボタンか決まりどおりに描いたボタンを、見える形で押させることを求める。見えないボタンを押させる形はこれに沿わない
+  - アクセシビリティ: 透明の公式ボタンにキーボードの焦点が来ても焦点の枠が見えず、見えているボタンは `tabIndex=-1`・`aria-hidden` で操作できなかった。見えているボタン(52px)と公式ボタン(40px)の高さが違い、上下 6px は押しても何も起きなかった
+  - GIS のスクリプトが読み込めないとき(広告ブロック・通信の失敗)、見えているボタンを押しても何も起きず、理由も出なかった
+- 読み込めないときの扱い: スクリプトの `error`、読み込んだのに `window.google.accounts.id` が無いとき、10 秒たっても使えないときは、「Google ログインを読み込めませんでした。通信や拡張機能の設定を確かめて、再読み込みしてください。」を `role="alert"` で出す。失敗したスクリプトのタグは外し、次にこの画面を開いたときに読み込み直す
+- 見た目の違い: ボタンの高さはデザインの 52px でなく公式の 40px、文言とロゴの形は Google が描くもの。対応表(`docs/design-docs/admin-web-design-map.md`)の P2-Admin-Login を「一部」にした
+- 変わるファイル: `admin-web/src/pages/AdminLoginPage.tsx`・`admin-web/src/pages/AdminLoginPage.test.tsx`・`admin-web/src/index.css`(`.gbtn`・`.gis-overlay` をやめて `.gis-btn`)・`admin-web/src/components/icons.tsx`(使わなくなった `GoogleIcon` を消す)・`docs/design-docs/admin-web-design-map.md`

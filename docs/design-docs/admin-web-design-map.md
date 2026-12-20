@@ -8,7 +8,7 @@
 
 | デザイン | 画面(sd)・ハッシュ | 状態 | 結果 | 違うところ(Issue) |
 |---|---|---|---|---|
-| P2-Admin-Login | sd24 `AdminLoginPage`(ログイン前) | 初期表示 | 合わせた | 開発用ログインのカードは `import.meta.env.DEV` のときだけ下に出る(本番ビルドには出ない) |
+| P2-Admin-Login | sd24 `AdminLoginPage`(ログイン前) | 初期表示 | 一部 | ボタンはデザインの白いボタンでなく、Google の公式ボタン(GIS の `renderButton`、outline・large・「Google でログイン」・幅 376px)をそのまま出す。Google のブランドの決まり(見える公式ボタンを押させる)と、キーボードの焦点が見えること・押せない帯が無いことのため(ADR-0108 の追記)。高さは公式の 40px(デザインは 52px)。GIS を読み込めないときは「Google ログインを読み込めませんでした。…」を出す。開発用ログインのカードは `import.meta.env.DEV` のときだけ下に出る(本番ビルドには出ない) |
 | (書き出し無し: Main「通報対象閲覧」) | sd25 `ReportsPage` `#/reports` | 一覧 | 一部 | デザインのファイルが書き出されていない。共通の部品(統計のカード・タブ・表・バッジ)で組んだ(#151) |
 | P2-Admin-Report-Detail | sd26 `ReportDetailPage` `#/reports/{id}` | 未対応の投稿の通報 | 合わせた | 停止理由はデザインに無いので、「アカウントを停止」で停止申請と同じ形のダイアログを開く |
 | P2-Admin-Search | sd27 `AdminSearchPage` `#/search` | ユーザー検索の結果 | 一部 | 「アカウント」列はメールアドレス(デザインの「user_14」に当たる値が無い) |

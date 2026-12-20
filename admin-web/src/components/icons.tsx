@@ -19,27 +19,6 @@ function Stroke({ size, width, d }: { size: number; width: number; d: string }) 
   );
 }
 
-/** 管理者ログインの Google ロゴ(P2-Admin-Login) */
-export function GoogleIcon({ size = 20 }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        fill="#4285F4"
-        d="M23 12.27c0-.82-.07-1.6-.21-2.36H12v4.47h6.17a5.28 5.28 0 01-2.29 3.46v2.87h3.7c2.17-2 3.42-4.94 3.42-8.44z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 23.5c3.1 0 5.7-1.03 7.6-2.79l-3.7-2.87c-1.03.69-2.35 1.1-3.9 1.1-3 0-5.54-2.02-6.45-4.74H1.73v2.97A11.5 11.5 0 0012 23.5z"
-      />
-      <path fill="#FBBC05" d="M5.55 14.2a6.9 6.9 0 010-4.4V6.83H1.73a11.5 11.5 0 000 10.34z" />
-      <path
-        fill="#EA4335"
-        d="M12 5.06c1.69 0 3.2.58 4.4 1.72l3.28-3.28A11.04 11.04 0 0012 .5 11.5 11.5 0 001.73 6.83L5.55 9.8C6.46 7.08 9 5.06 12 5.06z"
-      />
-    </svg>
-  );
-}
-
 /** 完了の帯のチェック(P2-Admin-Add-Done) */
 export function CheckIcon({ size = 16 }: IconProps) {
   return <Stroke size={size} width={3} d="M5 12l5 5 9-10" />;
