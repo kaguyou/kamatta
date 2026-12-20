@@ -1,6 +1,9 @@
 package jp.kamatta.app.ui
 
 // 学生アプリ共通の画像・アバター・添付写真グリッド・動画プレースホルダ UI(ADR-0095)。
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_shape_cd5d5
+import jp.kamatta.app.generated.resources.ic_shape_e2b66
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +76,8 @@ private fun rememberMediaImageRequest(
 
 /**
  * ユーザーの丸アイコン。
- * `localBytes` または `iconUrl` があれば実画像を表示し、未設定・読み込み中・取得失敗時は既存の頭文字丸表示を維持する。
+ * `localBytes` または `iconUrl` があれば実画像を表示し、未設定・読み込み中・取得失敗時はデザインの丸(bg_oval_avatar)に
+ * 人のアイコン(ic_shape_e2b66。fragment_settings.xml の 52dp に 24dp と同じ割合)を出す。`fallbackInitial`・`fontSize` は互換のために残す。
  * 一覧の行では名前の隣と読み上げが重複するため `contentDescription` は既定 `null` とし、プロフィール画面の大きいアイコンのみ指定する。
  */
 @Composable
@@ -99,11 +102,11 @@ fun UserAvatar(
         contentAlignment = Alignment.Center,
     ) {
         if (request == null || !loaded) {
-            Text(
-                text = fallbackInitial,
-                fontSize = fontSize,
-                fontWeight = FontWeight.Bold,
-                color = KamattaColors.OnPrimaryContainer,
+            KamattaIcon(
+                icon = Res.drawable.ic_shape_e2b66,
+                contentDescription = null,
+                size = size * 0.46f,
+                tint = KamattaColors.OnPrimaryContainer,
             )
         }
         if (request != null) {
@@ -287,7 +290,7 @@ fun VideoPlaceholderBox(
             .fillMaxWidth()
             .height(height),
         shape = RoundedCornerShape(cornerRadius),
-        color = Color(0xFF1F242D),
+        color = KamattaColors.VideoBackground,
         border = BorderStroke(1.dp, KamattaColors.Border),
     ) {
         Column(
@@ -295,26 +298,22 @@ fun VideoPlaceholderBox(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
+            // 再生の印(fragment_post_new_d.xml の ic_shape_cd5d5)を半透明の丸に載せる
             Box(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(Color(0x55FFFFFF)),
+                    .background(KamattaColors.TextPrimaryA73),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "▶",
-                    fontSize = 18.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                )
+                KamattaIcon(Res.drawable.ic_shape_cd5d5, "動画", 20.dp, KamattaColors.White)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "動画",
-                fontSize = 12.sp,
+                fontSize = KamattaTextSize.T12,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = KamattaColors.White,
             )
         }
     }

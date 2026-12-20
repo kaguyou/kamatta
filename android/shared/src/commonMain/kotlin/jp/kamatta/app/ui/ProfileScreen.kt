@@ -1,6 +1,9 @@
 package jp.kamatta.app.ui
 
 // sd19 プロフィール画面(自分のプロフィール・投稿/イベント/共有タブ・投稿の本文編集・固定/解除・削除・設定・プロフィール編集・フォロー一覧)。
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_edit_18
+import jp.kamatta.app.generated.resources.ic_shape_b1c8a
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -480,29 +483,22 @@ fun ProfileScreen(
                                     onDeleteConfirmed = {
                                         scope.launch { presenter.deletePost(post.postId) }
                                     },
-                                    extraActions = if (ui.selectedTab == ProfileTab.POSTS) {
-                                        {
-                                            TextButton(onClick = { presenter.startEditPost(post) }) {
-                                                Text(
-                                                    text = "編集",
-                                                    fontSize = 12.sp,
-                                                    color = KamattaColors.OnPrimaryContainer,
-                                                )
-                                            }
-                                            TextButton(
-                                                onClick = {
-                                                    scope.launch { presenter.togglePinPost(post.postId) }
-                                                },
-                                            ) {
-                                                Text(
-                                                    text = if (post.isPinned) "固定解除" else "固定",
-                                                    fontSize = 12.sp,
-                                                    color = KamattaColors.OnPrimaryContainer,
-                                                )
-                                            }
-                                        }
+                                    // sd19-25・36: 自分の投稿の ⋯ から「固定する」「編集」(fragment_profile_menu.xml)
+                                    menuItems = if (ui.selectedTab == ProfileTab.POSTS) {
+                                        listOf(
+                                            PostMenuItem(
+                                                label = if (post.isPinned) "固定を外す" else "固定する",
+                                                icon = Res.drawable.ic_shape_b1c8a,
+                                                onClick = { scope.launch { presenter.togglePinPost(post.postId) } },
+                                            ),
+                                            PostMenuItem(
+                                                label = "編集",
+                                                icon = Res.drawable.ic_edit_18,
+                                                onClick = { presenter.startEditPost(post) },
+                                            ),
+                                        )
                                     } else {
-                                        null
+                                        emptyList()
                                     },
                                 )
                             }

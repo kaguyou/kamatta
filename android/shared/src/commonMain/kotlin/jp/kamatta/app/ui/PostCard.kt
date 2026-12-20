@@ -1,7 +1,7 @@
 package jp.kamatta.app.ui
 
-// sd39 投稿へのリアクション(共通)・sd41 投稿の削除(共通) を含む共通の投稿カード UI。
-import androidx.compose.foundation.BorderStroke
+// sd39 投稿へのリアクション(共通)・sd41 投稿の削除(共通) を含む共通の投稿カード UI(fragment_timeline.xml の 1 件)。
+// 白・border の線・角丸 16。頭(アバター 40dp・名前 14sp 太字・相対時刻 12sp)→ 本文 14sp → 写真 → いいね/共有/コメント/通報(自分の投稿は ⋯)。
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,17 +13,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,13 +26,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.PostItem
 import jp.kamatta.app.data.PostPoll
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_delete
+import jp.kamatta.app.generated.resources.ic_flag
+import jp.kamatta.app.generated.resources.ic_heart
+import jp.kamatta.app.generated.resources.ic_more
+import jp.kamatta.app.generated.resources.ic_question
+import jp.kamatta.app.generated.resources.ic_shape_a0d22
+import jp.kamatta.app.generated.resources.ic_shape_7fb9b
+import jp.kamatta.app.generated.resources.ic_share
 import jp.kamatta.app.util.formatJstMonthDayTime
+import jp.kamatta.app.util.formatRelativeTime
+import org.jetbrains.compose.resources.DrawableResource
+
+/** 自分の投稿の ⋯ メニューの 1 行(fragment_profile_menu.xml: アイコン 18dp + 14sp・高さ 48)。 */
+data class PostMenuItem(
+    val label: String,
+    val icon: DrawableResource,
+    val onClick: () -> Unit,
+    val danger: Boolean = false,
+)
 
 @Composable
 fun PostCard(
@@ -49,250 +64,269 @@ fun PostCard(
     onClickComment: (() -> Unit)? = null,
     onVotePoll: ((Int) -> Unit)? = null,
     onDeleteConfirmed: (() -> Unit)? = null,
+    // タイムラインは 3 行で切る(fragment_timeline.xml の maxLines=3)。詳細は全文
     maxBodyLines: Int = Int.MAX_VALUE,
     // sd22-1: 投稿者を押したらユーザープロフィール画面へ(null なら押せない)
     onClickAuthor: ((Long) -> Unit)? = null,
     // sd06-1: 他人の投稿の「通報」(null なら出さない)
     onReport: (() -> Unit)? = null,
-    // sd19-25・36: 自分のプロフィールの投稿だけに出す「編集」「固定」などの追加ボタン
-    extraActions: (@Composable RowScope.() -> Unit)? = null,
+    // sd19-25・36: 自分のプロフィールの投稿だけに出す「固定する」「編集」(⋯ メニューに入れる。削除は自動で最後に付く)
+    menuItems: List<PostMenuItem> = emptyList(),
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     if (showDeleteDialog && onDeleteConfirmed != null) {
-        // sd41-2〜3: 削除の確認ダイアログ
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text("投稿を削除しますか？", fontWeight = FontWeight.Bold) },
-            text = { Text("削除した投稿はタイムラインから消え、元に戻せません。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteDialog = false
-                        onDeleteConfirmed()
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = KamattaColors.Error),
-                ) {
-                    Text("削除", fontWeight = FontWeight.Bold)
-                }
+        // sd41-2〜3: 削除の確認ダイアログ(fragment_event_host_delete.xml と同じ形)
+        KamattaDialog(
+            title = "投稿を削除しますか？",
+            message = "削除した投稿はタイムラインから消え、元に戻せません。",
+            icon = Res.drawable.ic_delete,
+            confirmText = "削除する",
+            onConfirm = {
+                showDeleteDialog = false
+                onDeleteConfirmed()
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("キャンセル")
-                }
-            },
+            onDismiss = { showDeleteDialog = false },
         )
     }
 
-    val cardModifier = Modifier
-        .fillMaxWidth()
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+    val allMenuItems = buildList {
+        addAll(menuItems)
+        if (post.canDelete && onDeleteConfirmed != null) {
+            add(PostMenuItem("削除", Res.drawable.ic_shape_a0d22, { showDeleteDialog = true }, danger = true))
+        }
+    }
 
-    Surface(
-        modifier = cardModifier,
-        shape = RoundedCornerShape(16.dp),
-        color = KamattaColors.Surface,
-        border = BorderStroke(1.dp, KamattaColors.Border),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            if (!post.sharedByDisplayName.isNullOrBlank()) {
+    KamattaCard(onClick = onClick) {
+        if (!post.sharedByDisplayName.isNullOrBlank()) {
+            Row(
+                modifier = Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                KamattaIcon(Res.drawable.ic_share, null, 14.dp, KamattaColors.TextSecondary)
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = "${post.sharedByDisplayName} さんが共有",
-                    fontSize = 11.sp,
+                    fontSize = KamattaTextSize.T11,
                     color = KamattaColors.TextSecondary,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(modifier = Modifier.height(6.dp))
             }
+        }
 
-            // 投稿者ヘッダー
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (onClickAuthor != null) {
-                            Modifier.clickable { onClickAuthor(post.author.userId) }
-                        } else {
-                            Modifier
-                        },
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                UserAvatar(
-                    iconUrl = post.author.iconUrl,
-                    displayName = post.author.displayName,
-                    size = 38.dp,
-                    fontSize = 15.sp,
+        // 投稿者ヘッダー(アバター 40dp・名前・時刻)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onClickAuthor != null) {
+                        Modifier.clickable { onClickAuthor(post.author.userId) }
+                    } else {
+                        Modifier
+                    },
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = post.author.displayName.ifEmpty { "利用者" },
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (post.author.isStaff) {
-                            // product-specs/アカウントと設定.md: 教職員バッジ
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = KamattaColors.PrimaryContainer,
-                            ) {
-                                Text(
-                                    text = "教職員",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KamattaColors.OnPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
-                    val subtitle = buildList {
-                        if (!post.author.isStaff) {
-                            post.author.affiliationSubtitle()?.let { add(it) }
-                        }
-                        if (post.visibility == "selected_departments") {
-                            add("学科限定")
-                        }
-                    }.joinToString(" ・ ")
-                    if (subtitle.isNotEmpty()) {
-                        Text(
-                            text = subtitle,
-                            fontSize = 11.sp,
-                            color = KamattaColors.TextSecondary,
-                        )
-                    }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = formatPostedAt(post.postedAt),
-                        fontSize = 11.sp,
-                        color = KamattaColors.TextSecondary,
-                    )
-                    if (post.isEdited) {
-                        // product-specs/投稿とDM.md: 更新日時が入っていれば「編集済み」表示
-                        Text(
-                            text = "編集済み",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.OnPrimaryContainer,
-                        )
-                    }
-                }
-            }
-
-            if (!post.place.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = KamattaColors.SurfaceVariant,
-                ) {
-                    Text(
-                        text = "場所: ${post.place}",
-                        fontSize = 11.sp,
-                        color = KamattaColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = post.body,
-                fontSize = 14.sp,
-                lineHeight = 21.sp,
-                color = KamattaColors.TextPrimary,
-                maxLines = maxBodyLines,
-                overflow = TextOverflow.Ellipsis,
+                .padding(start = 14.dp, top = 12.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UserAvatar(
+                iconUrl = post.author.iconUrl,
+                displayName = post.author.displayName,
+                size = 40.dp,
             )
-
-            // 添付写真・動画表示(sd03・sd05・ADR-0095)
-            if (post.media.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                val sortedMedia = post.media.sortedBy { it.sortOrder }
-                if (sortedMedia.any { it.fileKind == "video" }) {
-                    VideoPlaceholderBox()
-                } else {
-                    PhotoGrid(photoUrls = sortedMedia.map { it.url })
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = post.author.displayName.ifEmpty { "利用者" },
+                        fontSize = KamattaTextSize.T14,
+                        fontWeight = FontWeight.Bold,
+                        color = KamattaColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (post.author.isStaff) {
+                        // product-specs/アカウントと設定.md: 教職員バッジ(fragment_profile_other_staff.xml)
+                        Spacer(Modifier.width(6.dp))
+                        StatusBadge("教職員", KamattaColors.PrimaryContainer, KamattaColors.OnPrimaryContainer)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = formatRelativeTime(post.postedAt),
+                        fontSize = KamattaTextSize.T12,
+                        color = KamattaColors.TextSecondary,
+                    )
+                }
+                val subtitle = buildList {
+                    if (!post.author.isStaff) {
+                        post.author.affiliationSubtitle()?.let { add(it) }
+                    }
+                    if (post.visibility == "selected_departments") add("学科限定")
+                    // product-specs/投稿とDM.md: 更新日時が入っていれば「編集済み」表示
+                    if (post.isEdited) add("編集済み")
+                }.joinToString(" · ")
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = KamattaTextSize.T11,
+                        color = KamattaColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
+        }
 
-            // アンケート表示・投票(sd39-35〜46)
-            if (post.poll != null) {
-                Spacer(modifier = Modifier.height(10.dp))
+        if (!post.place.isNullOrBlank()) {
+            StatusBadge(
+                label = post.place,
+                background = KamattaColors.SurfaceVariant,
+                foreground = KamattaColors.TextSecondary,
+                modifier = Modifier.padding(start = 14.dp, top = 8.dp),
+            )
+        }
+
+        Text(
+            text = post.body,
+            fontSize = KamattaTextSize.T14,
+            lineHeight = 22.5.sp,
+            color = KamattaColors.TextPrimary,
+            maxLines = maxBodyLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp, end = 14.dp),
+        )
+
+        // 添付写真・動画表示(sd03・sd05・ADR-0095。写真枠は角丸 12・高さ 185.5)
+        if (post.media.isNotEmpty()) {
+            val sortedMedia = post.media.sortedBy { it.sortOrder }
+            Box(Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp)) {
+                if (sortedMedia.any { it.fileKind == "video" }) {
+                    VideoPlaceholderBox(height = 185.5.dp, cornerRadius = 12.dp)
+                } else {
+                    PhotoGrid(photoUrls = sortedMedia.map { it.url }, singleHeight = 185.5.dp, cornerRadius = 12.dp)
+                }
+            }
+        }
+
+        // アンケート表示・投票(sd39-35〜46)
+        if (post.poll != null) {
+            Box(Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp)) {
                 PollSection(
                     poll = post.poll,
                     onVote = { sortOrder -> onVotePoll?.invoke(sortOrder) },
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = KamattaColors.Divider)
-
-            // アクションバー(いいね・共有・コメント・自分の投稿削除)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                TextButton(onClick = onToggleLike) {
-                    Text(
-                        text = if (post.likedByMe) "いいね済 ${post.likeCount}" else "いいね ${post.likeCount}",
-                        fontSize = 12.sp,
-                        fontWeight = if (post.likedByMe) FontWeight.Bold else FontWeight.Normal,
-                        color = if (post.likedByMe) KamattaColors.Error else KamattaColors.TextSecondary,
-                    )
-                }
-                TextButton(onClick = onToggleShare) {
-                    Text(
-                        text = if (post.sharedByMe) "共有済 ${post.shareCount}" else "共有 ${post.shareCount}",
-                        fontSize = 12.sp,
-                        fontWeight = if (post.sharedByMe) FontWeight.Bold else FontWeight.Normal,
-                        color = if (post.sharedByMe) KamattaColors.OnPrimaryContainer else KamattaColors.TextSecondary,
-                    )
-                }
-                if (onClickComment != null) {
-                    TextButton(onClick = onClickComment) {
-                        Text(
-                            text = "コメント ${post.commentCount}",
-                            fontSize = 12.sp,
-                            color = KamattaColors.TextSecondary,
-                        )
-                    }
-                }
-                if (post.canDelete && onDeleteConfirmed != null) {
-                    TextButton(onClick = { showDeleteDialog = true }) {
-                        Text(
-                            text = "削除",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.Error,
-                        )
-                    }
-                }
-                if (onReport != null && !post.canDelete) {
-                    TextButton(onClick = onReport) {
-                        Text(
-                            text = "通報",
-                            fontSize = 12.sp,
-                            color = KamattaColors.TextSecondary,
-                        )
+        // アクションバー(いいね・共有・コメント・通報 / 自分の投稿は ⋯)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 2.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PostActionButton(
+                icon = Res.drawable.ic_heart,
+                label = "いいね ${post.likeCount}",
+                active = post.likedByMe,
+                activeColor = KamattaColors.Error,
+                contentDescription = if (post.likedByMe) "いいねを取り消す" else "いいね",
+                onClick = onToggleLike,
+            )
+            PostActionButton(
+                icon = Res.drawable.ic_share,
+                label = "共有 ${post.shareCount}",
+                active = post.sharedByMe,
+                activeColor = KamattaColors.OnPrimaryContainer,
+                contentDescription = if (post.sharedByMe) "共有を取り消す" else "共有",
+                onClick = onToggleShare,
+            )
+            PostActionButton(
+                icon = Res.drawable.ic_question,
+                label = "コメント ${post.commentCount}",
+                active = false,
+                activeColor = KamattaColors.TextSecondary,
+                contentDescription = "コメント",
+                onClick = onClickComment ?: onClick ?: {},
+            )
+            when {
+                allMenuItems.isNotEmpty() -> PostMenuButton(allMenuItems)
+                onReport != null && !post.canDelete -> {
+                    Box(
+                        modifier = Modifier
+                            .width(44.dp)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onReport)
+                            .semantics { contentDescription = "通報" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KamattaIcon(Res.drawable.ic_flag, null, 18.dp, KamattaColors.TextSecondary)
                     }
                 }
             }
-            if (extraActions != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End,
-                    content = extraActions,
+        }
+    }
+}
+
+/** いいね・共有・コメントの 1 つ(fragment_timeline.xml btn5: 16dp アイコン + 12sp・高さ 44・幅は均等)。 */
+@Composable
+private fun RowScope.PostActionButton(
+    icon: DrawableResource,
+    label: String,
+    active: Boolean,
+    activeColor: androidx.compose.ui.graphics.Color,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val color = if (active) activeColor else KamattaColors.TextSecondary
+    Row(
+        modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .semantics { this.contentDescription = contentDescription }
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        KamattaIcon(icon, null, 16.dp, color)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            fontSize = KamattaTextSize.T12,
+            color = color,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 自分の投稿の ⋯ と、開いたメニュー(fragment_profile_menu.xml: 白・角丸 14・影 8・幅 186)。 */
+@Composable
+private fun PostMenuButton(items: List<PostMenuItem>) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            modifier = Modifier
+                .width(44.dp)
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { open = true }
+                .semantics { contentDescription = "メニュー" },
+            contentAlignment = Alignment.Center,
+        ) {
+            KamattaIcon(Res.drawable.ic_more, null, 18.dp, KamattaColors.TextSecondary)
+        }
+        KamattaDropdownMenu(expanded = open, onDismiss = { open = false }) {
+            items.forEach { item ->
+                KamattaMenuItem(
+                    label = item.label,
+                    icon = item.icon,
+                    danger = item.danger,
+                    onClick = {
+                        open = false
+                        item.onClick()
+                    },
                 )
             }
         }
@@ -333,8 +367,12 @@ private fun PollSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                if (isMyChoice) {
+                    KamattaIcon(Res.drawable.ic_shape_7fb9b, "投票した選択肢", 14.dp, KamattaColors.OnPrimaryContainer)
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
-                    text = if (isMyChoice) "✓ ${option.optionText}" else option.optionText,
+                    text = option.optionText,
                     fontSize = 13.sp,
                     fontWeight = if (isMyChoice) FontWeight.Bold else FontWeight.Normal,
                     color = KamattaColors.TextPrimary,

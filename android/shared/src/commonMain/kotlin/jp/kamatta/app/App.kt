@@ -1,6 +1,8 @@
 package jp.kamatta.app
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -66,6 +68,10 @@ import jp.kamatta.app.ui.FollowListTab
 import jp.kamatta.app.ui.HomePlaceholderScreen
 import jp.kamatta.app.ui.HomeTab
 import jp.kamatta.app.ui.KamattaTheme
+import jp.kamatta.app.ui.ProvideTopBarActions
+import jp.kamatta.app.ui.KamattaToast
+import jp.kamatta.app.ui.KamattaColors
+import jp.kamatta.app.ui.KamattaBottomNav
 import jp.kamatta.app.ui.LocalApiBaseUrl
 import jp.kamatta.app.ui.LoginPresenter
 import jp.kamatta.app.ui.LoginScreen
@@ -206,6 +212,8 @@ fun App(
     }
     var dmRefreshSignal by remember { mutableIntStateOf(0) }
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.CheckingSession) }
+    // sd03-9: 未読の DM の目印(下部ナビの DM の赤い丸)。タイムラインと DM 一覧の取得結果で更新する
+    var hasUnreadDm by remember { mutableStateOf(false) }
     // sd06-28: 通報を受け付けたことを元の画面の上に短く出す
     var toastMessage by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toastMessage) {
@@ -226,8 +234,18 @@ fun App(
 
     CompositionLocalProvider(LocalApiBaseUrl provides apiBaseUrl) {
         KamattaTheme {
-        Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-            Box(modifier = Modifier.fillMaxSize()) {
+        ProvideTopBarActions(
+            // sd19-1: 左上の丸いプロフィールボタン / sd16-1: 右上の通知ベル
+            onOpenProfile = { screen = AppScreen.Profile() },
+            onOpenNotifications = { screen = AppScreen.Notifications },
+        ) {
+        Surface(
+            color = KamattaColors.Background,
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        ) {
+            val nav = bottomNavFor(screen)
+            Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 when (val current = screen) {
                     AppScreen.CheckingSession -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -278,16 +296,14 @@ fun App(
                     }
                     is AppScreen.Home -> {
                         HomePlaceholderScreen(
+                            selectedTab = current.initialTab,
                             timelinePresenter = timelinePresenter,
                             timelineRefreshSignal = timelineRefreshSignal,
-                            onOpenSettings = { screen = AppScreen.Settings },
                             onOpenFilter = { tab, filter -> screen = AppScreen.Filter(tab, filter) },
                             onOpenComposer = { screen = AppScreen.PostComposer },
                             onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId) },
                             onSessionExpired = { screen = AppScreen.Login() },
-                            initialTab = current.initialTab,
-                            onOpenProfile = { screen = AppScreen.Profile() },
-                            onOpenNotifications = { screen = AppScreen.Notifications },
+                            onUnreadDmChanged = { hasUnreadDm = it },
                             onOpenUserProfile = { userId ->
                                 screen = AppScreen.UserProfile(userId, AppScreen.Home(HomeTab.TIMELINE))
                             },
@@ -297,6 +313,9 @@ fun App(
                                     postId,
                                     AppScreen.Home(HomeTab.TIMELINE),
                                 )
+                            },
+                            onOpenCalendar = {
+                                screen = AppScreen.Calendar(returnTo = AppScreen.Home(HomeTab.EVENTS))
                             },
                             mapTabContent = {
                                 CampusMapScreen(
@@ -337,9 +356,6 @@ fun App(
                                     },
                                     onOpenEditor = { id ->
                                         screen = AppScreen.EventEditor(id, AppScreen.Home(HomeTab.EVENTS))
-                                    },
-                                    onOpenCalendar = {
-                                        screen = AppScreen.Calendar(returnTo = AppScreen.Home(HomeTab.EVENTS))
                                     },
                                     onReportEvent = { id ->
                                         screen = AppScreen.Report(
@@ -836,20 +852,58 @@ fun App(
                     }
                 }
                 toastMessage?.let { message ->
-                    Surface(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        color = androidx.compose.ui.graphics.Color(0xE61B1F2A),
-                    ) {
-                        Text(
-                            text = message,
-                            color = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
-                    }
+                    // sd06-28(fragment_report_done.xml): 元の画面の上に短く出す
+                    KamattaToast(
+                        message = message,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp),
+                    )
                 }
+            }
+            if (nav.visible) {
+                KamattaBottomNav(
+                    selected = nav.selected,
+                    hasUnreadDm = hasUnreadDm,
+                    onSelect = { tab -> screen = AppScreen.Home(tab) },
+                )
+            }
             }
         }
         }
+        }
+    }
+}
+
+/** 画面ごとの下部ナビの出し方(レイアウト XML の「選択中のタブ」コメント)。 */
+private data class BottomNavVisibility(val visible: Boolean, val selected: HomeTab?)
+
+private val HiddenNav = BottomNavVisibility(visible = false, selected = null)
+
+/**
+ * 下部ナビを出す画面と選択中のタブ。入力中心の画面(投稿作成・イベント投稿・予定の追加・通報・絞り込み・施設の投稿・ログイン)は出さない。
+ * プロフィール・設定・通知・フォロー一覧・ユーザープロフィールは出すがどれも選択しない(「選択中のタブ: なし」)。
+ * 投稿詳細・イベント詳細・カレンダー・DM トークは開いた元のタブを選ぶ(元がタブでなければレイアウトのタブ)。
+ */
+private fun bottomNavFor(screen: AppScreen): BottomNavVisibility {
+    fun from(returnTo: AppScreen?, default: HomeTab): BottomNavVisibility = when (returnTo) {
+        is AppScreen.Home -> BottomNavVisibility(true, returnTo.initialTab)
+        is AppScreen.Profile, AppScreen.ProfileEdit, is AppScreen.FollowList, is AppScreen.UserProfile,
+        AppScreen.Notifications, AppScreen.Settings,
+        -> BottomNavVisibility(true, null)
+        is AppScreen.Calendar -> from(returnTo.returnTo, default)
+        is AppScreen.EventDetail -> from(returnTo.returnTo, default)
+        is AppScreen.PostDetail -> from(returnTo.returnTo, default)
+        is AppScreen.DmChat -> from(returnTo.returnTo, default)
+        else -> BottomNavVisibility(true, default)
+    }
+    return when (screen) {
+        is AppScreen.Home -> BottomNavVisibility(true, screen.initialTab)
+        is AppScreen.PostDetail -> from(screen.returnTo, HomeTab.TIMELINE)
+        is AppScreen.EventDetail -> from(screen.returnTo, HomeTab.EVENTS)
+        is AppScreen.Calendar -> from(screen.returnTo, HomeTab.EVENTS)
+        is AppScreen.DmChat -> from(screen.returnTo, HomeTab.DM)
+        is AppScreen.Profile, AppScreen.ProfileEdit, is AppScreen.FollowList, is AppScreen.UserProfile,
+        AppScreen.Notifications, AppScreen.Settings,
+        -> BottomNavVisibility(true, null)
+        else -> HiddenNav
     }
 }
