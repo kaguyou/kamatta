@@ -1019,6 +1019,12 @@ td.tm {
   margin-right: 3px;
 }
 
+/* 中止で通報もあるイベント: 中止の形(印と取り消し線)のまま、地と字を通報ありの赤にする(デザインに無い組み合わせ) */
+.ec.x.r {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
 .ec.x em,
 .cxt {
   font-style: normal;

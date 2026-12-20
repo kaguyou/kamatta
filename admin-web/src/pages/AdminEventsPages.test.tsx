@@ -295,6 +295,31 @@ describe("AdminEventCalendarPage (sd38)", () => {
     );
   });
 
+  it("中止で通報もあるイベントは、中止の印と通報ありの赤を両方出し、マスの名前にも両方入れる", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              year: 2026,
+              month: 12,
+              events: [{ ...calendarEvents[1], event_title: "中止で通報", report_count: 2 }],
+            }),
+          ),
+      ),
+    );
+
+    render(<AdminEventCalendarPage initialYear={2026} initialMonth={12} />);
+
+    const title = await screen.findByText("中止で通報");
+    expect(title.tagName).toBe("S");
+    expect(title.closest(".ec")).toHaveClass("ec", "x", "r");
+    expect(
+      screen.getByRole("button", { name: "12月20日、中止で通報（中止）（通報あり）" }),
+    ).toBeInTheDocument();
+  });
+
   it("選択日の一覧から sd40 で削除すると月カレンダーと右側一覧の両方から消える", async () => {
     const calls: string[] = [];
     vi.stubGlobal(

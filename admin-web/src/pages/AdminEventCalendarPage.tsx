@@ -219,10 +219,14 @@ export function AdminEventCalendarPage({
                 ]
                   .filter(Boolean)
                   .join(" ");
+                // 中止と通報ありは両方つくことがある。読み上げにもどちらも入れる
                 const label = [
                   `${c.month}月${c.day}日`,
-                  ...list.map((ev) =>
-                    ev.display_status === "canceled" ? `${ev.event_title}（中止）` : ev.event_title,
+                  ...list.map(
+                    (ev) =>
+                      ev.event_title +
+                      (ev.display_status === "canceled" ? "（中止）" : "") +
+                      (ev.report_count > 0 ? "（通報あり）" : ""),
                   ),
                 ].join("、");
                 return (
@@ -235,18 +239,26 @@ export function AdminEventCalendarPage({
                     onClick={() => selectCell(c)}
                   >
                     <span className="n">{c.day}</span>
-                    {list.map((ev) =>
-                      ev.display_status === "canceled" ? (
-                        <span key={ev.event_id} className="ec x">
+                    {list.map((ev) => {
+                      // 通報ありの赤(.r)は中止(.x)にも重ねる(中止でも通報が残っているのを見落とさない)
+                      const chip = [
+                        "ec",
+                        ev.display_status === "canceled" ? "x" : "",
+                        ev.report_count > 0 ? "r" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ");
+                      return ev.display_status === "canceled" ? (
+                        <span key={ev.event_id} className={chip}>
                           <em>中止</em>
                           <s>{ev.event_title}</s>
                         </span>
                       ) : (
-                        <span key={ev.event_id} className={ev.report_count > 0 ? "ec r" : "ec"}>
+                        <span key={ev.event_id} className={chip}>
                           {ev.event_title}
                         </span>
-                      ),
-                    )}
+                      );
+                    })}
                   </button>
                 );
               })}
