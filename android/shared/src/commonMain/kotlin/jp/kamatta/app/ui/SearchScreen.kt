@@ -2,7 +2,6 @@ package jp.kamatta.app.ui
 
 // sd15 検索画面(検索前の発見画面 + 検索結果画面)。
 // レイアウト参照: docs/references/android-layout/.../fragment_search_discover.xml・fragment_search_results.xml
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,23 +14,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -40,10 +36,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_back
+import jp.kamatta.app.generated.resources.ic_search_18
+import jp.kamatta.app.generated.resources.ic_shape_07fcb
+import jp.kamatta.app.generated.resources.ic_shape_9af28
 import jp.kamatta.app.data.NextScheduleItem
 import jp.kamatta.app.data.PostFilter
 import jp.kamatta.app.data.SearchEventItem
@@ -85,101 +90,49 @@ fun SearchScreen(
             .background(KamattaColors.Background),
     ) {
         // 検索バー領域
-        Surface(color = KamattaColors.Surface, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (state.isShowingResults) {
-                        TextButton(
-                            onClick = { scope.launch { presenter.backToDiscover() } },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text("戻る", fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = state.queryInput,
-                        onValueChange = presenter::updateQueryInput,
-                        placeholder = {
-                            Text(
-                                text = "人・場所・授業・イベントを検索",
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        onClick = { scope.launch { presenter.submitSearch() } },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KamattaColors.Primary,
-                            contentColor = KamattaColors.TextPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text("検索", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    OutlinedButton(
+        if (!state.isShowingResults) {
+            // fragment_search_discover.xml: 丸いプロフィール・「検索」・通知ベル
+            MainTopBar("検索")
+            KamattaSearchField(
+                value = state.queryInput,
+                onValueChange = presenter::updateQueryInput,
+                placeholder = "人・場所・授業・イベントを検索",
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { scope.launch { presenter.submitSearch() } }),
+                modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
+                trailing = {
+                    FilterIconButton(
+                        active = state.filter.isActive,
                         onClick = { onOpenFilter(state.filter) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    ) {
-                        val label = if (state.filter.isActive) {
-                            "絞り込み: ${state.filter.summaryLabel()}"
-                        } else {
-                            "絞り込み"
-                        }
-                        Text(label, fontSize = 12.sp, color = KamattaColors.TextPrimary)
-                    }
-                    if (state.filter.isActive) {
-                        TextButton(onClick = { scope.launch { presenter.applyFilter(PostFilter()) } }) {
-                            Text("条件解除", fontSize = 12.sp, color = KamattaColors.TextSecondary)
-                        }
-                    }
-                }
-            }
+                        contentDescription = "検索条件を絞り込む",
+                    )
+                },
+            )
+        } else {
+            // fragment_search_results.xml: 戻る(地なし)+角丸の検索欄(background の地)+絞り込み
+            SearchResultsTopBar(
+                query = state.queryInput,
+                onQueryChange = presenter::updateQueryInput,
+                onSubmit = { scope.launch { presenter.submitSearch() } },
+                onBack = { scope.launch { presenter.backToDiscover() } },
+                filterActive = state.filter.isActive,
+                onOpenFilter = { onOpenFilter(state.filter) },
+            )
         }
-        HorizontalDivider(color = KamattaColors.Border)
+        if (state.filter.isActive) {
+            // 絞り込み中の条件(押すと外す)
+            RemovableChip(
+                label = state.filter.summaryLabel(),
+                onRemove = { scope.launch { presenter.applyFilter(PostFilter()) } },
+                modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp),
+            )
+        }
 
         state.errorMessage?.let { msg ->
-            Surface(
-                color = KamattaColors.ErrorContainer,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text(
-                    text = msg,
-                    color = KamattaColors.ErrorDark,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
+            ErrorBanner(msg, Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp))
         }
         state.infoMessage?.let { msg ->
-            Surface(
-                color = KamattaColors.PrimaryContainer,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text(
-                    text = msg,
-                    color = KamattaColors.OnPrimaryContainer,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
+            InfoBanner(msg, Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp))
         }
 
         if (!state.isShowingResults) {
@@ -215,15 +168,13 @@ private fun SearchDiscoverContent(
     onRefresh: () -> Unit,
 ) {
     if (state.isLoading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
+        LoadingBox()
         return
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // 最近の検索チップ(sd15-3〜5)
@@ -232,7 +183,7 @@ private fun SearchDiscoverContent(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "最近の検索",
-                        fontSize = 14.sp,
+                        fontSize = KamattaTextSize.T14,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
                     )
@@ -240,22 +191,15 @@ private fun SearchDiscoverContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        // fragment_search_discover.xml btn4: 履歴は時計(ic_shape_9af28)つきのチップ
                         state.recentKeywords.forEach { keyword ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = KamattaColors.Surface,
-                                border = BorderStroke(1.dp, KamattaColors.Border),
-                                modifier = Modifier.clickable { onClickKeyword(keyword) },
-                            ) {
-                                Text(
-                                    text = keyword,
-                                    fontSize = 12.sp,
-                                    color = KamattaColors.TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                                )
-                            }
+                            SuggestionChip(
+                                label = keyword,
+                                onClick = { onClickKeyword(keyword) },
+                                icon = Res.drawable.ic_shape_9af28,
+                            )
                         }
                     }
                 }
@@ -272,61 +216,65 @@ private fun SearchDiscoverContent(
                 ) {
                     Text(
                         text = "いま学内で話題",
-                        fontSize = 14.sp,
+                        fontSize = KamattaTextSize.T14,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
                     )
-                    TextButton(onClick = onRefresh) {
-                        Text("更新", fontSize = 12.sp, color = KamattaColors.TextSecondary)
-                    }
+                    KamattaTextButton(
+                        text = "更新",
+                        onClick = onRefresh,
+                        color = KamattaColors.TextSecondary,
+                        fontSize = KamattaTextSize.T12,
+                    )
                 }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = KamattaColors.Surface,
-                    border = BorderStroke(1.dp, KamattaColors.Border),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                KamattaCard {
                     if (state.trending.isEmpty()) {
                         Text(
                             text = "話題のキーワードはまだありません",
-                            fontSize = 13.sp,
+                            fontSize = KamattaTextSize.T13,
                             color = KamattaColors.TextSecondary,
                             modifier = Modifier.padding(16.dp),
                         )
                     } else {
-                        Column {
-                            state.trending.forEachIndexed { idx, item ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onClickKeyword(item.keyword) }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "${idx + 1}",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KamattaColors.OnPrimaryContainer,
-                                        modifier = Modifier.width(24.dp),
+                        // btn8〜11: 高さ 48・順位 16dp 幅・間は下線
+                        state.trending.forEachIndexed { idx, item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .then(
+                                        if (idx < state.trending.lastIndex) {
+                                            Modifier.bottomBorder(KamattaColors.Divider)
+                                        } else {
+                                            Modifier
+                                        },
                                     )
-                                    Text(
-                                        text = item.keyword,
-                                        fontSize = 14.sp,
-                                        color = KamattaColors.TextPrimary,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${item.postCount}件",
-                                        fontSize = 12.sp,
-                                        color = KamattaColors.TextSecondary,
-                                    )
-                                }
-                                if (idx < state.trending.lastIndex) {
-                                    HorizontalDivider(color = KamattaColors.Border)
-                                }
+                                    .clickable { onClickKeyword(item.keyword) }
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    fontSize = KamattaTextSize.T14,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KamattaColors.OnPrimaryContainer,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.width(16.dp),
+                                )
+                                Text(
+                                    text = item.keyword,
+                                    fontSize = KamattaTextSize.T14,
+                                    color = KamattaColors.TextPrimary,
+                                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${item.postCount}件",
+                                    fontSize = KamattaTextSize.T12,
+                                    color = KamattaColors.TextSecondary,
+                                    modifier = Modifier.padding(start = 12.dp),
+                                )
                             }
                         }
                     }
@@ -340,53 +288,52 @@ private fun SearchDiscoverContent(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "次の予定",
-                        fontSize = 14.sp,
+                        fontSize = KamattaTextSize.T14,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
                     )
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = KamattaColors.Surface,
-                        border = BorderStroke(1.dp, KamattaColors.Border),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    KamattaCard {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (next.allDay) "終日" else formatJstMonthDayTime(next.startsAt),
-                                    fontSize = 12.sp,
-                                    color = KamattaColors.OnPrimaryContainer,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
+                            // fragment_search_discover.xml: 40dp の primary_container の箱に ic_shape_07fcb
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(KamattaColors.PrimaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                KamattaIcon(Res.drawable.ic_shape_07fcb, null, 20.dp, KamattaColors.OnPrimaryContainer)
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                                 Text(
                                     text = next.title,
-                                    fontSize = 14.sp,
+                                    fontSize = KamattaTextSize.T14,
                                     fontWeight = FontWeight.Bold,
                                     color = KamattaColors.TextPrimary,
+                                )
+                                Text(
+                                    text = if (next.allDay) "終日" else formatJstMonthDayTime(next.startsAt),
+                                    fontSize = KamattaTextSize.T12,
+                                    color = KamattaColors.TextSecondary,
                                 )
                                 next.place?.takeIf { it.isNotBlank() }?.let { place ->
                                     Text(
                                         text = place,
-                                        fontSize = 12.sp,
+                                        fontSize = KamattaTextSize.T12,
                                         color = KamattaColors.TextSecondary,
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.width(12.dp))
-                            Button(
+                            // btn12: 「見る」(bg_r10_primary・高さ 40)
+                            KamattaButton(
+                                text = "見る",
                                 onClick = { onOpenNextSchedule(next) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = KamattaColors.Primary,
-                                    contentColor = KamattaColors.TextPrimary,
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            ) {
-                                Text("見る", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            }
+                                size = KamattaButtonSize.Medium,
+                            )
                         }
                     }
                 }
@@ -410,49 +357,22 @@ private fun SearchResultsContent(
     onStartDm: (Long) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // タブ切替(人気 / 最新 / ユーザー / イベント)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            SearchTab.entries.forEach { tab ->
-                val selected = state.selectedTab == tab
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selected) KamattaColors.Primary else KamattaColors.Surface,
-                    border = BorderStroke(1.dp, KamattaColors.Border),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSelectTab(tab) },
-                ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = tab.label,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) KamattaColors.TextPrimary else KamattaColors.TextSecondary,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
+        // タブ切替(人気 / 最新 / ユーザー / イベント。fragment_search_results.xml btn4〜6)
+        SegmentedTabs(
+            labels = SearchTab.entries.map { it.label },
+            selectedIndex = SearchTab.entries.indexOf(state.selectedTab),
+            onSelect = { index -> onSelectTab(SearchTab.entries[index]) },
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
+        )
 
         if (state.isLoading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+            LoadingBox()
             return
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (state.selectedTab) {
@@ -523,15 +443,60 @@ private fun SearchResultsContent(
     }
 }
 
+/** 検索結果のトップバー(fragment_search_results.xml: 戻る(地なし)・角丸 12 の background の検索欄・絞り込み)。 */
+@Composable
+private fun SearchResultsTopBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onBack: () -> Unit,
+    filterActive: Boolean,
+    onOpenFilter: () -> Unit,
+) {
+    KamattaTopBarContainer {
+        TopBarIconButton(
+            icon = Res.drawable.ic_back,
+            contentDescription = "戻る",
+            onClick = onBack,
+            style = TopBarButtonStyle.Plain,
+            modifier = Modifier.offset(x = (-8).dp),
+        )
+        BasicTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+            textStyle = LocalTextStyle.current.copy(fontSize = KamattaTextSize.T15, color = KamattaColors.TextPrimary),
+            cursorBrush = SolidColor(KamattaColors.OnPrimaryContainer),
+            modifier = Modifier.weight(1f).semantics { contentDescription = "検索キーワード" },
+            decorationBox = { inner ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(KamattaColors.Background)
+                        .padding(start = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KamattaIcon(Res.drawable.ic_search_18, null, 18.dp, KamattaColors.TextSecondary)
+                    Box(Modifier.weight(1f).padding(start = 10.dp)) { inner() }
+                    FilterIconButton(
+                        active = filterActive,
+                        onClick = onOpenFilter,
+                        contentDescription = "検索結果を絞り込む",
+                    )
+                }
+            },
+        )
+    }
+}
+
 @Composable
 private fun SearchFacilityCard(facility: SearchFacilityItem) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = KamattaColors.Surface,
-        border = BorderStroke(1.dp, KamattaColors.Border),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    KamattaCard {
+        Column(modifier = Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -539,29 +504,37 @@ private fun SearchFacilityCard(facility: SearchFacilityItem) {
             ) {
                 Text(
                     text = facility.facilityName,
-                    fontSize = 16.sp,
+                    fontSize = KamattaTextSize.T18,
                     fontWeight = FontWeight.Bold,
                     color = KamattaColors.TextPrimary,
                 )
                 Text(
                     text = facility.locationLabel(),
-                    fontSize = 12.sp,
+                    fontSize = KamattaTextSize.T12,
                     color = KamattaColors.TextSecondary,
                 )
             }
             facility.congestion?.let { c ->
                 val label = c.currentLevelLabel ?: "データなし"
-                Text(
-                    text = "いまの混雑: $label (${c.totalVotes}件)",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = KamattaColors.OnPrimaryContainer,
-                )
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "いまの混雑",
+                        fontSize = KamattaTextSize.T13,
+                        color = KamattaColors.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$label (${c.totalVotes}件)",
+                        fontSize = KamattaTextSize.T13,
+                        fontWeight = FontWeight.Bold,
+                        color = KamattaColors.OnPrimaryContainer,
+                    )
+                }
             }
             if (facility.todayEventCount > 0) {
                 Text(
                     text = "今日のイベント ${facility.todayEventCount}件",
-                    fontSize = 12.sp,
+                    fontSize = KamattaTextSize.T12,
                     color = KamattaColors.TextSecondary,
                 )
             }
@@ -575,22 +548,15 @@ private fun SearchUserCard(
     onClick: () -> Unit,
     onStartDm: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = KamattaColors.Surface,
-        border = BorderStroke(1.dp, KamattaColors.Border),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    KamattaCard(onClick = onClick) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             UserAvatar(
                 iconUrl = user.iconUrl,
                 displayName = user.displayName,
                 size = 40.dp,
-                fontSize = 15.sp,
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -600,32 +566,21 @@ private fun SearchUserCard(
                 ) {
                     Text(
                         text = user.displayName,
-                        fontSize = 14.sp,
+                        fontSize = KamattaTextSize.T14,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
                     )
                     if (user.isStaff) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = KamattaColors.PrimaryContainer,
-                        ) {
-                            Text(
-                                text = "教職員",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = KamattaColors.OnPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
+                        StatusBadge("教職員", KamattaColors.SaturdayBlue, KamattaColors.White, cornerRadius = 8.dp)
                     }
                 }
                 user.affiliationLabel()?.let {
-                    Text(text = it, fontSize = 12.sp, color = KamattaColors.TextSecondary)
+                    Text(text = it, fontSize = KamattaTextSize.T12, color = KamattaColors.TextSecondary)
                 }
                 user.bio?.takeIf { it.isNotBlank() }?.let {
                     Text(
                         text = it,
-                        fontSize = 12.sp,
+                        fontSize = KamattaTextSize.T12,
                         color = KamattaColors.TextSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -633,12 +588,12 @@ private fun SearchUserCard(
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            OutlinedButton(
+            KamattaButton(
+                text = "DM",
                 onClick = onStartDm,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                Text("DM", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
+                style = KamattaButtonStyle.Secondary,
+                size = KamattaButtonSize.Small,
+            )
         }
     }
 }
@@ -648,13 +603,7 @@ private fun SearchEventCard(
     event: SearchEventItem,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = KamattaColors.Surface,
-        border = BorderStroke(1.dp, KamattaColors.Border),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    KamattaCard(onClick = onClick) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (resolveMediaUrl(LocalApiBaseUrl.current, event.coverImageUrl) != null) {
                 KamattaAsyncImage(
@@ -672,34 +621,23 @@ private fun SearchEventCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (event.isCanceled) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = KamattaColors.ErrorContainer,
-                    ) {
-                        Text(
-                            text = "中止",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.ErrorDark,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+                    StatusBadge("中止", KamattaColors.ErrorContainer, KamattaColors.ErrorDark)
                 }
                 Text(
                     text = event.eventTitle,
-                    fontSize = 15.sp,
+                    fontSize = KamattaTextSize.T15,
                     fontWeight = FontWeight.Bold,
                     color = KamattaColors.TextPrimary,
                 )
             }
             Text(
                 text = "${formatJstMonthDayTime(event.startsAt)} 〜 ${formatJstMonthDayTime(event.endsAt)}",
-                fontSize = 12.sp,
+                fontSize = KamattaTextSize.T12,
                 color = KamattaColors.OnPrimaryContainer,
             )
             Text(
                 text = "${event.placeLabel()} ・ 主催: ${event.organizerDisplayName}",
-                fontSize = 12.sp,
+                fontSize = KamattaTextSize.T12,
                 color = KamattaColors.TextSecondary,
             )
         }
@@ -708,10 +646,5 @@ private fun SearchEventCard(
 
 @Composable
 private fun EmptySearchMessage(text: String) {
-    Box(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = text, fontSize = 13.sp, color = KamattaColors.TextSecondary)
-    }
+    EmptyStateBox(text)
 }

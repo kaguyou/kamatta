@@ -167,7 +167,8 @@ fun ProfileScreen(
                                                     color = KamattaColors.TextPrimary,
                                                 )
                                                 if (profile.isStaff) {
-                                                    StatusBadge("教職員", KamattaColors.PrimaryContainer, KamattaColors.OnPrimaryContainer)
+                                                    // bg_r10_saturday_blue(fragment_profile_other_staff.xml と同じ)
+                                                    StatusBadge("教職員", KamattaColors.SaturdayBlue, KamattaColors.White)
                                                 }
                                             }
                                             if (!profile.isStaff) {
