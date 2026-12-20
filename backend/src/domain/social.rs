@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::department::DepartmentId;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::post::{PostId, PostItem, PostViewer, StoredPostItem};
+use crate::domain::report::{ReportId, ReportReason, ReportTargetType};
 use crate::domain::user::{UserId, UserType};
 
 /// プロフィール表示名の最大文字数(`profiles.display_name VARCHAR(100)`)。
@@ -19,11 +20,6 @@ pub const MAX_REPORT_DETAIL_CHARS: usize = 500;
 pub const MAX_FOLLOW_SEARCH_CHARS: usize = 100;
 /// フォロー通知の種別コード(product-specs/通知.md・0009_code_values.sql)。
 pub const NOTIFICATION_KIND_FOLLOW: i32 = 4;
-
-/// 通報ID(`reports.report_id`)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ReportId(pub i64);
 
 /// 通知ID(`notifications.notification_id`)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -316,90 +312,7 @@ pub struct NotificationListOutcome {
     pub marked_read_count: u64,
 }
 
-// === 通報(sd06) ===========================================================================
-
-/// sd06: 通報対象の種類(ADR-0053・product-specs/通報.md)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReportTargetType {
-    Post,
-    User,
-    Event,
-    Question,
-    DirectMessage,
-}
-
-impl ReportTargetType {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Post => "post",
-            Self::User => "user",
-            Self::Event => "event",
-            Self::Question => "question",
-            Self::DirectMessage => "direct_message",
-        }
-    }
-
-    pub fn parse(raw: &str) -> DomainResult<Self> {
-        match raw.trim() {
-            "post" => Ok(Self::Post),
-            "user" => Ok(Self::User),
-            "event" => Ok(Self::Event),
-            "question" => Ok(Self::Question),
-            "direct_message" => Ok(Self::DirectMessage),
-            other => Err(DomainError::Invalid(format!("target_type が不正です: {other}"))),
-        }
-    }
-}
-
-/// sd06: 通報理由(1〜7。product-specs/通報.md・0019_report_reason_codes.sql)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i32)]
-pub enum ReportReason {
-    /// 1: 嫌がらせ・誹謗中傷
-    Harassment = 1,
-    /// 2: 個人情報の晒し
-    PersonalInfoLeak = 2,
-    /// 3: 不適切な表現
-    InappropriateExpression = 3,
-    /// 4: 性的なコンテンツ
-    SexualContent = 4,
-    /// 5: なりすまし
-    Impersonation = 5,
-    /// 6: スパム
-    Spam = 6,
-    /// 7: その他(詳細必須)
-    Other = 7,
-}
-
-impl ReportReason {
-    pub fn code(self) -> i32 {
-        self as i32
-    }
-
-    pub fn requires_detail(self) -> bool {
-        matches!(self, Self::Other)
-    }
-}
-
-impl TryFrom<i32> for ReportReason {
-    type Error = DomainError;
-
-    fn try_from(value: i32) -> Result<Self, Self::Error> {
-        match value {
-            1 => Ok(Self::Harassment),
-            2 => Ok(Self::PersonalInfoLeak),
-            3 => Ok(Self::InappropriateExpression),
-            4 => Ok(Self::SexualContent),
-            5 => Ok(Self::Impersonation),
-            6 => Ok(Self::Spam),
-            7 => Ok(Self::Other),
-            other => Err(DomainError::Invalid(format!(
-                "通報理由は 1〜7 で選択してください(指定値: {other})"
-            ))),
-        }
-    }
-}
+// === 通報(sd06。共通の ReportId・ReportReason・ReportTargetType は domain::report を使用) ==
 
 /// sd06-2〜15: 通報画面上部に表示する対象の要約。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

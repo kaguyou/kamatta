@@ -24,12 +24,13 @@ use kamatta_backend::domain::post::{
     PostId, PostPoll, PostRepo, PostViewer, PostVisibility, SaveDraftInput, ShareToggleOutcome,
     StoredPostItem, VisiblePostMeta,
 };
+use kamatta_backend::domain::report::{ReportId, ReportTargetType};
 use kamatta_backend::domain::social::{
     CreateReportInput, FOLLOW_NOTIFICATION_DETAIL, FollowFilter, FollowRepo, FollowTab,
     FollowToggleOutcome, NotificationActor, NotificationFilter, NotificationId, NotificationRepo,
-    PostAuthorActionTarget, ReportId, ReportRepo, ReportTargetPreview, ReportTargetType,
-    SocialProfileRepo, StoredFollowUser, StoredNotificationItem, StoredUserProfile,
-    UpdateProfileInput, UserNotificationSettingRepo, follow_log_detail, report_log_detail,
+    PostAuthorActionTarget, ReportRepo, ReportTargetPreview, SocialProfileRepo, StoredFollowUser,
+    StoredNotificationItem, StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
+    follow_log_detail, report_log_detail,
 };
 use kamatta_backend::domain::user::{
     NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,

@@ -5600,9 +5600,10 @@ async fn pg_events_sd42_前日のお知らせはjst翌日開催のみ通知設�
 async fn pg_social_フォロー一覧と共有一覧と通報対象5種と通知タブと同時フォローを実dbで検証する() {
     use kamatta_backend::domain::department::DepartmentId;
     use kamatta_backend::domain::post::{PostId, PostViewer};
+    use kamatta_backend::domain::report::{ReportReason, ReportTargetType};
     use kamatta_backend::domain::social::{
         CreateReportInput, FollowFilter, FollowRepo, FollowTab, NotificationFilter,
-        NotificationRepo, ReportReason, ReportRepo, ReportTargetType, SocialProfileRepo,
+        NotificationRepo, ReportRepo, SocialProfileRepo,
     };
     use kamatta_backend::domain::user::UserType;
     use kamatta_backend::infra::pg_social::PgSocialRepo;
@@ -6188,9 +6189,8 @@ async fn pg_social_フォロー一覧と共有一覧と通報対象5種と通知
 #[tokio::test]
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn pg_social_フォロー切り替えと通報は操作ログの記録に失敗したら何も残さない() {
-    use kamatta_backend::domain::social::{
-        CreateReportInput, FollowRepo, ReportReason, ReportRepo, ReportTargetType,
-    };
+    use kamatta_backend::domain::report::{ReportReason, ReportTargetType};
+    use kamatta_backend::domain::social::{CreateReportInput, FollowRepo, ReportRepo};
     use kamatta_backend::infra::pg_social::PgSocialRepo;
 
     let pool = connect_test_db().await;
@@ -6338,9 +6338,10 @@ async fn pg_social_フォロー切り替えと通報は操作ログの記録に�
 #[tokio::test]
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn pg_social_プロフィール編集とフォロー物理削除と通知既読化と同時重複通報を実dbで検証する() {
+    use kamatta_backend::domain::report::{ReportReason, ReportTargetType};
     use kamatta_backend::domain::social::{
-        CreateReportInput, FollowRepo, NotificationFilter, NotificationRepo, ReportReason,
-        ReportRepo, ReportTargetType, SocialProfileRepo, UserNotificationSettingRepo,
+        CreateReportInput, FollowRepo, NotificationFilter, NotificationRepo, ReportRepo,
+        SocialProfileRepo, UserNotificationSettingRepo,
     };
     use kamatta_backend::infra::pg_social::PgSocialRepo;
 

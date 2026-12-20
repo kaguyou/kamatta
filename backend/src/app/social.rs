@@ -14,14 +14,15 @@ use crate::domain::post::{
     PostId, PostItem, PostMediaItem, PostRepo, StoredPostItem, normalize_limit_offset,
     validate_published_body,
 };
+use crate::domain::report::{ReportReason, ReportTargetType};
 use crate::domain::social::{
     CreateReportInput, CreateReportOutcome, EditableProfile, FollowFilter, FollowListOutcome,
     FollowRepo, FollowTab, FollowToggleOutcome, FollowUserItem, NotificationFilter,
     NotificationItem, NotificationListOutcome, NotificationRepo, OtherUserProfileOutcome,
-    OwnProfileOutcome, PinPostOutcome, ReportReason, ReportRepo, ReportTargetPreview,
-    ReportTargetType, SharedPostsOutcome, SocialProfileRepo, StoredUserProfile, UpdateProfileInput,
-    UserNotificationSettingRepo, UserNotificationToggleOutcome, UserProfileDetail, validate_bio,
-    validate_display_name, validate_profile_grade, validate_report_detail,
+    OwnProfileOutcome, PinPostOutcome, ReportRepo, ReportTargetPreview, SharedPostsOutcome,
+    SocialProfileRepo, StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
+    UserNotificationToggleOutcome, UserProfileDetail, validate_bio, validate_display_name,
+    validate_profile_grade, validate_report_detail,
 };
 use crate::domain::user::{UserId, UserType};
 use crate::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
@@ -503,7 +504,7 @@ pub async fn create_report(
         return Err(DomainError::Invalid("自分自身は通報できません".into()));
     }
     // sd06-19: 理由と詳細を確認する(product-specs/通報.md)
-    let reason = ReportReason::try_from(cmd.reason)?;
+    let reason = ReportReason::from_input(cmd.reason)?;
     let detail = validate_report_detail(reason, cmd.detail.as_deref())?;
 
     let viewer = deps.posts.find_viewer(reporter_id).await?.ok_or(DomainError::Unauthorized)?;
@@ -649,9 +650,10 @@ mod tests {
         PostPoll, PostViewer, PostVisibility, SaveDraftInput, ShareToggleOutcome, StoredPostMedia,
         VisiblePostMeta,
     };
+    use crate::domain::report::ReportId;
     use crate::domain::social::{
         FOLLOW_NOTIFICATION_DETAIL, NotificationActor, NotificationId, PostAuthorActionTarget,
-        ReportId, StoredFollowUser, StoredNotificationItem, follow_log_detail, report_log_detail,
+        StoredFollowUser, StoredNotificationItem, follow_log_detail, report_log_detail,
     };
     use crate::domain::user_operation_log::UserOperationLogEntry;
 

@@ -79,7 +79,7 @@ use crate::domain::post::{
 };
 use crate::domain::report::{
     ReportActionOutcome, ReportDetail, ReportId, ReportListOutcome, ReportStatusFilter,
-    ResolveReportAction, SuspendUserFromReportOutcome,
+    ReportTargetType, ResolveReportAction, SuspendUserFromReportOutcome,
 };
 use crate::domain::search::{SearchDiscoverOutcome, SearchOutcome, SearchTab};
 use crate::domain::settings::{
@@ -88,7 +88,7 @@ use crate::domain::settings::{
 use crate::domain::social::{
     CreateReportOutcome, EditableProfile, FollowFilter, FollowListOutcome, FollowTab,
     FollowToggleOutcome, NotificationFilter, NotificationListOutcome, OtherUserProfileOutcome,
-    OwnProfileOutcome, PinPostOutcome, ReportTargetPreview, ReportTargetType, SharedPostsOutcome,
+    OwnProfileOutcome, PinPostOutcome, ReportTargetPreview, SharedPostsOutcome,
     UserNotificationToggleOutcome, UserProfileDetail,
 };
 use crate::domain::user::{SuspendedUserAccount, UserId};

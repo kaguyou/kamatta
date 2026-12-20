@@ -51,7 +51,8 @@ use kamatta_backend::domain::post::{
     PostVisibility, SaveDraftInput, ShareToggleOutcome, StoredPostItem, VisiblePostMeta,
 };
 use kamatta_backend::domain::report::{
-    ReportActionTx, ReportId, ReportListItem, ReportRepo, ReportStatusFilter, StoredReportDetail,
+    ReportActionTx, ReportId, ReportListItem, ReportRepo, ReportStatusFilter, ReportTargetType,
+    StoredReportDetail,
 };
 use kamatta_backend::domain::search::{
     NextScheduleCandidate, SearchEventItem, SearchFacilityItem, SearchFacilityQueryRepo,
@@ -59,10 +60,9 @@ use kamatta_backend::domain::search::{
 };
 use kamatta_backend::domain::social::{
     CreateReportInput, FollowFilter, FollowRepo, FollowTab, FollowToggleOutcome,
-    NotificationFilter, NotificationRepo, PostAuthorActionTarget, ReportId as SocialReportId,
-    ReportRepo as SocialReportRepo, ReportTargetPreview, ReportTargetType, SocialProfileRepo,
-    StoredFollowUser, StoredNotificationItem, StoredUserProfile, UpdateProfileInput,
-    UserNotificationSettingRepo,
+    NotificationFilter, NotificationRepo, PostAuthorActionTarget, ReportRepo as SocialReportRepo,
+    ReportTargetPreview, SocialProfileRepo, StoredFollowUser, StoredNotificationItem,
+    StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
 };
 use kamatta_backend::domain::user::UserId;
 use kamatta_backend::domain::user_operation_log::UserOperationLogRepo;
@@ -1042,7 +1042,7 @@ impl SocialReportRepo for NoopPosts {
         _reporter_id: UserId,
         _input: &CreateReportInput,
         _reported_at: DateTime<Utc>,
-    ) -> DomainResult<SocialReportId> {
+    ) -> DomainResult<ReportId> {
         Err(DomainError::Internal("unused in this test".into()))
     }
 }
