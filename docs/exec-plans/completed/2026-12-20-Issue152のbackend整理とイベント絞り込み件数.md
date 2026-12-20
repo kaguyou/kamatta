@@ -45,7 +45,7 @@ Issue #152 に溜まった backend 整理 5 件と sd10 イベント絞り込み
 ## 追加するエンドポイント
 | メソッド | パス | 認証 | リクエスト | レスポンス | 状態コード |
 |---|---|---|---|---|---|
-| `GET` | `/events/count` | Bearer(利用者) | query: `participating`(bool, 既定 false), `college`(string), `department_id`(i64), `grade`(i32, 1〜4) | `{"count": 3}` (`EventCountOutcome`) | `200`, `400`(範囲外パラメータ), `401`(未認証/管理者トークン) |
+| `GET` | `/events/count` | Bearer(利用者) | query: `participating`(bool, 既定 false), `college`(string), `department_id`(i64), `grade`(i32, 1〜4) | `{"count": 3}` (`EventCountOutcome`) | `200`, `400`(範囲外パラメータ), `401`(未認証), `403`(管理者トークン) |
 
 ## 手順
 1. 計画ファイルをコミットする

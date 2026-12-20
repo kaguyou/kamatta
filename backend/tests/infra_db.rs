@@ -7741,6 +7741,31 @@ async fn pg_posts_投稿の作成と下書き公開と削除は操作ログの�
     .await
     .expect("counts after ok");
     assert_eq!((ulog_cnt2, alog_cnt2), (2, 1));
+
+    // 下書き公開のログは本人・種別 9・post_id まで正しく書かれる
+    let publish_log: (i64, i32, Option<String>) = sqlx::query_as(
+        "SELECT user_id, operation, operation_detail FROM user_operation_logs
+          WHERE operation = 9 ORDER BY log_id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("publish log");
+    assert_eq!(publish_log, (uid, 9, Some(format!("post_id={}", draft.post_id.0))));
+
+    // 利用者本人の削除が成功したら、種別 14・post_id のログが同じトランザクションで残る
+    assert!(
+        repo.soft_delete_post(draft.post_id, Principal::User(UserId(uid)), now)
+            .await
+            .expect("user delete ok")
+    );
+    let delete_log: (i64, i32, Option<String>) = sqlx::query_as(
+        "SELECT user_id, operation, operation_detail FROM user_operation_logs
+          WHERE operation = 14",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("user delete log");
+    assert_eq!(delete_log, (uid, 14, Some(format!("post_id={}", draft.post_id.0))));
 }
 
 /// Issue #152 / ADR-0086 形 1: 施設利用予定の投稿(sd14)は操作ログが書けなければ予定も残さない。
