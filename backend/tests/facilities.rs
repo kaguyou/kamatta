@@ -929,6 +929,8 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             admins: repos.clone(),
             auto_login_tokens: repos.clone(),
             admin_operation_logs: repos.clone(),
+            media_storage: common::noop_media_storage(),
+            token_generator: token_gen.clone(),
             token_hasher: hasher,
             clock: clock.clone(),
         },

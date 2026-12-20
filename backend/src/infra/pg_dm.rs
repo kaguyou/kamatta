@@ -8,9 +8,9 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 use crate::domain::dm::{
-    DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo, DmPartner,
-    DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMedia, StoredDmMessage,
-    dm_send_log_detail,
+    DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo,
+    DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers,
+    StoredDmMedia, StoredDmMessage, StoredDmMessagesPage, dm_send_log_detail,
 };
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::MediaKind;
@@ -339,63 +339,84 @@ impl DirectMessageRepo for PgDmRepo {
     async fn list_messages(
         &self,
         room_id: DirectMessageRoomId,
-        after_id: Option<DirectMessageId>,
+        cursor: DmMessageCursor,
         limit: i64,
-    ) -> DomainResult<Vec<StoredDmMessage>> {
-        let rows = match after_id {
-            Some(aid) => sqlx::query_as::<_, MessageRow>(
+    ) -> DomainResult<StoredDmMessagesPage> {
+        let fetch_limit = limit.saturating_add(1);
+        let mut rows = match cursor {
+            DmMessageCursor::After(aid) => sqlx::query_as::<_, MessageRow>(
                 "SELECT direct_message_id,
-                            direct_message_room_id,
-                            sender_id,
-                            message_body,
-                            sent_at,
-                            is_read
-                       FROM direct_messages
-                      WHERE direct_message_room_id = $1
-                        AND is_deleted = false
-                        AND direct_message_id > $2
-                      ORDER BY sent_at ASC, direct_message_id ASC
-                      LIMIT $3",
+                        direct_message_room_id,
+                        sender_id,
+                        message_body,
+                        sent_at,
+                        is_read
+                   FROM direct_messages
+                  WHERE direct_message_room_id = $1
+                    AND is_deleted = false
+                    AND direct_message_id > $2
+                  ORDER BY direct_message_id ASC
+                  LIMIT $3",
             )
             .bind(room_id.0)
             .bind(aid.0)
-            .bind(limit)
+            .bind(fetch_limit)
             .fetch_all(&self.pool)
             .await
             .map_err(db_err)?,
-            None => sqlx::query_as::<_, MessageRow>(
+            DmMessageCursor::Before(bid) => sqlx::query_as::<_, MessageRow>(
                 "SELECT direct_message_id,
-                            direct_message_room_id,
-                            sender_id,
-                            message_body,
-                            sent_at,
-                            is_read
-                       FROM (
-                           SELECT direct_message_id,
-                                  direct_message_room_id,
-                                  sender_id,
-                                  message_body,
-                                  sent_at,
-                                  is_read
-                             FROM direct_messages
-                            WHERE direct_message_room_id = $1
-                              AND is_deleted = false
-                            ORDER BY sent_at DESC, direct_message_id DESC
-                            LIMIT $2
-                       ) recent
-                      ORDER BY recent.sent_at ASC, recent.direct_message_id ASC",
+                        direct_message_room_id,
+                        sender_id,
+                        message_body,
+                        sent_at,
+                        is_read
+                   FROM direct_messages
+                  WHERE direct_message_room_id = $1
+                    AND is_deleted = false
+                    AND direct_message_id < $2
+                  ORDER BY direct_message_id DESC
+                  LIMIT $3",
             )
             .bind(room_id.0)
-            .bind(limit)
+            .bind(bid.0)
+            .bind(fetch_limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)?,
+            DmMessageCursor::Latest => sqlx::query_as::<_, MessageRow>(
+                "SELECT direct_message_id,
+                        direct_message_room_id,
+                        sender_id,
+                        message_body,
+                        sent_at,
+                        is_read
+                   FROM direct_messages
+                  WHERE direct_message_room_id = $1
+                    AND is_deleted = false
+                  ORDER BY direct_message_id DESC
+                  LIMIT $2",
+            )
+            .bind(room_id.0)
+            .bind(fetch_limit)
             .fetch_all(&self.pool)
             .await
             .map_err(db_err)?,
         };
 
+        let has_more = rows.len() > limit as usize;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        // Latest / Before は新しい順に取得したのでチャット表示順(昇順)へ戻す(ADR-0100)
+        if matches!(cursor, DmMessageCursor::Latest | DmMessageCursor::Before(_)) {
+            rows.reverse();
+        }
+
         let ids: Vec<i64> = rows.iter().map(|r| r.direct_message_id).collect();
         let mut media_map = self.load_media_map(&ids).await?;
 
-        Ok(rows
+        let messages = rows
             .into_iter()
             .map(|r| StoredDmMessage {
                 message_id: DirectMessageId(r.direct_message_id),
@@ -406,7 +427,8 @@ impl DirectMessageRepo for PgDmRepo {
                 is_read: r.is_read,
                 media: media_map.remove(&r.direct_message_id).unwrap_or_default(),
             })
-            .collect())
+            .collect();
+        Ok(StoredDmMessagesPage { messages, has_more })
     }
 
     async fn mark_partner_messages_read(

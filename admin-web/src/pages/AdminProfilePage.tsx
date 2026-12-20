@@ -1,7 +1,7 @@
 // sd34 管理者プロフィール画面(権限は表示しない: ADR-0049)
 import { useEffect, useState } from "react";
 import { adminLogout } from "../api/auth";
-import { ApiClientError, clearStoredToken } from "../api/client";
+import { ApiClientError, clearStoredToken, resolveAdminMediaUrl } from "../api/client";
 import { fetchAdminProfile, type AdminProfile } from "../api/profile";
 import { formatDateTime } from "../routes";
 
@@ -77,7 +77,11 @@ export function AdminProfilePage({
         <div className="card narrow-form">
           <div className="profile-header">
             {profile.image_url ? (
-              <img src={profile.image_url} alt={profile.admin_name} className="profile-avatar" />
+              <img
+                src={resolveAdminMediaUrl(profile.image_url)}
+                alt={profile.admin_name}
+                className="profile-avatar"
+              />
             ) : (
               <div className="profile-avatar placeholder" aria-label="初期画像">
                 {profile.admin_name.slice(0, 1)}

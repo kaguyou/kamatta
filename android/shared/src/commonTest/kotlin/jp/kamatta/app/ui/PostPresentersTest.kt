@@ -344,4 +344,47 @@ class PostPresentersTest {
         assertNull(presenter.state.value.selectedGrade)
         assertEquals(12L, presenter.state.value.matchingCount)
     }
+
+    @Test
+    fun sd04_sd05_投稿本文とアンケート選択肢とコメントの上限は絵文字をコードポイント単位で数える() = runTest {
+        val emoji = "\uD83D\uDE00" // UTF-16 では 2 単位、コードポイントは 1 文字
+        val api = FakePostApi()
+        val composer = PostComposerPresenter(api, FakePostTokenStorage(), FakeMediaPicker())
+        composer.loadInitial()
+
+        // 絵文字 301 個は 300 文字超で弾く
+        composer.updateBody(emoji.repeat(301))
+        assertFalse(composer.submitPost())
+        assertEquals("本文は 300 文字以内で入力してください", composer.state.value.validationError)
+
+        // 絵文字 300 個(UTF-16 で 600 単位)は通り、アンケート選択肢 31 個の絵文字は弾く
+        composer.updateBody(emoji.repeat(300))
+        composer.togglePollEnabled()
+        composer.updatePollOption(0, emoji.repeat(31))
+        composer.updatePollOption(1, "いいえ")
+        assertFalse(composer.submitPost())
+        assertEquals("アンケートの選択肢は 30 文字以内にしてください", composer.state.value.validationError)
+
+        // アンケート選択肢 30 個の絵文字(UTF-16 で 60 単位)は通る
+        composer.updatePollOption(0, emoji.repeat(30))
+        assertTrue(composer.submitPost())
+        assertEquals(emoji.repeat(300), api.lastCreateRequest?.body)
+        assertEquals(emoji.repeat(30), api.lastCreateRequest?.pollOptions?.first())
+
+        // コメント(sd05): 絵文字 301 個は弾き、300 個は通る
+        api.detailByPostId[10L] = PostDetailResponse(
+            post = samplePost(10L, "親投稿"),
+            comments = emptyList(),
+        )
+        val detail = PostDetailPresenter(10L, api, FakePostTokenStorage())
+        detail.load()
+        detail.updateCommentInput(emoji.repeat(301))
+        assertFalse(detail.submitComment())
+        assertEquals("コメントは 300 文字以内で入力してください", detail.state.value.validationError)
+
+        detail.updateCommentInput(emoji.repeat(300))
+        assertTrue(detail.submitComment())
+        assertEquals(1, detail.state.value.comments.size)
+        assertEquals(emoji.repeat(300), detail.state.value.comments.first().body)
+    }
 }

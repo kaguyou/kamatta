@@ -10,7 +10,7 @@ use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::event::EventQueryRepo;
 use crate::domain::facility::{CONGESTION_WINDOW_MINUTES, FacilityId};
-use crate::domain::media::{MediaStorage, is_profile_storage_path};
+use crate::domain::media::{MediaStorage, is_event_cover_storage_path, is_profile_storage_path};
 use crate::domain::post::{PostFilter, PostItem, PostMediaItem, StoredPostItem};
 use crate::domain::search::{
     DEFAULT_SEARCH_LIMIT, FACILITY_SEARCH_LIMIT, MAX_SEARCH_LIMIT, NextScheduleCandidate,
@@ -239,6 +239,8 @@ async fn sign_post_list(
         }
         if stored.author.icon_url.as_deref().is_some_and(is_profile_storage_path) {
             stored.author.icon_url = urls.next().flatten();
+        } else {
+            stored.author.icon_url = None;
         }
         out.push(stored.into_post_item(viewer_id, media));
     }
@@ -252,12 +254,14 @@ async fn sign_search_user_icons(
 ) {
     let mut paths = Vec::new();
     let mut indices = Vec::new();
-    for (idx, user) in users.iter().enumerate() {
+    for (idx, user) in users.iter_mut().enumerate() {
         if let Some(icon) = user.icon_url.as_deref()
             && is_profile_storage_path(icon)
         {
             indices.push(idx);
             paths.push(icon.to_string());
+        } else {
+            user.icon_url = None;
         }
     }
     if paths.is_empty() {
@@ -272,17 +276,22 @@ async fn sign_search_user_icons(
     }
 }
 
-/// イベント検索結果のカバー画像を 1 回の一括署名で URL に変換する(ADR-0069・app/events.rs と同方針)。
+/// イベント検索結果のカバー画像(`events/...`)を 1 回の一括署名で URL に変換する(ADR-0069・app/events.rs と同方針)。
+/// `events/` 配下以外の値(外部 URL 等)はそのまま返さず `None` に落とす。
 async fn sign_search_event_covers(
     deps: &SearchDeps,
     events: &mut [crate::domain::search::SearchEventItem],
 ) {
     let mut paths = Vec::new();
     let mut indices = Vec::new();
-    for (idx, ev) in events.iter().enumerate() {
-        if let Some(raw) = ev.cover_image_url.as_deref() {
+    for (idx, ev) in events.iter_mut().enumerate() {
+        if let Some(raw) = ev.cover_image_url.as_deref()
+            && is_event_cover_storage_path(raw)
+        {
             indices.push(idx);
             paths.push(raw.to_string());
+        } else {
+            ev.cover_image_url = None;
         }
     }
     if paths.is_empty() {
@@ -1365,5 +1374,143 @@ mod tests {
         .expect("events search falls back instead of 500");
         assert_eq!(events.events.len(), 1);
         assert_eq!(events.events[0].cover_image_url, None);
+    }
+
+    #[tokio::test]
+    async fn sd15_規定プレフィックス以外のアイコンとカバー値はそのまま返さずnoneにする() {
+        let now = utc(2026, 12, 17, 4, 0);
+        let mut p1 = sample_post(
+            101,
+            2,
+            "図書館の外部アイコン投稿",
+            PostVisibility::WholeCampus,
+            vec![],
+            3,
+            utc(2026, 12, 17, 3, 0),
+            vec![],
+        );
+        p1.author.icon_url = Some("https://example.com/author.png".into());
+
+        let mut viewers = HashMap::new();
+        viewers.insert(
+            UserId(1),
+            PostViewer {
+                user_id: UserId(1),
+                user_type: UserType::Student,
+                department_id: Some(DepartmentId(1)),
+            },
+        );
+        let deps = SearchDeps {
+            search_histories: Arc::new(FakeHistoryRepo::new(vec![])),
+            facilities: Arc::new(FakeFacilityQueryRepo { facilities: vec![] }),
+            posts: Arc::new(FakePostQueryRepo { viewers, posts: vec![p1] }),
+            users: Arc::new(FakeUserQueryRepo {
+                users: vec![SearchUserItem {
+                    user_id: UserId(2),
+                    display_name: "山田 花子".into(),
+                    user_type: UserType::Student,
+                    college: None,
+                    department_name: None,
+                    grade: Some(2),
+                    bio: None,
+                    icon_url: Some("https://example.com/user.png".into()),
+                }],
+            }),
+            schedules: Arc::new(FakeEventQueryRepo {
+                schedules: vec![],
+                upcoming_events: vec![],
+                events: vec![],
+                today_counts: HashMap::new(),
+            }),
+            events: Arc::new(FakeEventQueryRepo {
+                schedules: vec![],
+                upcoming_events: vec![],
+                events: vec![
+                    SearchEventItem {
+                        event_id: 201,
+                        event_title: "図書館外部カバーイベント".into(),
+                        organizer_id: UserId(2),
+                        organizer_display_name: "山田 花子".into(),
+                        cover_image_url: Some("https://example.com/cover.png".into()),
+                        starts_at: utc(2026, 12, 17, 7, 0),
+                        ends_at: utc(2026, 12, 17, 9, 0),
+                        venue_type: 1,
+                        facility_name: None,
+                        event_place: None,
+                        event_status: 1,
+                        visibility: PostVisibility::WholeCampus,
+                    },
+                    SearchEventItem {
+                        event_id: 202,
+                        event_title: "図書館別プレフィックスイベント".into(),
+                        organizer_id: UserId(2),
+                        organizer_display_name: "山田 花子".into(),
+                        cover_image_url: Some("profiles/2/icon.png".into()),
+                        starts_at: utc(2026, 12, 17, 8, 0),
+                        ends_at: utc(2026, 12, 17, 10, 0),
+                        venue_type: 1,
+                        facility_name: None,
+                        event_place: None,
+                        event_status: 1,
+                        visibility: PostVisibility::WholeCampus,
+                    },
+                ],
+                today_counts: HashMap::new(),
+            }),
+            media_storage: Arc::new(FakeMediaStorage {
+                missing_paths: vec![],
+                fail_download: false,
+            }),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        let posts = search(
+            &deps,
+            UserId(1),
+            SearchCommand {
+                query: "図書館".into(),
+                tab: SearchTab::Popular,
+                filter: PostFilter::default(),
+                record_history: false,
+                limit: None,
+                offset: None,
+            },
+        )
+        .await
+        .expect("posts ok");
+        assert_eq!(posts.posts[0].author.icon_url, None);
+
+        let users = search(
+            &deps,
+            UserId(1),
+            SearchCommand {
+                query: "山田".into(),
+                tab: SearchTab::Users,
+                filter: PostFilter::default(),
+                record_history: false,
+                limit: None,
+                offset: None,
+            },
+        )
+        .await
+        .expect("users ok");
+        assert_eq!(users.users[0].icon_url, None);
+
+        let events = search(
+            &deps,
+            UserId(1),
+            SearchCommand {
+                query: "図書館".into(),
+                tab: SearchTab::Events,
+                filter: PostFilter::default(),
+                record_history: false,
+                limit: None,
+                offset: None,
+            },
+        )
+        .await
+        .expect("events ok");
+        assert_eq!(events.events[0].cover_image_url, None);
+        assert_eq!(events.events[1].cover_image_url, None);
     }
 }

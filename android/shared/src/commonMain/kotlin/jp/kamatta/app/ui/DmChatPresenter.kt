@@ -1,6 +1,6 @@
 package jp.kamatta.app.ui
 
-// sd18 DMトーク画面の Presenter(新着取得は ADR-0092 の 5 秒ポーリング)。
+// sd18 DMトーク画面の Presenter(新着取得は ADR-0092 の 5 秒ポーリング、過去取得は ADR-0100 の before_id ページング)。
 import jp.kamatta.app.data.ApiException
 import jp.kamatta.app.data.DmApi
 import jp.kamatta.app.data.DmMessageItem
@@ -13,6 +13,7 @@ import jp.kamatta.app.platform.MediaPickResult
 import jp.kamatta.app.platform.MediaPicker
 import jp.kamatta.app.platform.PickedMedia
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +22,16 @@ import kotlinx.coroutines.flow.update
 /** ADR-0092: DM トーク画面を開いている間の新着メッセージ取得間隔(5 秒)。 */
 const val DM_POLL_INTERVAL_MS: Long = 5_000L
 
+/** 添付のみの DM で署名失敗により添付が空になったときの吹き出し代替文言。 */
+internal const val DM_MEDIA_UNAVAILABLE_TEXT: String = "画像を読み込めませんでした"
+
+/**
+ * 吹き出し内に本文も表示可能な添付も残っていない場合(署名失敗で添付が外れた場合)に
+ * 代替文言を返す。本文または添付が 1 件以上あれば null。
+ */
+internal fun dmEmptyBubbleFallbackText(message: DmMessageItem): String? =
+    if (message.body.isNullOrBlank() && message.media.isEmpty()) DM_MEDIA_UNAVAILABLE_TEXT else null
+
 private const val MAX_DM_BODY_CODE_POINTS = 300
 private const val MAX_DM_PHOTOS = 4
 
@@ -28,6 +39,8 @@ data class DmChatUiState(
     val roomId: Long? = null,
     val partner: DmPartner? = null,
     val messages: List<DmMessageItem> = emptyList(),
+    val hasMoreOlder: Boolean = false,
+    val isLoadingOlder: Boolean = false,
     val messageInput: String = "",
     val attachedMedia: List<PickedMedia> = emptyList(),
     val isLoading: Boolean = true,
@@ -45,7 +58,7 @@ data class DmChatUiState(
     val hasVideo: Boolean
         get() = attachedMedia.any { it.isVideo }
 
-    fun bodyCodePointCount(): Int = countUnicodeCodePoints(messageInput.trim())
+    fun bodyCodePointCount(): Int = messageInput.trim().codePointLength()
 }
 
 /** sd18 DMトーク画面の Presenter。 */
@@ -65,6 +78,9 @@ class DmChatPresenter(
      */
     private var pollCursor: Long? = null
 
+    /** 初回のメッセージ一覧取得が完了したか。完了後は空ルームでも after_id=0 で差分取得し相手アイコンを再署名させない。 */
+    private var initialLoaded: Boolean = false
+
     private fun advanceCursor(messages: List<DmMessageItem>) {
         val maxId = messages.maxOfOrNull { it.messageId } ?: return
         pollCursor = maxOf(pollCursor ?: maxId, maxId)
@@ -76,11 +92,11 @@ class DmChatPresenter(
     }
 
     /**
-     * ポーリング応答の相手情報を反映する。
+     * ポーリング(`after_id`)・過去取得(`before_id`)応答の相手情報を反映する(ADR-0092・ADR-0100)。
      * - 相手が退会済み・送信不可になった場合はアイコンを消す(product-specs/投稿とDM.md)。
-     * - 同じ有効な相手なら前の `iconUrl` を保ち、5 秒ごとのポーリングでアイコンが再取得・ちらつきしないようにする。
+     * - 同じ有効な相手なら前の `iconUrl` を保ち、差分取得でアイコンが消えたり再取得されたりしないようにする。
      */
-    private fun mergePolledPartner(current: DmPartner?, incoming: DmPartner): DmPartner {
+    private fun mergeIncrementalPartner(current: DmPartner?, incoming: DmPartner): DmPartner {
         if (incoming.isDeleted || !incoming.canSend) {
             return incoming.copy(iconUrl = null)
         }
@@ -90,14 +106,14 @@ class DmChatPresenter(
         return incoming
     }
 
-    /** sd18-1〜12: ルームを開き(未作成なら作成し)、メッセージ一覧を取得して既読にする。 */
+    /** sd18-1〜12: ルームを開き(未作成なら作成し)、最新メッセージ一覧を取得して既読にする。 */
     suspend fun loadInitial() {
         val token = tokenStorage.load()
         if (token.isNullOrBlank()) {
             expireSession()
             return
         }
-        _state.update { it.copy(isLoading = true, errorMessage = null) }
+        _state.update { it.copy(isLoading = true, isLoadingOlder = false, errorMessage = null) }
 
         val resolvedRoomId = _state.value.roomId ?: run {
             val partnerId = initialPartnerUserId
@@ -117,13 +133,16 @@ class DmChatPresenter(
 
         runCatching { api.listMessages(token, resolvedRoomId) }.fold(
             onSuccess = { res ->
+                initialLoaded = true
                 advanceCursor(res.messages)
                 _state.update {
                     it.copy(
                         isLoading = false,
+                        isLoadingOlder = false,
                         roomId = res.roomId,
                         partner = res.partner,
                         messages = res.messages,
+                        hasMoreOlder = res.hasMore,
                         errorMessage = null,
                     )
                 }
@@ -132,21 +151,82 @@ class DmChatPresenter(
         )
     }
 
+    /**
+     * ADR-0100: 現在保持している最古メッセージより古いページを `before_id` で取得して先頭へ追加する。
+     * - 戻り値は、それまで先頭だったメッセージより前に新しく追加された件数。
+     * - `pollCursor` は動かさない(ポーリングの新着取得と独立させ、重複は `mergeById` で消す)。
+     * - 相手アイコンは backend が再署名しないため、同じ有効な相手の既存 `iconUrl` を保持する。
+     */
+    suspend fun loadOlderMessages(): Int {
+        val current = _state.value
+        val roomId = current.roomId ?: return 0
+        if (current.isLoading || current.isLoadingOlder || !current.hasMoreOlder || current.sessionExpired) {
+            return 0
+        }
+        val oldestId = current.messages.firstOrNull()?.messageId ?: return 0
+        val token = tokenStorage.load()
+        if (token.isNullOrBlank()) {
+            expireSession()
+            return 0
+        }
+
+        _state.update { it.copy(isLoadingOlder = true, errorMessage = null) }
+
+        return runCatching { api.listMessages(token, roomId, beforeId = oldestId) }.fold(
+            onSuccess = { res ->
+                var prependedCount = 0
+                _state.update { s ->
+                    val oldFirstId = s.messages.firstOrNull()?.messageId
+                    val merged = mergeById(s.messages, res.messages)
+                    prependedCount = if (oldFirstId == null) {
+                        merged.size
+                    } else {
+                        merged.indexOfFirst { it.messageId == oldFirstId }.coerceAtLeast(0)
+                    }
+                    s.copy(
+                        isLoadingOlder = false,
+                        partner = mergeIncrementalPartner(s.partner, res.partner),
+                        messages = merged,
+                        hasMoreOlder = res.hasMore && res.messages.isNotEmpty(),
+                        errorMessage = null,
+                    )
+                }
+                prependedCount
+            },
+            onFailure = { err ->
+                if (err is ApiException && err.statusCode == 401) {
+                    expireSession()
+                } else {
+                    _state.update {
+                        it.copy(
+                            isLoadingOlder = false,
+                            errorMessage = err.message ?: "過去のメッセージの取得に失敗しました",
+                        )
+                    }
+                }
+                0
+            },
+        )
+    }
+
     /** ADR-0092: 最後に受け取ったメッセージ ID より新しいメッセージをポーリングで取得する。 */
     suspend fun pollNewMessages() {
         val roomId = _state.value.roomId ?: return
         if (_state.value.isLoading || _state.value.sessionExpired) return
         val token = tokenStorage.load() ?: return expireSession()
-        val cursor = pollCursor
+        // 初回取得済みなら空ルームでも after_id=0 で差分取得し、相手アイコンを 5 秒ごとに再署名させない
+        val cursor = if (initialLoaded) (pollCursor ?: 0L) else null
 
         runCatching { api.listMessages(token, roomId, afterId = cursor) }.fold(
             onSuccess = { res ->
+                initialLoaded = true
                 advanceCursor(res.messages)
                 _state.update { s ->
-                    // 自分の送信の応答で表示済みのものは重ねず、メッセージ ID の昇順にそろえる
+                    // 自分の送信や過去取得で表示済みのものは重ねず、メッセージ ID の昇順にそろえる
                     s.copy(
-                        partner = mergePolledPartner(s.partner, res.partner),
+                        partner = mergeIncrementalPartner(s.partner, res.partner),
                         messages = mergeById(s.messages, res.messages),
+                        hasMoreOlder = if (cursor == null) res.hasMore else s.hasMoreOlder,
                     )
                 }
             },
@@ -238,7 +318,7 @@ class DmChatPresenter(
             }
             return false
         }
-        if (trimmedBody != null && countUnicodeCodePoints(trimmedBody) > MAX_DM_BODY_CODE_POINTS) {
+        if (trimmedBody != null && trimmedBody.codePointLength() > MAX_DM_BODY_CODE_POINTS) {
             _state.update {
                 it.copy(validationError = "メッセージは $MAX_DM_BODY_CODE_POINTS 文字以内で入力してください")
             }
@@ -333,21 +413,8 @@ class DmChatPresenter(
 
     private fun expireSession() {
         tokenStorage.clear()
-        _state.update { it.copy(isLoading = false, isSending = false, sessionExpired = true) }
-    }
-}
-
-/** サロゲートペア(絵文字等)を 1 文字として数える(backend の `chars().count()` に合わせる)。 */
-internal fun countUnicodeCodePoints(text: String): Int {
-    var count = 0
-    var i = 0
-    while (i < text.length) {
-        if (text[i].isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) {
-            i += 2
-        } else {
-            i += 1
+        _state.update {
+            it.copy(isLoading = false, isLoadingOlder = false, isSending = false, sessionExpired = true)
         }
-        count += 1
     }
-    return count
 }

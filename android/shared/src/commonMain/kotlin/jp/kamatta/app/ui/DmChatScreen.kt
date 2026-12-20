@@ -1,6 +1,6 @@
 package jp.kamatta.app.ui
 
-// sd18 DMトーク画面(1対1チャット・写真/動画添付・メッセージ通報・5秒ポーリング: ADR-0092)。
+// sd18 DMトーク画面(1対1チャット・写真/動画添付・メッセージ通報・5秒ポーリング: ADR-0092・過去ページング: ADR-0100)。
 // レイアウト参照: docs/references/android-layout/.../fragment_dm_chat.xml
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -50,8 +52,12 @@ import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.DmMessageItem
 import jp.kamatta.app.util.formatJstMonthDayTime
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+private data class DmScrollAnchor(val messageId: Long, val scrollOffset: Int)
 
 @Composable
 fun DmChatScreen(
@@ -62,9 +68,63 @@ fun DmChatScreen(
 ) {
     val state by presenter.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    var initialScrolled by remember(presenter) { mutableStateOf(false) }
+    var pendingAnchor by remember(presenter) { mutableStateOf<DmScrollAnchor?>(null) }
+
+    suspend fun loadOlderKeepingPosition() {
+        if (!state.hasMoreOlder || state.isLoadingOlder || state.isLoading) return
+        val anchorItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is Long }
+        val anchorId = anchorItem?.key as? Long
+        val anchorOffset = if (anchorItem != null) {
+            (-anchorItem.offset).coerceAtLeast(0)
+        } else {
+            listState.firstVisibleItemScrollOffset
+        }
+        pendingAnchor = anchorId?.let { DmScrollAnchor(it, anchorOffset) }
+        val prepended = presenter.loadOlderMessages()
+        if (prepended <= 0) {
+            pendingAnchor = null
+        }
+    }
 
     LaunchedEffect(presenter) {
         presenter.loadInitial()
+    }
+
+    // 初期読み込み完了後に最新メッセージ(最下部)へスクロールする
+    LaunchedEffect(presenter, state.isLoading, state.messages.isNotEmpty()) {
+        if (!state.isLoading && !initialScrolled) {
+            if (state.messages.isNotEmpty()) {
+                val headerCount = if (state.hasMoreOlder || state.isLoadingOlder) 1 else 0
+                listState.scrollToItem(headerCount + state.messages.lastIndex)
+            }
+            initialScrolled = true
+        }
+    }
+
+    // 過去メッセージを先頭へ追加した後、取得前に表示していたメッセージへ位置を戻す(ADR-0100)
+    LaunchedEffect(state.messages.firstOrNull()?.messageId, state.hasMoreOlder, state.isLoadingOlder) {
+        val anchor = pendingAnchor ?: return@LaunchedEffect
+        val msgIdx = state.messages.indexOfFirst { it.messageId == anchor.messageId }
+        if (msgIdx >= 0) {
+            val headerCount = if (state.hasMoreOlder || state.isLoadingOlder) 1 else 0
+            listState.scrollToItem(headerCount + msgIdx, anchor.scrollOffset)
+        }
+        pendingAnchor = null
+    }
+
+    // 先頭までスクロールしたら過去のメッセージを追加取得する(ADR-0100)
+    LaunchedEffect(listState, initialScrolled, state.hasMoreOlder, state.isLoading, state.isLoadingOlder) {
+        if (!initialScrolled || state.isLoading || !state.hasMoreOlder || state.isLoadingOlder) {
+            return@LaunchedEffect
+        }
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .filter { it == 0 }
+            .collect {
+                loadOlderKeepingPosition()
+            }
     }
 
     // ADR-0092: トーク画面を開いている間は 5 秒間隔で新着メッセージをポーリングする
@@ -227,7 +287,17 @@ fun DmChatScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Button(
-                            onClick = { scope.launch { presenter.sendMessage() } },
+                            onClick = {
+                                scope.launch {
+                                    if (presenter.sendMessage()) {
+                                        val latest = presenter.state.value
+                                        if (latest.messages.isNotEmpty()) {
+                                            val headerCount = if (latest.hasMoreOlder || latest.isLoadingOlder) 1 else 0
+                                            listState.animateScrollToItem(headerCount + latest.messages.lastIndex)
+                                        }
+                                    }
+                                }
+                            },
                             enabled = !state.isSending,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = KamattaColors.Primary,
@@ -280,10 +350,34 @@ fun DmChatScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (state.hasMoreOlder || state.isLoadingOlder) {
+                        item(key = "load_older_header") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.isLoadingOlder) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    TextButton(onClick = { scope.launch { loadOlderKeepingPosition() } }) {
+                                        Text(
+                                            text = "古いメッセージを読み込む",
+                                            fontSize = 12.sp,
+                                            color = KamattaColors.TextSecondary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     items(state.messages, key = { it.messageId }) { msg ->
                         DmMessageBubble(
                             message = msg,
@@ -318,15 +412,16 @@ private fun DmMessageBubble(
                 modifier = Modifier.widthIn(max = 280.dp),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    message.body?.takeIf { it.isNotBlank() }?.let { text ->
+                    val bodyText = message.body?.takeIf { it.isNotBlank() }
+                    if (bodyText != null) {
                         Text(
-                            text = text,
+                            text = bodyText,
                             fontSize = 14.sp,
                             color = KamattaColors.TextPrimary,
                         )
                     }
                     if (message.media.isNotEmpty()) {
-                        if (!message.body.isNullOrBlank()) {
+                        if (bodyText != null) {
                             Spacer(modifier = Modifier.height(6.dp))
                         }
                         val sortedMedia = message.media.sortedBy { it.sortOrder }
@@ -338,6 +433,14 @@ private fun DmMessageBubble(
                                 singleHeight = 180.dp,
                                 twoUpHeight = 120.dp,
                                 gridHeight = 104.dp,
+                            )
+                        }
+                    } else {
+                        dmEmptyBubbleFallbackText(message)?.let { fallback ->
+                            Text(
+                                text = fallback,
+                                fontSize = 13.sp,
+                                color = KamattaColors.TextSecondary,
                             )
                         }
                     }

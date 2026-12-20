@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::domain::auto_login_token::AdminId;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::google_account::GoogleAccountId;
+use crate::domain::media::is_admin_profile_storage_path;
 
 /// 管理者の状態(`admins.admin_status`: 1 = 利用中、2 = 停止中)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -63,7 +64,10 @@ pub struct AdminProfile {
     pub admin_id: AdminId,
     pub admin_name: String,
     pub admin_email: String,
+    /// 表示用の画像 URL(`admin-profiles/...` は署名付き閲覧 URL に変換して返す)。
     pub image_url: Option<String>,
+    /// DB に保存されたストレージ保存先パス(`admin-profiles/...`)。未設定・外部 URL は `None`。
+    pub image_storage_path: Option<String>,
     pub admin_status: AdminStatus,
     pub created_at: DateTime<Utc>,
     pub last_login_at: Option<DateTime<Utc>>,
@@ -71,11 +75,17 @@ pub struct AdminProfile {
 
 impl From<Admin> for AdminProfile {
     fn from(admin: Admin) -> Self {
+        let image_storage_path = admin
+            .image_url
+            .as_deref()
+            .filter(|s| is_admin_profile_storage_path(s))
+            .map(String::from);
         Self {
             admin_id: admin.admin_id,
             admin_name: admin.admin_name,
             admin_email: admin.admin_email,
             image_url: admin.image_url,
+            image_storage_path,
             admin_status: admin.admin_status,
             created_at: admin.created_at,
             last_login_at: admin.last_login_at,
@@ -161,29 +171,6 @@ pub fn validate_admin_school_email(raw: &str, allowed_hd: &str) -> DomainResult<
     Ok(normalized)
 }
 
-/// 管理者プロフィール画像 URL を検証する(`admins.image_url` は VARCHAR(500)、空・None は画像削除)。
-pub fn validate_admin_image_url(raw: Option<&str>) -> DomainResult<Option<String>> {
-    let Some(s) = raw else {
-        return Ok(None);
-    };
-    let trimmed = s.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    if trimmed.chars().count() > 500 {
-        return Err(DomainError::Invalid("画像 URL は 500 文字以内で入力する必要がある".into()));
-    }
-    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(DomainError::Invalid("画像 URL の形式が不正".into()));
-    }
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-        return Err(DomainError::Invalid(
-            "画像 URL は http:// または https:// で始まる必要がある".into(),
-        ));
-    }
-    Ok(Some(trimmed.to_string()))
-}
-
 /// 管理者DM。
 #[async_trait]
 pub trait AdminRepo: Send + Sync {
@@ -261,20 +248,5 @@ mod tests {
         assert!(validate_admin_school_email("@g.neec.ac.jp", "g.neec.ac.jp").is_err());
         assert!(validate_admin_school_email("a@b@g.neec.ac.jp", "g.neec.ac.jp").is_err());
         assert!(validate_admin_school_email("a b@g.neec.ac.jp", "g.neec.ac.jp").is_err());
-    }
-
-    #[test]
-    fn 画像urlの検証で空はnoneとなりhttp_httpsのみ通す() {
-        assert_eq!(validate_admin_image_url(None).expect("none"), None);
-        assert_eq!(validate_admin_image_url(Some("   ")).expect("empty"), None);
-        assert_eq!(
-            validate_admin_image_url(Some(" https://example.com/a.png ")).expect("https"),
-            Some("https://example.com/a.png".into())
-        );
-        assert!(validate_admin_image_url(Some("javascript:alert(1)")).is_err());
-        assert!(
-            validate_admin_image_url(Some(&format!("https://example.com/{}", "a".repeat(500))))
-                .is_err()
-        );
     }
 }

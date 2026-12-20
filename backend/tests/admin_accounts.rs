@@ -965,6 +965,20 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
     let token_generator = Arc::new(SeqTokenGenerator(Mutex::new(0)));
     let token_hasher = Arc::new(Sha256TokenHasher);
 
+    let media_dir = std::env::temp_dir().join(format!(
+        "kamatta-test-admin-media-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_nanos()
+    ));
+    let local_media = Arc::new(kamatta_backend::infra::local_storage::LocalDiskMediaStorage::new(
+        media_dir,
+        token_generator.clone(),
+        clock.clone(),
+    ));
+
     let state = AppState {
         auth: AuthDeps {
             verifier: verifier.clone(),
@@ -1037,6 +1051,8 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             admins: repos.clone(),
             auto_login_tokens: repos.clone(),
             admin_operation_logs: repos.clone(),
+            media_storage: local_media.clone(),
+            token_generator: token_generator.clone(),
             token_hasher,
             clock: clock.clone(),
         },
@@ -1073,7 +1089,7 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             repos.clone(),
             clock.clone(),
         ),
-        dev_media_storage: kamatta_backend::entry::DevMediaStorage(None),
+        dev_media_storage: kamatta_backend::entry::DevMediaStorage(Some(local_media)),
         social: common::noop_social_deps(token_generator.clone(), repos, clock.clone()),
         search: common::noop_search_deps(clock.clone()),
         dm: common::noop_dm_deps(token_generator, clock.clone()),
@@ -1142,13 +1158,14 @@ async fn 管理者系エンドポイント全14本を入口から通して確認
     }
     let (t1, t2, t3) = (&tokens[0], &tokens[1], &tokens[2]);
 
-    // sd34・sd35: プロフィール取得と画像更新
+    // sd34・sd35: プロフィール取得と画像アップロード・更新
     let (st, prof) = send(app.clone(), Method::GET, "/admin/profile", Some(t1), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(prof["admin_email"], "dev-admin@g.neec.ac.jp");
     assert!(prof.get("role").is_none());
 
-    let (st, prof) = send(
+    // 外部 URL・JPG/PNG 以外・5MB 超は 400
+    let (st, _) = send(
         app.clone(),
         Method::PATCH,
         "/admin/profile",
@@ -1156,8 +1173,88 @@ async fn 管理者系エンドポイント全14本を入口から通して確認
         Some(json!({ "image_url": "https://example.com/admin.png" })),
     )
     .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _) = send(
+        app.clone(),
+        Method::POST,
+        "/admin/profile/media/upload-url",
+        Some(t1),
+        Some(json!({ "content_type": "image/webp", "size_bytes": 16 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _) = send(
+        app.clone(),
+        Method::POST,
+        "/admin/profile/media/upload-url",
+        Some(t1),
+        Some(json!({ "content_type": "image/png", "size_bytes": 5 * 1024 * 1024 + 1 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // sd35-14〜17: 一時アップロード URL 発行 → PUT → PATCH → 署名付き閲覧 URL 取得
+    let (st, issued) = send(
+        app.clone(),
+        Method::POST,
+        "/admin/profile/media/upload-url",
+        Some(t1),
+        Some(json!({ "content_type": "image/png", "size_bytes": 12 })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(prof["image_url"], "https://example.com/admin.png");
+    let upload_url = issued["upload_url"].as_str().expect("upload_url");
+    let storage_path = issued["storage_path"].as_str().expect("storage_path");
+    assert!(storage_path.starts_with("admin-profiles/1/"));
+
+    // 未アップロード状態での PATCH は 400
+    let (st, _) = send(
+        app.clone(),
+        Method::PATCH,
+        "/admin/profile",
+        Some(t1),
+        Some(json!({ "image_url": storage_path })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let put_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(upload_url)
+                .header(header::CONTENT_TYPE, "image/png")
+                .body(Body::from(b"fake-png-12b".to_vec()))
+                .expect("put"),
+        )
+        .await
+        .expect("put res");
+    assert_eq!(put_res.status(), StatusCode::OK);
+
+    let (st, prof) = send(
+        app.clone(),
+        Method::PATCH,
+        "/admin/profile",
+        Some(t1),
+        Some(json!({ "image_url": storage_path })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(prof["image_storage_path"], storage_path);
+    let signed_url = prof["image_url"].as_str().expect("signed image_url");
+    assert!(signed_url.starts_with("/dev/media/files/"));
+
+    let dl_res = app
+        .clone()
+        .oneshot(
+            Request::builder().method(Method::GET).uri(signed_url).body(Body::empty()).expect("dl"),
+        )
+        .await
+        .expect("dl res");
+    assert_eq!(dl_res.status(), StatusCode::OK);
 
     // sd30: 管理者一覧・詳細
     let (st, list) = send(app.clone(), Method::GET, "/admin/admins", Some(t1), None).await;

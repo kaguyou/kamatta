@@ -2,6 +2,10 @@
 import { useState } from "react";
 import { requestAddAdmin } from "../api/admins";
 import { ApiClientError } from "../api/client";
+import { countCodePoints } from "../utils/textLength";
+
+const MAX_ADMIN_NAME_CHARS = 100;
+const MAX_REQUEST_REASON_CHARS = 500;
 
 type AdminAddPageProps = {
   onSuccess: (message: string) => void;
@@ -26,8 +30,16 @@ export function AdminAddPage({ onSuccess, onCancel, onUnauthorized }: AdminAddPa
       setError("名前・メールアドレス・申請理由をすべて入力してください。");
       return;
     }
+    if (countCodePoints(trimmedName) > MAX_ADMIN_NAME_CHARS) {
+      setError(`名前は ${MAX_ADMIN_NAME_CHARS} 文字以内で入力してください。`);
+      return;
+    }
     if (!trimmedEmail.endsWith("@g.neec.ac.jp") || trimmedEmail.startsWith("@")) {
       setError("メールアドレスは @g.neec.ac.jp の学内アカウントを入力してください。");
+      return;
+    }
+    if (countCodePoints(trimmedReason) > MAX_REQUEST_REASON_CHARS) {
+      setError(`申請理由は ${MAX_REQUEST_REASON_CHARS} 文字以内で入力してください。`);
       return;
     }
 
@@ -64,16 +76,20 @@ export function AdminAddPage({ onSuccess, onCancel, onUnauthorized }: AdminAddPa
         追加は権限申請として登録され、他の管理者 2 名が承認した時点で自動的に追加されます。
       </p>
       <form onSubmit={handleSubmit} className="card stack-form narrow-form" noValidate>
-        <label>
-          名前
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={submitting}
-            maxLength={100}
-          />
-        </label>
+        <div>
+          <label>
+            名前
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={submitting}
+            />
+          </label>
+          <span className="muted">
+            {countCodePoints(name)} / {MAX_ADMIN_NAME_CHARS} 文字
+          </span>
+        </div>
         <label>
           メールアドレス (@g.neec.ac.jp)
           <input
@@ -84,16 +100,20 @@ export function AdminAddPage({ onSuccess, onCancel, onUnauthorized }: AdminAddPa
             placeholder="example@g.neec.ac.jp"
           />
         </label>
-        <label>
-          申請理由
-          <textarea
-            rows={4}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            disabled={submitting}
-            maxLength={500}
-          />
-        </label>
+        <div>
+          <label>
+            申請理由
+            <textarea
+              rows={4}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              disabled={submitting}
+            />
+          </label>
+          <span className="muted">
+            {countCodePoints(reason)} / {MAX_REQUEST_REASON_CHARS} 文字
+          </span>
+        </div>
         {error && (
           <p role="alert" className="alert-error">
             {error}

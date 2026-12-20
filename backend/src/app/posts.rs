@@ -549,6 +549,8 @@ async fn sign_post_list(
         }
         if stored.author.icon_url.as_deref().is_some_and(is_profile_storage_path) {
             stored.author.icon_url = urls.next().flatten();
+        } else {
+            stored.author.icon_url = None;
         }
         out.push(stored.into_post_item(viewer_id, media));
     }
@@ -1849,5 +1851,69 @@ mod tests {
         assert_eq!(detail.post.author.icon_url, None);
         assert_eq!(detail.comments.len(), 1);
         assert_eq!(detail.comments[0].author.icon_url, None);
+    }
+
+    #[tokio::test]
+    async fn sd03_sd05_profiles配下以外の投稿者アイコン値はそのまま返さずnoneにする() {
+        let (mut deps, _, ulogs, alogs) = setup();
+        let posts_repo = Arc::new(FakePostRepo::new(
+            vec![
+                PostViewer {
+                    user_id: UserId(1),
+                    user_type: UserType::Student,
+                    department_id: Some(DepartmentId(1)),
+                },
+                PostViewer {
+                    user_id: UserId(2),
+                    user_type: UserType::Student,
+                    department_id: Some(DepartmentId(1)),
+                },
+            ],
+            ulogs,
+            alogs,
+        ));
+        {
+            let mut icons = posts_repo.author_icons.lock().expect("lock");
+            icons.insert(UserId(1), "https://example.com/external.png".into());
+            icons.insert(UserId(2), "events/2/not-profile.png".into());
+        }
+        let storage = Arc::new(FakeMediaStorage::default());
+        deps.posts = posts_repo;
+        deps.media_storage = storage.clone();
+
+        let p1 = create_post(
+            &deps,
+            UserId(1),
+            CreatePostCommand {
+                draft_id: None,
+                body: "外部アイコン投稿".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                media: None,
+                poll_options: vec![],
+            },
+        )
+        .await
+        .expect("create post");
+        assert_eq!(p1.author.icon_url, None);
+
+        let c1 = create_comment(&deps, UserId(2), p1.post_id, "外部アイコンコメント")
+            .await
+            .expect("create comment");
+        assert_eq!(c1.author.icon_url, None);
+
+        let tl =
+            list_timeline(&deps, UserId(1), PostFilter::default(), None, None).await.expect("tl");
+        assert_eq!(tl.posts[0].author.icon_url, None);
+
+        let detail = get_post_detail(&deps, UserId(1), p1.post_id).await.expect("detail");
+        assert_eq!(detail.post.author.icon_url, None);
+        assert_eq!(detail.comments[0].author.icon_url, None);
+        assert_eq!(
+            *storage.download_calls.lock().expect("lock"),
+            0,
+            "profiles/ 配下以外の値は署名APIを呼ばない"
+        );
     }
 }

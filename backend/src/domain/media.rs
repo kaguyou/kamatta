@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+use crate::domain::auto_login_token::AdminId;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::user::UserId;
 
@@ -13,6 +14,8 @@ pub const MAX_PHOTO_COUNT: usize = 4;
 pub const MAX_VIDEO_COUNT: usize = 1;
 /// 写真 1 枚あたりの保守的仮上限(10 MB。容量上限は ADR-0016 で未決定のため仮上限を置く: ADR-0069)。
 pub const MAX_PHOTO_BYTES: u64 = 10 * 1024 * 1024;
+/// 管理者プロフィール画像の最大容量(sd35: JPG/PNG・5 MB 以下)。
+pub const MAX_ADMIN_PROFILE_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 /// 動画 1 本あたりの保守的仮上限(50 MB。Supabase 無料枠の目安に合わせる: ADR-0016・ADR-0069)。
 pub const MAX_VIDEO_BYTES: u64 = 50 * 1024 * 1024;
 /// `post_media_files.file_url` の最大文字数(`VARCHAR(500)`)。
@@ -267,8 +270,111 @@ pub trait MediaStorage: Send + Sync {
 }
 
 /// 保存先パスが `profiles/` 配下のストレージパスか判定する(署名付き閲覧 URL 変換の対象)。
+/// 外部 URL や別プレフィックス・パストラバーサルは対象外とし、閲覧時に `None` へ落とす。
 pub fn is_profile_storage_path(raw: &str) -> bool {
-    raw.starts_with("profiles/")
+    is_scoped_storage_prefix(raw, "profiles/")
+}
+
+/// 保存先パスが `events/` 配下のストレージパスか判定する(署名付き閲覧 URL 変換の対象)。
+/// 外部 URL や別プレフィックス・パストラバーサルは対象外とし、閲覧時に `None` へ落とす。
+pub fn is_event_cover_storage_path(raw: &str) -> bool {
+    is_scoped_storage_prefix(raw, "events/")
+}
+
+fn is_scoped_storage_prefix(raw: &str, prefix: &str) -> bool {
+    let Some(rest) = raw.strip_prefix(prefix) else {
+        return false;
+    };
+    !rest.is_empty()
+        && !rest.contains("..")
+        && !rest.contains('\\')
+        && !raw.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+}
+
+/// 保存先パスが `admin-profiles/` 配下のストレージパスか判定する(sd35: 署名付き閲覧 URL 変換の対象)。
+pub fn is_admin_profile_storage_path(raw: &str) -> bool {
+    is_scoped_storage_prefix(raw, "admin-profiles/")
+}
+
+/// sd35-8・15: 管理者プロフィール画像の許可形式(JPG・PNG のみ)なら拡張子を返す。
+fn admin_profile_extension_for(content_type: &str) -> Option<&'static str> {
+    let mime = content_type.trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "image/jpeg" => Some("jpg"),
+        "image/png" => Some("png"),
+        _ => None,
+    }
+}
+
+/// sd35-15: 管理者プロフィール画像の一時アップロード URL 発行要求を検証する(JPG・PNG のみ、5 MB 以下)。
+pub fn validate_admin_profile_upload_request(file: &UploadFileSpec) -> DomainResult<&'static str> {
+    if file.size_bytes == 0 {
+        return Err(DomainError::Invalid("ファイル容量は 1 バイト以上にする".into()));
+    }
+    if file.size_bytes > MAX_ADMIN_PROFILE_IMAGE_BYTES {
+        return Err(DomainError::Invalid(format!(
+            "ファイル容量が上限({MAX_ADMIN_PROFILE_IMAGE_BYTES} バイト)を超えている"
+        )));
+    }
+    admin_profile_extension_for(&file.content_type).ok_or_else(|| {
+        DomainError::Invalid(format!(
+            "管理者プロフィール画像は JPG または PNG のみ対応している: {}",
+            file.content_type
+        ))
+    })
+}
+
+/// sd35-18: アップロード済みの管理者プロフィール画像が JPG・PNG かつ 5 MB 以下かを確かめる。
+pub fn validate_admin_profile_stored_object(
+    storage_path: &str,
+    info: &StoredObjectInfo,
+) -> DomainResult<()> {
+    validate_stored_object(MediaKind::Photo, storage_path, info)?;
+    if info.size_bytes > MAX_ADMIN_PROFILE_IMAGE_BYTES {
+        return Err(DomainError::Invalid(format!(
+            "管理者プロフィール画像の容量が上限({MAX_ADMIN_PROFILE_IMAGE_BYTES} バイト)を超えている: {storage_path}"
+        )));
+    }
+    let allowed =
+        info.content_type.as_deref().is_some_and(|ct| admin_profile_extension_for(ct).is_some());
+    if !allowed {
+        return Err(DomainError::Invalid(format!(
+            "管理者プロフィール画像は JPG または PNG のみ対応している: {storage_path}"
+        )));
+    }
+    Ok(())
+}
+
+/// sd35-18〜19: 管理者プロフィール画像の指定を検証し、保存先パスを返す。
+/// - 空・空白のみ: `Ok(None)`(初期画像へ戻す = NULL)
+/// - `admin-profiles/{admin_id}/<filename>`: 本人の保存先パス(ADR-0069)。中身の確認(stat)は app で行う
+/// - 外の `http(s)://` URL は受け付けない(sd20 と同じく種類・容量の確認を通らないため: product-specs/管理者.md)
+pub fn validate_admin_profile_image_ref(
+    admin_id: AdminId,
+    raw: Option<&str>,
+) -> DomainResult<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > MAX_STORAGE_PATH_CHARS {
+        return Err(DomainError::Invalid(format!(
+            "画像の保存先パスは {MAX_STORAGE_PATH_CHARS} 文字以内で指定してください"
+        )));
+    }
+    if trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return Err(DomainError::Invalid("画像の保存先パスが不正です".into()));
+    }
+    let required_prefix = format!("admin-profiles/{}/", admin_id.0);
+    if !trimmed.starts_with(&required_prefix) || trimmed.contains("..") || trimmed.contains('\\') {
+        return Err(DomainError::Invalid(
+            "画像はアップロードした保存先パスで指定してください".into(),
+        ));
+    }
+    let rest = &trimmed[required_prefix.len()..];
+    if rest.is_empty() || rest.contains('/') {
+        return Err(DomainError::Invalid("画像の保存先パスが不正です".into()));
+    }
+    Ok(Some(trimmed.to_string()))
 }
 
 /// sd20-16〜20: プロフィール画像(アイコン・ヘッダー)の指定を検証し、保存先パスを返す。
@@ -442,5 +548,107 @@ mod tests {
         assert!(validate_profile_image_ref(uid, Some("profiles/7/../8/icon.png")).is_err());
         assert!(validate_profile_image_ref(uid, Some("javascript:alert(1)")).is_err());
         assert!(validate_profile_image_ref(uid, Some("https://")).is_err());
+    }
+
+    #[test]
+    fn 管理者プロフィール画像はjpg_pngの5mb以下と本人の保存先パスだけを許可する() {
+        let aid = AdminId(3);
+        assert_eq!(
+            validate_admin_profile_upload_request(&UploadFileSpec {
+                content_type: "image/jpeg".into(),
+                size_bytes: MAX_ADMIN_PROFILE_IMAGE_BYTES,
+            })
+            .expect("jpg 5mb"),
+            "jpg"
+        );
+        assert_eq!(
+            validate_admin_profile_upload_request(&UploadFileSpec {
+                content_type: "Image/PNG".into(),
+                size_bytes: 1024,
+            })
+            .expect("png"),
+            "png"
+        );
+        // WebP・GIF・0B・5MB超は断る
+        assert!(
+            validate_admin_profile_upload_request(&UploadFileSpec {
+                content_type: "image/webp".into(),
+                size_bytes: 1024,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_admin_profile_upload_request(&UploadFileSpec {
+                content_type: "image/png".into(),
+                size_bytes: MAX_ADMIN_PROFILE_IMAGE_BYTES + 1,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_admin_profile_upload_request(&UploadFileSpec {
+                content_type: "image/png".into(),
+                size_bytes: 0,
+            })
+            .is_err()
+        );
+
+        // stat 検証も JPG/PNG・5MB 以下
+        assert!(
+            validate_admin_profile_stored_object(
+                "admin-profiles/3/a.png",
+                &StoredObjectInfo {
+                    size_bytes: MAX_ADMIN_PROFILE_IMAGE_BYTES,
+                    content_type: Some("image/png".into()),
+                }
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_admin_profile_stored_object(
+                "admin-profiles/3/a.png",
+                &StoredObjectInfo {
+                    size_bytes: MAX_ADMIN_PROFILE_IMAGE_BYTES + 1,
+                    content_type: Some("image/png".into()),
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            validate_admin_profile_stored_object(
+                "admin-profiles/3/a.webp",
+                &StoredObjectInfo { size_bytes: 1024, content_type: Some("image/webp".into()) }
+            )
+            .is_err()
+        );
+
+        // 保存先パスの検証
+        assert_eq!(validate_admin_profile_image_ref(aid, None).expect("none"), None);
+        assert_eq!(validate_admin_profile_image_ref(aid, Some("   ")).expect("blank"), None);
+        assert_eq!(
+            validate_admin_profile_image_ref(aid, Some("admin-profiles/3/avatar.png"))
+                .expect("own path"),
+            Some("admin-profiles/3/avatar.png".into())
+        );
+        assert!(validate_admin_profile_image_ref(aid, Some("https://example.com/a.png")).is_err());
+        assert!(validate_admin_profile_image_ref(aid, Some("admin-profiles/4/a.png")).is_err());
+        assert!(validate_admin_profile_image_ref(aid, Some("profiles/3/a.png")).is_err());
+        assert!(
+            validate_admin_profile_image_ref(aid, Some("admin-profiles/3/../4/a.png")).is_err()
+        );
+    }
+
+    #[test]
+    fn 閲覧署名対象のプレフィックス判定はprofilesとeventsの保存先だけを通す() {
+        assert!(is_profile_storage_path("profiles/1/icon.png"));
+        assert!(!is_profile_storage_path("profiles/"));
+        assert!(!is_profile_storage_path("https://example.com/icon.png"));
+        assert!(!is_profile_storage_path("events/1/cover.png"));
+        assert!(!is_profile_storage_path("profiles/1/../2/icon.png"));
+
+        assert!(is_event_cover_storage_path("events/1/cover.png"));
+        assert!(!is_event_cover_storage_path("events/"));
+        assert!(!is_event_cover_storage_path("https://example.com/cover.png"));
+        assert!(!is_event_cover_storage_path("profiles/1/icon.png"));
+        assert!(!is_event_cover_storage_path("events/1/../2/cover.png"));
     }
 }
