@@ -41,6 +41,7 @@ use crate::domain::clock::Clock;
 use crate::domain::media::MediaStorage;
 use crate::infra;
 
+const DEFAULT_PORT: u16 = 8080;
 const DEFAULT_ALLOWED_HD: &str = "g.neec.ac.jp";
 const DEFAULT_SUPABASE_BUCKET: &str = "kamatta-media";
 
@@ -68,7 +69,14 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        let port = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+        let port_raw = match std::env::var("PORT") {
+            Ok(v) => Some(v),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err("PORT が UTF-8 として読めない".to_string());
+            }
+        };
+        let port = parse_port(port_raw.as_deref())?;
         let database_url =
             std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL が未設定".to_string())?;
         let google_client_ids = std::env::var("GOOGLE_CLIENT_ID")
@@ -108,6 +116,17 @@ impl Config {
             storage,
             scheduler_secret,
         })
+    }
+}
+
+/// `PORT` 環境変数を解釈する。未設定・空なら 8080、数字以外や範囲外(0・65536 以上)は起動エラーにする(#152)。
+fn parse_port(raw: Option<&str>) -> Result<u16, String> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(DEFAULT_PORT),
+        Some(s) => match s.parse::<u16>() {
+            Ok(p) if p >= 1 => Ok(p),
+            _ => Err(format!("PORT は 1〜65535 の整数にする: {s:?}")),
+        },
     }
 }
 
@@ -536,6 +555,22 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port設定は未設定や空なら8080にし数値以外や範囲外は起動エラーにする() {
+        assert_eq!(parse_port(None), Ok(8080));
+        assert_eq!(parse_port(Some("")), Ok(8080));
+        assert_eq!(parse_port(Some("   ")), Ok(8080));
+        assert_eq!(parse_port(Some("3000")), Ok(3000));
+        assert_eq!(parse_port(Some(" 8081 ")), Ok(8081));
+        assert_eq!(parse_port(Some("1")), Ok(1));
+        assert_eq!(parse_port(Some("65535")), Ok(65535));
+
+        for bad in ["abc", "8080a", "-1", "0", "65536", "999999"] {
+            let err = parse_port(Some(bad)).expect_err(&format!("{bad} must fail"));
+            assert!(err.contains("PORT"), "error must mention PORT: {err}");
+        }
+    }
 
     #[test]
     fn 開発用ログインは_1_のときだけ有効で_cloud_run_では起動を止める() {
