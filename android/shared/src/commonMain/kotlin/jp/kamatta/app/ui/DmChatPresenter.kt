@@ -14,6 +14,7 @@ import jp.kamatta.app.platform.MediaPicker
 import jp.kamatta.app.platform.PickedMedia
 import jp.kamatta.app.platform.TokenStorage
 import jp.kamatta.app.util.codePointLength
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +32,19 @@ internal const val DM_MEDIA_UNAVAILABLE_TEXT: String = "画像を読み込めま
  */
 internal fun dmEmptyBubbleFallbackText(message: DmMessageItem): String? =
     if (message.body.isNullOrBlank() && message.media.isEmpty()) DM_MEDIA_UNAVAILABLE_TEXT else null
+
+/**
+ * suspend の API 呼び出しを `Result` に包む。`runCatching` と違い、コルーチンの取り消し
+ * (`CancellationException`)は失敗として扱わずに投げ直す(取り消しをエラー表示にしないため)。
+ */
+private inline fun <T> runApiCatching(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
 
 private const val MAX_DM_BODY_CODE_POINTS = 300
 private const val MAX_DM_PHOTOS = 4
@@ -123,7 +137,7 @@ class DmChatPresenter(
                 }
                 return
             }
-            val opened = runCatching { api.openRoom(token, partnerId) }.getOrElse { err ->
+            val opened = runApiCatching { api.openRoom(token, partnerId) }.getOrElse { err ->
                 handleFailure(err)
                 return
             }
@@ -131,7 +145,7 @@ class DmChatPresenter(
             opened.roomId
         }
 
-        runCatching { api.listMessages(token, resolvedRoomId) }.fold(
+        runApiCatching { api.listMessages(token, resolvedRoomId) }.fold(
             onSuccess = { res ->
                 initialLoaded = true
                 advanceCursor(res.messages)
@@ -172,7 +186,14 @@ class DmChatPresenter(
 
         _state.update { it.copy(isLoadingOlder = true, errorMessage = null) }
 
-        return runCatching { api.listMessages(token, roomId, beforeId = oldestId) }.fold(
+        val result = try {
+            runApiCatching { api.listMessages(token, roomId, beforeId = oldestId) }
+        } catch (e: CancellationException) {
+            // 画面を離れるなどで取り消されたときは、エラーにせず読み込み中だけ戻す
+            _state.update { it.copy(isLoadingOlder = false) }
+            throw e
+        }
+        return result.fold(
             onSuccess = { res ->
                 var prependedCount = 0
                 _state.update { s ->
@@ -217,7 +238,7 @@ class DmChatPresenter(
         // 初回取得済みなら空ルームでも after_id=0 で差分取得し、相手アイコンを 5 秒ごとに再署名させない
         val cursor = if (initialLoaded) (pollCursor ?: 0L) else null
 
-        runCatching { api.listMessages(token, roomId, afterId = cursor) }.fold(
+        runApiCatching { api.listMessages(token, roomId, afterId = cursor) }.fold(
             onSuccess = { res ->
                 initialLoaded = true
                 advanceCursor(res.messages)
@@ -333,12 +354,28 @@ class DmChatPresenter(
 
         _state.update { it.copy(isSending = true, validationError = null, errorMessage = null) }
 
+        return try {
+            sendWithMedia(token, roomId, trimmedBody, current)
+        } catch (e: CancellationException) {
+            // 画面を離れるなどで取り消されたときは、エラーにせず送信中だけ戻す(Presenter は App で保持される)
+            _state.update { it.copy(isSending = false) }
+            throw e
+        }
+    }
+
+    /** `sendMessage` の通信部分(添付のアップロードと送信)。失敗は `handleFailure` で表示に反映する。 */
+    private suspend fun sendWithMedia(
+        token: String,
+        roomId: Long,
+        trimmedBody: String?,
+        current: DmChatUiState,
+    ): Boolean {
         val mediaInput = if (current.attachedMedia.isNotEmpty()) {
             val fileKind = if (current.hasVideo) "video" else "photo"
             val specs = current.attachedMedia.map {
                 UploadFileSpec(contentType = it.contentType, sizeBytes = it.bytes.size.toLong())
             }
-            val issued = runCatching {
+            val issued = runApiCatching {
                 api.issueUploadUrls(token, UploadUrlsRequest(fileKind = fileKind, files = specs))
             }.getOrElse { err ->
                 handleFailure(err)
@@ -351,7 +388,7 @@ class DmChatPresenter(
                 return false
             }
             for ((picked, upload) in current.attachedMedia.zip(issued.uploads)) {
-                runCatching {
+                runApiCatching {
                     api.uploadBinary(upload.uploadUrl, upload.contentType, picked.bytes)
                 }.getOrElse { err ->
                     handleFailure(err)
@@ -366,7 +403,7 @@ class DmChatPresenter(
             null
         }
 
-        return runCatching {
+        return runApiCatching {
             api.sendMessage(token, roomId, SendDmRequest(body = trimmedBody, media = mediaInput))
         }.fold(
             onSuccess = { sent ->
