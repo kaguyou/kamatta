@@ -57,6 +57,19 @@ class RelativeTimeTest {
     }
 
     @Test
+    fun DM一覧の二日以上前は日本時間の暦日で数える() {
+        // 2026-12-20T14:00:00Z = 日本時間 2026-12-20 23:00
+        val lateNight = 1_797_775_200L
+        // 日本時間 12/19 00:30(46.5 時間前)は前日なので「昨日」
+        assertEquals("昨日", formatRelativeTime("2026-12-18T15:30:00Z", lateNight, yesterdayLabel = true))
+        // それより古い 12/18 23:30(47.5 時間前)は「1日前」ではなく「2日前」
+        assertEquals("2日前", formatRelativeTime("2026-12-18T14:30:00Z", lateNight, yesterdayLabel = true))
+        // 日本時間 12/14 00:30 は暦日で 6 日前、12/13 23:30 は 7 日前なので日付
+        assertEquals("6日前", formatRelativeTime("2026-12-13T15:30:00Z", lateNight, yesterdayLabel = true))
+        assertEquals("12/13", formatRelativeTime("2026-12-13T14:30:00Z", lateNight, yesterdayLabel = true))
+    }
+
+    @Test
     fun 読めない文字列はそのまま() {
         assertEquals("not-a-time", formatRelativeTime("not-a-time", now))
     }
