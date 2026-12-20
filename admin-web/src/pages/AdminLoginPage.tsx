@@ -204,7 +204,12 @@ export function AdminLoginPage({
         {googleClientId ? (
           <>
             {/* Google の公式ボタン(GIS)。デザインのボタンの場所にそのまま出す(ADR-0108 の追記) */}
-            <div className="gis-btn" ref={gisButtonRef} data-testid="gis-button-container" />
+            {/* 読み込めなかったときは空の枠を詰め、ボタンの場所に知らせを出す */}
+            <div
+              className={gisFailed ? "gis-btn off" : "gis-btn"}
+              ref={gisButtonRef}
+              data-testid="gis-button-container"
+            />
             {gisFailed && (
               <div role="alert" className="t" style={{ color: "var(--danger-ink)" }}>
                 {GIS_LOAD_ERROR}
