@@ -7390,11 +7390,14 @@ async fn pg_dm_過去メッセージをbefore_idでさかのぼりhas_moreと削
             .expect("create_message");
         ids.push(msg.message_id);
     }
-    sqlx::query("UPDATE direct_messages SET is_deleted = true WHERE direct_message_id = $1")
-        .bind(ids[2].0)
-        .execute(&pool)
-        .await
-        .expect("soft delete m3");
+    sqlx::query(
+        "UPDATE direct_messages SET is_deleted = true, deleted_at = $2 WHERE direct_message_id = $1",
+    )
+    .bind(ids[2].0)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("soft delete m3");
 
     // 残り有効は [ids[0], ids[1], ids[3], ids[4], ids[5]] の 5 件
     // Latest limit=2 -> [ids[4], ids[5]], has_more=true
