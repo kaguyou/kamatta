@@ -18,6 +18,8 @@ describe("LogsPage (sd29)", () => {
                 operation: 1,
                 operation_label: "ログイン",
                 operation_detail: null,
+                target_type: null,
+                target_id: null,
               },
             ],
           }),
@@ -53,5 +55,62 @@ describe("LogsPage (sd29)", () => {
     // 対象はデザインの「アカウント user_21」「投稿 #1031」に合わせて種類を日本語で書く
     expect(screen.getByText("アカウント #10")).toBeInTheDocument();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("ユーザーログの「対象」はデザインどおり「投稿 #1042」、対象の無い操作は「なし」", async () => {
+    const base = {
+      user_id: 10,
+      user_display_name: "学生太郎",
+      user_email: "a024c0001@g.neec.ac.jp",
+      logged_at: "2026-12-17T10:00:00Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              logs: [
+                {
+                  ...base,
+                  log_id: 3,
+                  operation: 9,
+                  operation_label: "投稿の作成",
+                  operation_detail: "post_id=1042",
+                  target_type: "post",
+                  target_id: 1042,
+                },
+                {
+                  ...base,
+                  log_id: 2,
+                  operation: 19,
+                  operation_label: "通報の作成",
+                  operation_detail: "report_id=1,target_type=event,target_id=212,reason=1",
+                  target_type: "event",
+                  target_id: 212,
+                },
+                {
+                  ...base,
+                  log_id: 1,
+                  operation: 16,
+                  operation_label: "プロフィールの編集",
+                  operation_detail: null,
+                  target_type: null,
+                  target_id: null,
+                },
+              ],
+            }),
+          ),
+      ),
+    );
+
+    render(<LogsPage />);
+
+    const postCell = await screen.findByText("投稿 #1042");
+    // 操作の詳しい内容はデザインに無いので、重ねたときの説明に出す
+    expect(postCell).toHaveAttribute("title", "post_id=1042");
+    expect(screen.getByText("イベント #212")).toBeInTheDocument();
+    expect(screen.getByText("なし")).toBeInTheDocument();
+    expect(screen.queryByText("post_id=1042")).not.toBeInTheDocument();
   });
 });

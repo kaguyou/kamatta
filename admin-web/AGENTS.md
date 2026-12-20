@@ -14,8 +14,8 @@
 | `src/App.tsx` | `sessionStorage` のトークンによる認証状態管理とハッシュルーティング(`App.test.tsx` で sd24→sd25 遷移を検査) |
 | `src/routes.ts` | 画面ルート定義(日時の整形は `src/utils/dateFormat.ts`) |
 | `src/api/` | API クライアント(`client.ts`・`health.ts`・`auth.ts`・`logs.ts`・`admins.ts`・`suspendedUsers.ts`・`permissionRequests.ts`・`profile.ts`・`facilities.ts`・`reports.ts`・`adminBrowsing.ts`・`adminEvents.ts`)と vitest テスト |
-| `src/components/` | 共通部品: `Layout.tsx`(サイドナビ・ログアウト)、`LogoutDialog.tsx`、`Dialog.tsx`、`Banner.tsx`(完了・エラーの帯)、`KeyValue.tsx`、`EventParts.tsx`(sd36・sd38 のバッジと詳細)、`icons.tsx`(デザインの SVG を写したアイコン。ライブラリは使わない: ADR-0108) |
-| `src/utils/` | 共通ユーティリティ(`textLength.ts` コードポイント文字数、`imageCrop.ts` sd35 画像検証・中央正方形切り抜き、`dateFormat.ts` 日本時間の日時の書き方、`calendarCells.ts` sd38 の月の枠、`mapPosition.ts` sd37 の建物の位置、`eventLabels.ts` 参加人数の書き方)と vitest テスト |
+| `src/components/` | 共通部品: `Layout.tsx`(サイドナビ・ログアウト)、`LogoutDialog.tsx`、`Dialog.tsx`、`Banner.tsx`(完了・エラーの帯)、`KeyValue.tsx`、`EventParts.tsx`(sd36・sd38 のバッジと詳細)、`AdminAvatar.tsx`(管理者の画像)、`icons.tsx`(デザインの SVG を写したアイコン。ライブラリは使わない: ADR-0108) |
+| `src/utils/` | 共通ユーティリティ(`textLength.ts` コードポイント文字数、`imageCrop.ts` sd35 画像検証・中央正方形切り抜き、`dateFormat.ts` 日本時間の日時の書き方、`calendarCells.ts` sd38 の月の枠、`mapPosition.ts` sd37 の建物の位置、`eventLabels.ts` 参加人数の書き方、`logTarget.ts` sd29 の「対象」の書き方)と vitest テスト |
 | `src/pages/` | 画面(1 画面 = 1 ファイル、`sdNN` コメント付き: sd24 `AdminLoginPage`・sd25 `ReportsPage`・sd26 `ReportDetailPage`・sd27 `AdminSearchPage`・sd28 `AdminTimelinePage`・sd29 `LogsPage`・sd30 `AdminListPage`・sd31 `AdminAddPage`・sd32 `SuspendedUsersPage`・sd33 `PermissionRequestsPage`・sd34 `AdminProfilePage`・sd35 `AdminProfileEditPage`・sd36 `AdminEventsPage`・sd37 `FacilitiesPage`・sd38 `AdminEventCalendarPage`)と Testing Library テスト |
 | `src/vite-env.d.ts` | Vite の型定義(`VITE_GOOGLE_CLIENT_ID` 等) |
 | `vite.config.ts` | `/api` を backend(`KAMATTA_API_URL`、既定 `http://localhost:8080`)へ中継。vitest の設定もここ |

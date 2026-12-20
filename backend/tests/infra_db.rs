@@ -298,6 +298,58 @@ async fn pg_user_operation_logs_はログインと自動ログインを記録で
 
 #[tokio::test]
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_user_operation_logs_の一覧は操作内容から対象の種類とidを返す() {
+    let pool = connect_test_db().await;
+    reset_auth_tables(&pool).await;
+    let now = fixed_time();
+
+    sqlx::query(
+        "INSERT INTO google_accounts (google_sub, google_email)
+         VALUES ('sub-target', 'target@g.neec.ac.jp')",
+    )
+    .execute(&pool)
+    .await
+    .expect("google");
+    let (user_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-target'), 1, 2, true, $1) RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("user");
+
+    let repo = PgUserOperationLogRepo::new(pool.clone());
+    repo.record(UserId(user_id), UserOperation::Login, None, now).await.expect("login");
+    repo.record(
+        UserId(user_id),
+        UserOperation::CreatePost,
+        Some("post_id=1042"),
+        now + TimeDelta::seconds(1),
+    )
+    .await
+    .expect("post");
+    repo.record(
+        UserId(user_id),
+        UserOperation::CreateReport,
+        Some("report_id=3,target_type=event,target_id=212,reason=1"),
+        now + TimeDelta::seconds(2),
+    )
+    .await
+    .expect("report");
+
+    // 新しい順: 通報(対象はイベント #212)→ 投稿の作成(投稿 #1042)→ ログイン(対象なし)
+    let logs = repo.list_recent(10, 0).await.expect("list");
+    let targets: Vec<(Option<String>, Option<i64>)> =
+        logs.iter().map(|l| (l.target_type.clone(), l.target_id)).collect();
+    assert_eq!(
+        targets,
+        vec![(Some("event".into()), Some(212)), (Some("post".into()), Some(1042)), (None, None)]
+    );
+}
+
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn 本物のdbを通してloginからsessionと停止による失効まで一貫して動く() {
     let pool = connect_test_db().await;
     reset_auth_tables(&pool).await;

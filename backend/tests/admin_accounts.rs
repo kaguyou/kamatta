@@ -57,7 +57,7 @@ use kamatta_backend::domain::user::{
     NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
 };
 use kamatta_backend::domain::user_operation_log::{
-    UserOperation, UserOperationLogEntry, UserOperationLogRepo,
+    UserOperation, UserOperationLogEntry, UserOperationLogRepo, user_log_target,
 };
 use kamatta_backend::entry::{AppState, app_router};
 use kamatta_backend::infra::crypto::Sha256TokenHasher;
@@ -378,6 +378,8 @@ impl UserOperationLogRepo for MemRepos {
             operation: operation.code(),
             operation_label: UserOperation::label_for(operation.code()).into(),
             operation_detail: detail.map(String::from),
+            target_type: user_log_target(operation.code(), detail).map(|t| t.target_type.into()),
+            target_id: user_log_target(operation.code(), detail).map(|t| t.target_id),
         });
         Ok(())
     }
@@ -882,6 +884,8 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             operation: 1,
             operation_label: "ログイン".into(),
             operation_detail: None,
+            target_type: None,
+            target_id: None,
         });
         let hasher = Sha256TokenHasher;
         s.tokens.insert(
@@ -1340,6 +1344,9 @@ async fn 管理者系エンドポイント全14本を入口から通して確認
     let (st, ulogs) = send(app.clone(), Method::GET, "/admin/logs/users", Some(t1), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(ulogs["logs"].as_array().expect("arr").len(), 1);
+    // ログインには対象が無い(ログ閲覧の「対象」は「なし」になる)
+    assert_eq!(ulogs["logs"][0]["target_type"], serde_json::Value::Null);
+    assert_eq!(ulogs["logs"][0]["target_id"], serde_json::Value::Null);
 
     let (st, alogs) = send(app.clone(), Method::GET, "/admin/logs/admins", Some(t1), None).await;
     assert_eq!(st, StatusCode::OK);

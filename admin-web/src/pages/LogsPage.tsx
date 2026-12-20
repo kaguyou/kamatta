@@ -9,6 +9,7 @@ import {
 } from "../api/logs";
 import { ErrorBanner } from "../components/Banner";
 import { formatDateTime } from "../utils/dateFormat";
+import { formatLogTarget } from "../utils/logTarget";
 
 type LogTab = "users" | "admins";
 
@@ -110,7 +111,9 @@ export function LogsPage({ onUnauthorized }: LogsPageProps) {
                         {log.user_display_name ?? log.user_email}（{log.user_email}）
                       </td>
                       <td>{log.operation_label}</td>
-                      <td>{log.operation_detail ?? "なし"}</td>
+                      <td title={log.operation_detail ?? undefined}>
+                        {formatLogTarget(log.target_type, log.target_id)}
+                      </td>
                     </tr>
                   ))
                 ))}
@@ -123,10 +126,7 @@ export function LogsPage({ onUnauthorized }: LogsPageProps) {
                       <td>{formatDateTime(log.logged_at)}</td>
                       <td>{log.admin_name}</td>
                       <td>{log.operation_label}</td>
-                      <td>
-                        <div>{adminLogTarget(log)}</div>
-                        {log.operation_detail && <div className="mut">{log.operation_detail}</div>}
-                      </td>
+                      <td title={log.operation_detail ?? undefined}>{adminLogTarget(log)}</td>
                     </tr>
                   ))
                 ))}
@@ -148,20 +148,9 @@ function EmptyRow({ text }: { text: string }) {
   );
 }
 
-// 管理者操作ログの対象(docs/design-docs/admin-operation-log-targets.md)をデザインの「投稿 #1031」の形で書く。
-// 自分への操作(ログイン・ログアウト・プロフィールの編集)はデザインどおり「なし」
-const TARGET_LABELS: Record<string, string> = {
-  admin: "管理者",
-  permission_request: "権限申請",
-  user: "アカウント",
-  report: "通報",
-  post: "投稿",
-  event: "イベント",
-  facility_use_plan: "施設利用予定",
-};
-
+// 管理者操作ログの対象。自分への操作(ログイン・ログアウト・プロフィールの編集)はデザインどおり「なし」。
+// 操作の詳しい内容(operation_detail)はデザインに無いので、セルに重ねたときの説明(title)で見せる
 function adminLogTarget(log: AdminOperationLogEntry): string {
   if (log.target_type === "admin" && log.target_id === log.admin_id) return "なし";
-  const label = TARGET_LABELS[log.target_type] ?? log.target_type;
-  return `${label} #${log.target_id}`;
+  return formatLogTarget(log.target_type, log.target_id);
 }
