@@ -1,32 +1,34 @@
 package jp.kamatta.app.ui
 
 // sd04 投稿作成画面(本文・写真/動画・アンケート・公開範囲・場所・下書き保存/復元)。
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,11 +40,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_add_18
+import jp.kamatta.app.generated.resources.ic_chevron_down
+import jp.kamatta.app.generated.resources.ic_close
+import jp.kamatta.app.generated.resources.ic_close_12
+import jp.kamatta.app.generated.resources.ic_close_16
+import jp.kamatta.app.generated.resources.ic_globe
+import jp.kamatta.app.generated.resources.ic_map
+import jp.kamatta.app.generated.resources.ic_shape_3557b
+import jp.kamatta.app.generated.resources.ic_shape_a06e0
+import jp.kamatta.app.generated.resources.ic_shape_cd5d5
 import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.DrawableResource
 
 @Composable
 fun PostComposerScreen(
@@ -67,244 +86,234 @@ fun PostComposerScreen(
 
     // sd04-53〜63: 閉じる際の下書き保存確認ダイアログ
     if (showSaveDraftConfirm) {
-        AlertDialog(
-            onDismissRequest = { showSaveDraftConfirm = false },
-            title = { Text("下書きに保存しますか？", fontWeight = FontWeight.Bold) },
-            text = { Text("入力中の本文・公開範囲・アンケートを下書きとして保存できます。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showSaveDraftConfirm = false
-                        scope.launch {
-                            if (presenter.saveDraft()) onClose()
-                        }
-                    },
-                ) {
-                    Text("保存する", fontWeight = FontWeight.Bold)
+        KamattaDialog(
+            title = "下書きに保存しますか？",
+            message = "入力中の本文・公開範囲・アンケートを下書きとして保存できます。",
+            confirmText = "保存する",
+            confirmColor = KamattaColors.Primary,
+            confirmTextColor = KamattaColors.TextPrimary,
+            onConfirm = {
+                showSaveDraftConfirm = false
+                scope.launch {
+                    if (presenter.saveDraft()) onClose()
                 }
             },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { showSaveDraftConfirm = false }) {
-                        Text("キャンセル")
-                    }
-                    TextButton(
-                        onClick = {
-                            showSaveDraftConfirm = false
-                            onClose()
-                        },
-                    ) {
-                        Text("保存しない", color = KamattaColors.Error)
-                    }
-                }
-            },
-        )
+            dismissText = "キャンセル",
+            onDismiss = { showSaveDraftConfirm = false },
+        ) {
+            KamattaTextButton(
+                text = "保存しない",
+                color = KamattaColors.ErrorDark,
+                onClick = {
+                    showSaveDraftConfirm = false
+                    onClose()
+                },
+            )
+        }
     }
 
-    // sd04-7〜17: 下書き一覧ダイアログ
+    // sd04-7〜17: 下書き一覧(下から出るシート)
     if (showDraftsDialog) {
-        AlertDialog(
-            onDismissRequest = { showDraftsDialog = false },
-            title = { Text("下書き (${ui.drafts.size}件)", fontWeight = FontWeight.Bold) },
-            text = {
-                if (ui.drafts.isEmpty()) {
-                    Text("保存された下書きはありません。", color = KamattaColors.TextSecondary)
-                } else {
-                    Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ui.drafts.forEach { draft ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        presenter.selectDraft(draft)
-                                        if (!draft.place.isNullOrBlank()) showPlaceInput = true
-                                        showDraftsDialog = false
-                                    },
-                                shape = RoundedCornerShape(10.dp),
-                                color = KamattaColors.Background,
-                                border = BorderStroke(1.dp, KamattaColors.Border),
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(
-                                        text = draft.body.ifBlank { "(本文なし)" },
-                                        fontSize = 13.sp,
-                                        color = KamattaColors.TextPrimary,
-                                        maxLines = 2,
-                                    )
-                                    val meta = buildList {
-                                        add(
-                                            if (draft.visibility == "selected_departments") {
-                                                "学科限定(${draft.visibilityDepartmentIds.size}件)"
-                                            } else {
-                                                "学内全体"
-                                            },
-                                        )
-                                        if (draft.pollOptions.isNotEmpty()) {
-                                            add("アンケート(${draft.pollOptions.size}択)")
-                                        }
-                                    }.joinToString(" ・ ")
-                                    Text(
-                                        text = meta,
-                                        fontSize = 11.sp,
-                                        color = KamattaColors.TextSecondary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDraftsDialog = false }) {
-                    Text("閉じる")
-                }
-            },
-        )
-    }
-
-    // sd04-5: 公開範囲選択ダイアログ(学内全体 / 選んだ学科だけ・カレッジ一括選択可)
-    if (showVisibilityDialog) {
-        AlertDialog(
-            onDismissRequest = { showVisibilityDialog = false },
-            title = { Text("公開範囲", fontWeight = FontWeight.Bold) },
-            text = {
+        KamattaBottomSheet(onDismiss = { showDraftsDialog = false }) {
+            Text(
+                text = "下書き (${ui.drafts.size}件)",
+                fontSize = KamattaTextSize.T18,
+                fontWeight = FontWeight.Bold,
+                color = KamattaColors.TextPrimary,
+                modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
+            )
+            if (ui.drafts.isEmpty()) {
+                EmptyStateBox(text = "保存された下書きはありません。")
+            } else {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { presenter.setVisibilityWholeCampus() }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = ui.visibility == "whole_campus",
-                            onCheckedChange = { presenter.setVisibilityWholeCampus() },
-                        )
-                        Text("学内全体", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    }
-                    HorizontalDivider(color = KamattaColors.Border)
-                    Text(
-                        text = "選んだ学科だけ(カレッジを押すとその学科をまとめて選択)",
-                        fontSize = 12.sp,
-                        color = KamattaColors.TextSecondary,
-                    )
-                    if (ui.departments.isEmpty()) {
-                        Text(
-                            text = "学科マスタが登録されていません",
-                            fontSize = 12.sp,
-                            color = KamattaColors.TextSecondary,
-                        )
-                    } else {
-                        val grouped = ui.departments.groupBy { it.college }
-                        grouped.forEach { (college, depts) ->
-                            val allSelected = depts.all { it.departmentId in ui.selectedDepartmentIds }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { presenter.toggleCollege(college) }
-                                    .padding(top = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = ui.visibility == "selected_departments" && allSelected,
-                                    onCheckedChange = { presenter.toggleCollege(college) },
+                    ui.drafts.forEach { draft ->
+                        KamattaCard(
+                            cornerRadius = 12.dp,
+                            background = KamattaColors.Background,
+                            onClick = {
+                                presenter.selectDraft(draft)
+                                if (!draft.place.isNullOrBlank()) showPlaceInput = true
+                                showDraftsDialog = false
+                            },
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp)) {
+                                Text(
+                                    text = draft.body.ifBlank { "(本文なし)" },
+                                    fontSize = KamattaTextSize.T14,
+                                    color = KamattaColors.TextPrimary,
+                                    maxLines = 2,
                                 )
-                                Text(college, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            depts.forEach { dept ->
-                                val checked = ui.visibility == "selected_departments" &&
-                                    dept.departmentId in ui.selectedDepartmentIds
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { presenter.toggleDepartment(dept.departmentId) }
-                                        .padding(start = 24.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { presenter.toggleDepartment(dept.departmentId) },
+                                val meta = buildList {
+                                    add(
+                                        if (draft.visibility == "selected_departments") {
+                                            "学科限定(${draft.visibilityDepartmentIds.size}件)"
+                                        } else {
+                                            "学内全体"
+                                        },
                                     )
-                                    Text(dept.departmentName, fontSize = 13.sp)
-                                }
+                                    if (draft.pollOptions.isNotEmpty()) {
+                                        add("アンケート(${draft.pollOptions.size}択)")
+                                    }
+                                }.joinToString(" ・ ")
+                                Text(
+                                    text = meta,
+                                    fontSize = KamattaTextSize.T12,
+                                    color = KamattaColors.TextSecondary,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showVisibilityDialog = false }) {
-                    Text("完了", fontWeight = FontWeight.Bold)
+            }
+            KamattaButton(
+                text = "閉じる",
+                onClick = { showDraftsDialog = false },
+                style = KamattaButtonStyle.Outlined,
+                size = KamattaButtonSize.Sheet,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            )
+        }
+    }
+
+    // sd04-5: 公開範囲選択(学内全体 / 選んだ学科だけ・カレッジ一括選択可。下から出るシート)
+    if (showVisibilityDialog) {
+        KamattaBottomSheet(onDismiss = { showVisibilityDialog = false }) {
+            Text(
+                text = "公開範囲",
+                fontSize = KamattaTextSize.T18,
+                fontWeight = FontWeight.Bold,
+                color = KamattaColors.TextPrimary,
+                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                ComposerCheckRow(
+                    label = "学内全体",
+                    checked = ui.visibility == "whole_campus",
+                    bold = true,
+                    onToggle = { presenter.setVisibilityWholeCampus() },
+                )
+                HorizontalDivider(color = KamattaColors.Border)
+                Text(
+                    text = "選んだ学科だけ(カレッジを押すとその学科をまとめて選択)",
+                    fontSize = KamattaTextSize.T12,
+                    color = KamattaColors.TextSecondary,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+                if (ui.departments.isEmpty()) {
+                    Text(
+                        text = "学科マスタが登録されていません",
+                        fontSize = KamattaTextSize.T12,
+                        color = KamattaColors.TextSecondary,
+                    )
+                } else {
+                    val grouped = ui.departments.groupBy { it.college }
+                    grouped.forEach { (college, depts) ->
+                        val allSelected = depts.all { it.departmentId in ui.selectedDepartmentIds }
+                        ComposerCheckRow(
+                            label = college,
+                            checked = ui.visibility == "selected_departments" && allSelected,
+                            bold = true,
+                            onToggle = { presenter.toggleCollege(college) },
+                        )
+                        depts.forEach { dept ->
+                            ComposerCheckRow(
+                                label = dept.departmentName,
+                                checked = ui.visibility == "selected_departments" &&
+                                    dept.departmentId in ui.selectedDepartmentIds,
+                                bold = false,
+                                startPadding = 24.dp,
+                                onToggle = { presenter.toggleDepartment(dept.departmentId) },
+                            )
+                        }
+                    }
                 }
-            },
-        )
+            }
+            KamattaButton(
+                text = "完了",
+                onClick = { showVisibilityDialog = false },
+                size = KamattaButtonSize.Sheet,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            )
+        }
     }
 
     Scaffold(
-        containerColor = KamattaColors.Surface,
+        containerColor = KamattaColors.White,
         topBar = {
-            Column(modifier = Modifier.background(KamattaColors.Surface)) {
+            // fragment_post_new_d.xml: 編集画面の小さいバー(地なしの ✕・「新規投稿」16sp・下書き(件数)・投稿)
+            KamattaTopBarContainer(contentPadding = PaddingValues(12.dp, 10.dp, 12.dp, 11.dp)) {
+                TopBarIconButton(
+                    icon = Res.drawable.ic_close,
+                    contentDescription = "閉じる",
+                    style = TopBarButtonStyle.Plain,
+                    onClick = {
+                        if (ui.hasUnsavedContent()) {
+                            showSaveDraftConfirm = true
+                        } else {
+                            onClose()
+                        }
+                    },
+                )
+                Text(
+                    text = "新規投稿",
+                    fontSize = KamattaTextSize.T16,
+                    fontWeight = FontWeight.Bold,
+                    color = KamattaColors.TextPrimary,
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                )
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(start = 8.dp)
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            scope.launch { presenter.refreshDrafts() }
+                            showDraftsDialog = true
+                        }
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    TextButton(
-                        onClick = {
-                            if (ui.hasUnsavedContent()) {
-                                showSaveDraftConfirm = true
-                            } else {
-                                onClose()
-                            }
-                        },
-                    ) {
-                        Text("閉じる", color = KamattaColors.TextPrimary)
-                    }
                     Text(
-                        text = "新規投稿",
-                        fontSize = 16.sp,
+                        text = "下書き",
+                        fontSize = KamattaTextSize.T13,
                         fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
+                        color = KamattaColors.TextSecondary,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            onClick = {
-                                scope.launch { presenter.refreshDrafts() }
-                                showDraftsDialog = true
-                            },
-                        ) {
-                            Text(
-                                text = "下書き(${ui.drafts.size})",
-                                fontSize = 13.sp,
-                                color = KamattaColors.TextSecondary,
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    if (presenter.submitPost()) onPublished()
-                                }
-                            },
-                            enabled = !ui.isSubmitting,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = KamattaColors.Primary,
-                                contentColor = KamattaColors.TextPrimary,
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Text(if (ui.isSubmitting) "送信中" else "投稿", fontWeight = FontWeight.Bold)
-                        }
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .heightIn(min = 18.dp)
+                            .clip(CircleShape)
+                            .background(KamattaColors.CE9ECF3)
+                            .padding(horizontal = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "${ui.drafts.size}",
+                            fontSize = KamattaTextSize.T11,
+                            fontWeight = FontWeight.Bold,
+                            color = KamattaColors.TextPrimary,
+                        )
                     }
                 }
-                HorizontalDivider(color = KamattaColors.Border)
+                KamattaButton(
+                    text = if (ui.isSubmitting) "送信中" else "投稿",
+                    onClick = {
+                        scope.launch {
+                            if (presenter.submitPost()) onPublished()
+                        }
+                    },
+                    size = KamattaButtonSize.Medium,
+                    enabled = !ui.isSubmitting,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
             }
         },
     ) { innerPadding ->
@@ -312,189 +321,305 @@ fun PostComposerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
             if (ui.validationError != null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = KamattaColors.ErrorContainer,
-                ) {
-                    Text(
-                        text = ui.validationError.orEmpty(),
-                        fontSize = 13.sp,
-                        color = KamattaColors.ErrorDark,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
+                ErrorBanner(
+                    message = ui.validationError.orEmpty(),
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
+                )
             }
             if (ui.errorMessage != null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = KamattaColors.ErrorContainer,
-                ) {
-                    Text(
-                        text = ui.errorMessage.orEmpty(),
-                        fontSize = 13.sp,
-                        color = KamattaColors.ErrorDark,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
-
-            // 本文入力(300 文字まで)
-            OutlinedTextField(
-                value = ui.body,
-                onValueChange = { presenter.updateBody(it) },
-                modifier = Modifier.fillMaxWidth().height(150.dp),
-                placeholder = { Text("いま何してる？学内の出来事を共有しよう") },
-                supportingText = { Text("${ui.body.codePointLength()} / 300") },
-            )
-
-            // オプションチップ(公開範囲・場所・アンケート: fragment_post_new_d.xml)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { showVisibilityDialog = true },
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Text(ui.visibilityLabel(), fontSize = 12.sp)
-                }
-                OutlinedButton(
-                    onClick = { showPlaceInput = !showPlaceInput },
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Text(if (ui.place.isNotBlank()) "場所:設定済" else "場所", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                    onClick = { presenter.togglePollEnabled() },
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Text(if (ui.pollEnabled) "アンケート ON" else "アンケート", fontSize = 12.sp)
-                }
-            }
-
-            // 写真・動画添付(sd04-3〜4: 写真 4 枚まで か 動画 1 本)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { scope.launch { presenter.pickPhotos() } },
-                    enabled = !ui.hasVideo && ui.attachedMedia.size < 4,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("写真を選ぶ (${if (ui.hasPhotos) ui.attachedMedia.size else 0}/4)", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                    onClick = { scope.launch { presenter.pickVideo() } },
-                    enabled = !ui.hasPhotos,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (ui.hasVideo) "動画 1/1" else "動画を選ぶ (1本)", fontSize = 12.sp)
-                }
-            }
-
-            if (ui.attachedMedia.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ui.attachedMedia.forEachIndexed { idx, media ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = KamattaColors.Background,
-                            border = BorderStroke(1.dp, KamattaColors.Border),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (!media.isVideo) {
-                                    KamattaAsyncImage(
-                                        localBytes = media.bytes,
-                                        contentDescription = "選択した写真 ${idx + 1}",
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(RoundedCornerShape(8.dp)),
-                                        fallbackText = null,
-                                    )
-                                }
-                                Text(
-                                    text = "${idx + 1}. ${media.fileName} (${media.bytes.size} bytes)",
-                                    fontSize = 12.sp,
-                                    color = KamattaColors.TextPrimary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { presenter.removeMediaAt(idx) }) {
-                                    Text("外す", fontSize = 12.sp, color = KamattaColors.Error)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showPlaceInput || ui.place.isNotBlank()) {
-                OutlinedTextField(
-                    value = ui.place,
-                    onValueChange = { presenter.updatePlace(it) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("場所(任意)") },
-                    singleLine = true,
+                ErrorBanner(
+                    message = ui.errorMessage.orEmpty(),
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
                 )
             }
 
-            if (ui.pollEnabled) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = KamattaColors.Background,
-                    border = BorderStroke(1.dp, KamattaColors.Border),
+            // 本文入力(300 文字まで。枠なし 16sp)
+            BasicTextField(
+                value = ui.body,
+                onValueChange = { presenter.updateBody(it) },
+                textStyle = LocalTextStyle.current.copy(fontSize = KamattaTextSize.T16, color = KamattaColors.TextPrimary),
+                cursorBrush = SolidColor(KamattaColors.OnPrimaryContainer),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 150.dp)
+                    .semantics { contentDescription = "本文" }
+                    .padding(start = 16.dp, top = 14.dp, end = 16.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (ui.body.isEmpty()) {
+                            Text(
+                                text = "いま何してる？学内の出来事を共有しよう",
+                                fontSize = KamattaTextSize.T16,
+                                color = KamattaColors.TextHint,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+            Text(
+                text = "${ui.body.codePointLength()} / 300",
+                fontSize = KamattaTextSize.T12,
+                color = KamattaColors.TextSecondary,
+                textAlign = TextAlign.End,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+
+            // 選んだ写真・動画(76×96 の角丸 12。右上の丸い ✕ で外す)
+            if (ui.attachedMedia.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 16.dp, top = 10.dp, end = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "アンケート選択肢 (2〜4個、各30文字以内)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.TextPrimary,
-                        )
-                        ui.pollOptions.forEachIndexed { idx, opt ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                OutlinedTextField(
-                                    value = opt,
-                                    onValueChange = { presenter.updatePollOption(idx, it) },
-                                    modifier = Modifier.weight(1f),
-                                    label = { Text("選択肢 ${idx + 1}") },
-                                    singleLine = true,
+                    ui.attachedMedia.forEachIndexed { idx, media ->
+                        Box(
+                            modifier = Modifier
+                                .size(width = 76.dp, height = 96.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (media.isVideo) KamattaColors.VideoBackground else KamattaColors.SurfaceVariant),
+                        ) {
+                            if (!media.isVideo) {
+                                KamattaAsyncImage(
+                                    localBytes = media.bytes,
+                                    contentDescription = "選択した写真 ${idx + 1}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    fallbackText = null,
                                 )
-                                if (ui.pollOptions.size > 2) {
-                                    TextButton(onClick = { presenter.removePollOption(idx) }) {
-                                        Text("削除", color = KamattaColors.Error, fontSize = 12.sp)
-                                    }
+                            } else {
+                                // 動画の印(左下の再生マーク)
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(KamattaColors.TextPrimaryA99)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    KamattaIcon(Res.drawable.ic_shape_cd5d5, null, 10.dp, KamattaColors.White)
+                                    Text(
+                                        text = "動画",
+                                        fontSize = KamattaTextSize.T11,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KamattaColors.White,
+                                        modifier = Modifier.padding(start = 3.dp),
+                                    )
                                 }
                             }
-                        }
-                        if (ui.pollOptions.size < 4) {
-                            TextButton(onClick = { presenter.addPollOption() }) {
-                                Text("＋ 選択肢を追加", color = KamattaColors.OnPrimaryContainer)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 4.dp, end = 4.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(KamattaColors.TextPrimaryAB2)
+                                    .clickable { presenter.removeMediaAt(idx) }
+                                    .semantics {
+                                        contentDescription = if (media.isVideo) "動画を外す" else "写真${idx + 1}を外す"
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                KamattaIcon(Res.drawable.ic_close_12, null, 12.dp, KamattaColors.White)
                             }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            // オプションチップ(公開範囲・場所・アンケート: fragment_post_new_d.xml btn6〜8)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ComposerOptionChip(
+                    icon = Res.drawable.ic_globe,
+                    iconSize = 12.dp,
+                    label = ui.visibilityLabel(),
+                    background = KamattaColors.Background,
+                    showChevron = true,
+                    onClick = { showVisibilityDialog = true },
+                )
+                ComposerOptionChip(
+                    icon = Res.drawable.ic_map,
+                    label = if (ui.place.isNotBlank()) "場所:設定済" else "場所",
+                    background = if (showPlaceInput || ui.place.isNotBlank()) KamattaColors.PrimaryContainer else KamattaColors.White,
+                    onClick = { showPlaceInput = !showPlaceInput },
+                )
+                ComposerOptionChip(
+                    icon = Res.drawable.ic_shape_a06e0,
+                    label = if (ui.pollEnabled) "アンケート ON" else "アンケート",
+                    background = if (ui.pollEnabled) KamattaColors.PrimaryContainer else KamattaColors.White,
+                    onClick = { presenter.togglePollEnabled() },
+                )
+            }
+
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // 写真・動画添付(sd04-3〜4: 写真 4 枚まで か 動画 1 本)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KamattaButton(
+                        text = "写真を選ぶ (${if (ui.hasPhotos) ui.attachedMedia.size else 0}/4)",
+                        onClick = { scope.launch { presenter.pickPhotos() } },
+                        style = KamattaButtonStyle.Outlined,
+                        size = KamattaButtonSize.Small,
+                        icon = Res.drawable.ic_shape_3557b,
+                        enabled = !ui.hasVideo && ui.attachedMedia.size < 4,
+                        modifier = Modifier.weight(1f),
+                    )
+                    KamattaButton(
+                        text = if (ui.hasVideo) "動画 1/1" else "動画を選ぶ (1本)",
+                        onClick = { scope.launch { presenter.pickVideo() } },
+                        style = KamattaButtonStyle.Outlined,
+                        size = KamattaButtonSize.Small,
+                        icon = Res.drawable.ic_shape_cd5d5,
+                        enabled = !ui.hasPhotos,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (showPlaceInput || ui.place.isNotBlank()) {
+                    Column {
+                        FieldLabel("場所(任意)")
+                        KamattaTextField(
+                            value = ui.place,
+                            onValueChange = { presenter.updatePlace(it) },
+                            placeholder = "場所(任意)",
+                            contentDescription = "場所",
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+
+                if (ui.pollEnabled) {
+                    KamattaCard(cornerRadius = 12.dp, background = KamattaColors.Background) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FieldLabel("アンケート選択肢 (2〜4個、各30文字以内)")
+                            ui.pollOptions.forEachIndexed { idx, opt ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    KamattaTextField(
+                                        value = opt,
+                                        onValueChange = { presenter.updatePollOption(idx, it) },
+                                        placeholder = "選択肢 ${idx + 1}",
+                                        contentDescription = "選択肢 ${idx + 1}",
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (ui.pollOptions.size > 2) {
+                                        TopBarIconButton(
+                                            icon = Res.drawable.ic_close_16,
+                                            contentDescription = "選択肢 ${idx + 1} を削除",
+                                            onClick = { presenter.removePollOption(idx) },
+                                            style = TopBarButtonStyle.Plain,
+                                            tint = KamattaColors.TextSecondary,
+                                            iconSize = 16.dp,
+                                        )
+                                    }
+                                }
+                            }
+                            if (ui.pollOptions.size < 4) {
+                                KamattaButton(
+                                    text = "選択肢を追加",
+                                    onClick = { presenter.addPollOption() },
+                                    style = KamattaButtonStyle.Secondary,
+                                    size = KamattaButtonSize.Small,
+                                    icon = Res.drawable.ic_add_18,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
         }
+    }
+}
+
+/** 公開範囲・場所・アンケートのチップ(角丸 18・線 border・高さ 36・左にアイコン、12sp text_primary)。 */
+@Composable
+private fun ComposerOptionChip(
+    icon: DrawableResource,
+    label: String,
+    background: Color,
+    onClick: () -> Unit,
+    iconSize: Dp = 14.dp,
+    showChevron: Boolean = false,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .background(background)
+            .border(1.dp, KamattaColors.Border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        KamattaIcon(icon, null, iconSize, KamattaColors.TextPrimary)
+        Text(
+            text = label,
+            fontSize = KamattaTextSize.T12,
+            color = KamattaColors.TextPrimary,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+        if (showChevron) {
+            Spacer(Modifier.width(4.dp))
+            KamattaIcon(Res.drawable.ic_chevron_down, null, 12.dp, KamattaColors.TextPrimary)
+        }
+    }
+}
+
+/** 公開範囲シートのチェックの行。 */
+@Composable
+private fun ComposerCheckRow(
+    label: String,
+    checked: Boolean,
+    bold: Boolean,
+    onToggle: () -> Unit,
+    startPadding: Dp = 0.dp,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(start = startPadding),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            colors = CheckboxDefaults.colors(
+                checkedColor = KamattaColors.Primary,
+                checkmarkColor = KamattaColors.TextPrimary,
+                uncheckedColor = KamattaColors.BorderStrong,
+            ),
+        )
+        Text(
+            text = label,
+            fontSize = if (bold) KamattaTextSize.T14 else KamattaTextSize.T13,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+            color = KamattaColors.TextPrimary,
+        )
     }
 }

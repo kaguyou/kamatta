@@ -1,30 +1,20 @@
 package jp.kamatta.app.ui
 
 // sd10 絞り込み画面(カレッジ・学科・学年で絞り込み、該当件数をリアルタイム表示。クラス欄は仕様により置かない)。
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,8 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.PostFilter
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_close
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -57,56 +48,59 @@ fun FilterScreen(
     }
 
     Scaffold(
-        containerColor = KamattaColors.Surface,
+        containerColor = KamattaColors.White,
         topBar = {
-            Column(modifier = Modifier.background(KamattaColors.Surface)) {
+            // bottom_sheet_filter.xml の頭(取っ手・「絞り込み」18sp・リセット)。閉じる ✕ は全画面で出す間の代わり
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(KamattaColors.White)
+                    .padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SheetHandle()
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    TextButton(onClick = onClose) {
-                        Text("閉じる", color = KamattaColors.TextPrimary)
-                    }
+                    TopBarIconButton(
+                        icon = Res.drawable.ic_close,
+                        contentDescription = "閉じる",
+                        onClick = onClose,
+                        style = TopBarButtonStyle.Plain,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
                     Text(
                         text = "絞り込み",
-                        fontSize = 18.sp,
+                        fontSize = KamattaTextSize.T18,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
+                        modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { scope.launch { presenter.reset() } }) {
-                        Text(
-                            text = "リセット",
-                            color = KamattaColors.OnPrimaryContainer,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                    KamattaTextButton(
+                        text = "リセット",
+                        onClick = { scope.launch { presenter.reset() } },
+                    )
                 }
-                HorizontalDivider(color = KamattaColors.Border)
             }
         },
         bottomBar = {
-            Surface(color = KamattaColors.Surface) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    val countText = when {
-                        ui.isLoadingCount -> "件数を集計中..."
-                        ui.matchingCount != null -> "${ui.matchingCount}件の投稿を表示"
-                        else -> "この条件で表示"
-                    }
-                    Button(
-                        onClick = { onApply(ui.toPostFilter()) },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KamattaColors.Primary,
-                            contentColor = KamattaColors.TextPrimary,
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text(countText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    }
+            Box(
+                modifier = Modifier
+                    .background(KamattaColors.White)
+                    .padding(start = 16.dp, top = 20.dp, end = 16.dp, bottom = 28.dp),
+            ) {
+                val countText = when {
+                    ui.isLoadingCount -> "件数を集計中..."
+                    ui.matchingCount != null -> "${ui.matchingCount}件の投稿を表示"
+                    else -> "この条件で表示"
                 }
+                KamattaButton(
+                    text = countText,
+                    onClick = { onApply(ui.toPostFilter()) },
+                    size = KamattaButtonSize.Sheet,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
     ) { innerPadding ->
@@ -115,46 +109,30 @@ fun FilterScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (ui.errorMessage != null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = KamattaColors.ErrorContainer,
-                ) {
-                    Text(
-                        text = ui.errorMessage.orEmpty(),
-                        fontSize = 12.sp,
-                        color = KamattaColors.ErrorDark,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
+                ErrorBanner(message = ui.errorMessage.orEmpty(), modifier = Modifier.padding(top = 16.dp))
             }
 
             if (ui.isLoadingOptions) {
-                CircularProgressIndicator()
+                LoadingBox()
             } else {
                 // カレッジ
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "カレッジ",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextSecondary,
-                    )
+                Column(modifier = Modifier.padding(top = 16.dp)) {
+                    FilterSectionLabel("カレッジ")
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FilterChipButton(
+                        OptionChip(
                             label = "すべて",
                             selected = ui.selectedCollege == null,
                             onClick = { scope.launch { presenter.selectCollege(null) } },
                         )
                         ui.colleges.forEach { college ->
-                            FilterChipButton(
+                            OptionChip(
                                 label = college,
                                 selected = ui.selectedCollege == college,
                                 onClick = { scope.launch { presenter.selectCollege(college) } },
@@ -163,25 +141,23 @@ fun FilterScreen(
                     }
                 }
 
-                // 学科
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "学科",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextSecondary,
-                    )
+                // 学科(右に選んだカレッジ名)
+                Column {
+                    Row {
+                        FilterSectionLabel("学科", Modifier.weight(1f))
+                        ui.selectedCollege?.let { FilterSectionLabel(it, bold = false) }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FilterChipButton(
+                        OptionChip(
                             label = "すべて",
                             selected = ui.selectedDepartmentId == null,
                             onClick = { scope.launch { presenter.selectDepartment(null) } },
                         )
                         ui.visibleDepartments.forEach { dept ->
-                            FilterChipButton(
+                            OptionChip(
                                 label = dept.departmentName,
                                 selected = ui.selectedDepartmentId == dept.departmentId,
                                 onClick = { scope.launch { presenter.selectDepartment(dept.departmentId) } },
@@ -190,60 +166,29 @@ fun FilterScreen(
                     }
                 }
 
-                // 学年(クラス欄は product-specs/アカウントと設定.md により置かない)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "学年",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextSecondary,
+                // 学年(灰色の地の切り替え。クラス欄は product-specs/アカウントと設定.md により置かない)
+                Column {
+                    FilterSectionLabel("学年")
+                    val gradeOptions = listOf<Int?>(null) + ui.grades
+                    SegmentedTabs(
+                        labels = gradeOptions.map { grade -> if (grade == null) "すべて" else "${grade}年" },
+                        selectedIndex = gradeOptions.indexOf(ui.selectedGrade),
+                        onSelect = { index -> scope.launch { presenter.selectGrade(gradeOptions[index]) } },
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChipButton(
-                            label = "すべて",
-                            selected = ui.selectedGrade == null,
-                            onClick = { scope.launch { presenter.selectGrade(null) } },
-                        )
-                        ui.grades.forEach { grade ->
-                            FilterChipButton(
-                                label = "${grade}年",
-                                selected = ui.selectedGrade == grade,
-                                onClick = { scope.launch { presenter.selectGrade(grade) } },
-                            )
-                        }
-                    }
                 }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
 
+/** 欄の見出し(13sp text_secondary、下に 8dp)。 */
 @Composable
-private fun FilterChipButton(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) KamattaColors.PrimaryContainer else KamattaColors.Surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) KamattaColors.Primary else KamattaColors.Border,
-        ),
-        modifier = Modifier.clickable(onClick = onClick),
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) KamattaColors.OnPrimaryContainer else KamattaColors.TextPrimary,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-        )
-    }
+private fun FilterSectionLabel(text: String, modifier: Modifier = Modifier, bold: Boolean = true) {
+    Text(
+        text = text,
+        fontSize = KamattaTextSize.T13,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+        color = KamattaColors.TextSecondary,
+        modifier = modifier.padding(bottom = 8.dp),
+    )
 }
