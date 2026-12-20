@@ -19,13 +19,13 @@ use kamatta_backend::domain::admin_browsing::{
 };
 use kamatta_backend::domain::admin_event::{
     AdminEventCalendarItem, AdminEventDetail, AdminEventId, AdminEventListItem,
-    AdminEventQueryRepo, AdminEventStatusFilter,
+    AdminEventStatusFilter,
 };
 use kamatta_backend::domain::admin_operation_log::AdminOperationLogRepo;
 use kamatta_backend::domain::auto_login_token::TokenGenerator;
 use kamatta_backend::domain::calendar::{
-    CalendarEventItem, CalendarEventRepo, CalendarPeriod, ScheduleId, UserScheduleItem,
-    UserScheduleRepo, ValidatedScheduleInput,
+    CalendarEventItem, CalendarPeriod, ScheduleId, UserScheduleItem, UserScheduleRepo,
+    ValidatedScheduleInput,
 };
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
@@ -36,11 +36,14 @@ use kamatta_backend::domain::dm::{
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::event::{
     CreateEventData, EventAnnouncementItem, EventDeleteTarget, EventEditTx, EventFilter, EventId,
-    EventJoinTx, EventLikeToggleOutcome, EventNotificationRepo, EventQuestionId, EventQuestionMeta,
-    EventRepo, EventShareToggleOutcome, EventSort, EventViewer, EventVisibility, StoredEventDetail,
-    StoredEventListItem, StoredEventQuestion, TomorrowEventTarget, VisibleEventMeta,
+    EventJoinTx, EventLikeToggleOutcome, EventNotificationRepo, EventQueryRepo, EventQuestionId,
+    EventQuestionMeta, EventRepo, EventShareToggleOutcome, EventSort, EventViewer, EventVisibility,
+    StoredEventDetail, StoredEventListItem, StoredEventQuestion, TomorrowEventTarget,
+    VisibleEventMeta,
 };
-use kamatta_backend::domain::facility::{Building, BuildingId, Facility, FacilityId, FacilityRepo};
+use kamatta_backend::domain::facility::{
+    Building, BuildingId, Facility, FacilityId, FacilityRepo, FloorEventItem,
+};
 use kamatta_backend::domain::media::{IssuedUploadUrl, MediaStorage, StoredObjectInfo};
 use kamatta_backend::domain::post::{
     CreatePostInput, DirectMessageUnreadRepo, DraftItem, FollowQueryRepo, LikeToggleOutcome,
@@ -48,19 +51,18 @@ use kamatta_backend::domain::post::{
     PostVisibility, SaveDraftInput, ShareToggleOutcome, StoredPostItem, VisiblePostMeta,
 };
 use kamatta_backend::domain::report::{
-    ReportActionTx, ReportId, ReportListItem, ReportRepo, ReportStatusFilter, StoredReportDetail,
+    ReportActionTx, ReportId, ReportListItem, ReportRepo, ReportStatusFilter, ReportTargetType,
+    StoredReportDetail,
 };
 use kamatta_backend::domain::search::{
-    NextScheduleCandidate, SearchEventItem, SearchEventQueryRepo, SearchFacilityItem,
-    SearchFacilityQueryRepo, SearchHistoryRepo, SearchPostQueryRepo, SearchPostSort,
-    SearchUserItem, SearchUserQueryRepo,
+    NextScheduleCandidate, SearchEventItem, SearchFacilityItem, SearchFacilityQueryRepo,
+    SearchHistoryRepo, SearchPostQueryRepo, SearchPostSort, SearchUserItem, SearchUserQueryRepo,
 };
 use kamatta_backend::domain::social::{
     CreateReportInput, FollowFilter, FollowRepo, FollowTab, FollowToggleOutcome,
-    NotificationFilter, NotificationRepo, PostAuthorActionTarget, ReportId as SocialReportId,
-    ReportRepo as SocialReportRepo, ReportTargetPreview, ReportTargetType, SocialProfileRepo,
-    StoredFollowUser, StoredNotificationItem, StoredUserProfile, UpdateProfileInput,
-    UserNotificationSettingRepo,
+    NotificationFilter, NotificationRepo, PostAuthorActionTarget, ReportRepo as SocialReportRepo,
+    ReportTargetPreview, SocialProfileRepo, StoredFollowUser, StoredNotificationItem,
+    StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
 };
 use kamatta_backend::domain::user::UserId;
 use kamatta_backend::domain::user_operation_log::UserOperationLogRepo;
@@ -194,6 +196,7 @@ impl PostRepo for NoopPosts {
     async fn soft_delete_post(
         &self,
         _post_id: PostId,
+        _caller: kamatta_backend::domain::auto_login_token::Principal,
         _deleted_at: DateTime<Utc>,
     ) -> DomainResult<bool> {
         Ok(false)
@@ -267,7 +270,6 @@ pub fn noop_posts_deps(
     departments: Arc<dyn DepartmentRepo>,
     token_generator: Arc<dyn TokenGenerator>,
     user_operation_logs: Arc<dyn UserOperationLogRepo>,
-    admin_operation_logs: Arc<dyn AdminOperationLogRepo>,
     clock: Arc<dyn Clock>,
 ) -> PostsDeps {
     let noop = Arc::new(NoopPosts);
@@ -280,7 +282,6 @@ pub fn noop_posts_deps(
         media_storage: noop,
         token_generator,
         user_operation_logs,
-        admin_operation_logs,
         clock,
     }
 }
@@ -353,12 +354,64 @@ impl SearchUserQueryRepo for NoopPosts {
 }
 
 #[async_trait]
-impl SearchEventQueryRepo for NoopPosts {
-    async fn list_upcoming_user_schedules(
+impl EventQueryRepo for NoopPosts {
+    async fn list_visible_by_floor(
         &self,
-        _user_id: UserId,
-        _jst_today_start_utc: DateTime<Utc>,
-    ) -> DomainResult<Vec<NextScheduleCandidate>> {
+        _building_id: BuildingId,
+        _floor_number: i32,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<FloorEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_visible_outdoor(
+        &self,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<FloorEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_admin_events(
+        &self,
+        _keyword: Option<&str>,
+        _status: AdminEventStatusFilter,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminEventListItem>> {
+        Ok(Vec::new())
+    }
+    async fn find_admin_event_detail(
+        &self,
+        _event_id: AdminEventId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<AdminEventDetail>> {
+        Ok(None)
+    }
+    async fn list_admin_calendar_events(
+        &self,
+        _range_start: DateTime<Utc>,
+        _range_end: DateTime<Utc>,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminEventCalendarItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+        Ok(Vec::new())
+    }
+    async fn list_calendar_visible_by_ids_in_period(
+        &self,
+        _event_ids: &[i64],
+        _viewer_id: UserId,
+        _period: CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<CalendarEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_calendar_visible_in_period(
+        &self,
+        _viewer_id: UserId,
+        _period: CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<CalendarEventItem>> {
         Ok(Vec::new())
     }
     async fn list_upcoming_user_events(
@@ -456,6 +509,7 @@ pub fn noop_search_deps(clock: Arc<dyn Clock>) -> SearchDeps {
         posts: noop.clone(),
         facilities: noop.clone(),
         users: noop.clone(),
+        schedules: Arc::new(NoopCalendar),
         events: noop.clone(),
         media_storage: noop,
         clock,
@@ -537,33 +591,6 @@ impl AdminBrowsingRepo for NoopPosts {
     }
 }
 
-#[async_trait]
-impl AdminEventQueryRepo for NoopPosts {
-    async fn list_events(
-        &self,
-        _keyword: Option<&str>,
-        _status: AdminEventStatusFilter,
-        _now: DateTime<Utc>,
-    ) -> DomainResult<Vec<AdminEventListItem>> {
-        Ok(Vec::new())
-    }
-    async fn find_event_detail(
-        &self,
-        _event_id: AdminEventId,
-        _now: DateTime<Utc>,
-    ) -> DomainResult<Option<AdminEventDetail>> {
-        Ok(None)
-    }
-    async fn list_calendar_events(
-        &self,
-        _range_start: DateTime<Utc>,
-        _range_end: DateTime<Utc>,
-        _now: DateTime<Utc>,
-    ) -> DomainResult<Vec<AdminEventCalendarItem>> {
-        Ok(Vec::new())
-    }
-}
-
 #[allow(dead_code)]
 pub fn noop_admin_reports_deps(clock: Arc<dyn Clock>) -> AdminReportsDeps {
     let noop = Arc::new(NoopPosts);
@@ -589,6 +616,13 @@ impl UserScheduleRepo for NoopCalendar {
         &self,
         _user_id: UserId,
         _period: CalendarPeriod,
+    ) -> DomainResult<Vec<UserScheduleItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_upcoming(
+        &self,
+        _user_id: UserId,
+        _jst_today_start_utc: DateTime<Utc>,
     ) -> DomainResult<Vec<UserScheduleItem>> {
         Ok(Vec::new())
     }
@@ -626,34 +660,10 @@ impl UserScheduleRepo for NoopCalendar {
     }
 }
 
-#[async_trait]
-impl CalendarEventRepo for NoopCalendar {
-    async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
-        Ok(Vec::new())
-    }
-    async fn list_visible_by_ids_in_period(
-        &self,
-        _event_ids: &[i64],
-        _viewer_id: UserId,
-        _period: CalendarPeriod,
-        _now: DateTime<Utc>,
-    ) -> DomainResult<Vec<CalendarEventItem>> {
-        Ok(Vec::new())
-    }
-    async fn list_visible_in_period(
-        &self,
-        _viewer_id: UserId,
-        _period: CalendarPeriod,
-        _now: DateTime<Utc>,
-    ) -> DomainResult<Vec<CalendarEventItem>> {
-        Ok(Vec::new())
-    }
-}
-
 pub fn noop_calendar_deps(clock: Arc<dyn Clock>) -> (CalendarDeps, ScheduleEditorDeps) {
     let noop = Arc::new(NoopCalendar);
     (
-        CalendarDeps { schedules: noop.clone(), events: noop.clone(), clock: clock.clone() },
+        CalendarDeps { schedules: noop.clone(), events: Arc::new(NoopPosts), clock: clock.clone() },
         ScheduleEditorDeps { schedules: noop, clock },
     )
 }
@@ -677,6 +687,15 @@ impl EventRepo for NoopPosts {
         _offset: i64,
     ) -> DomainResult<Vec<StoredEventListItem>> {
         Ok(Vec::new())
+    }
+    async fn count_events(
+        &self,
+        _viewer: &EventViewer,
+        _filter: &EventFilter,
+        _participating_only: bool,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<i64> {
+        Ok(0)
     }
     async fn list_user_events(
         &self,
@@ -1036,7 +1055,7 @@ impl SocialReportRepo for NoopPosts {
         _reporter_id: UserId,
         _input: &CreateReportInput,
         _reported_at: DateTime<Utc>,
-    ) -> DomainResult<SocialReportId> {
+    ) -> DomainResult<ReportId> {
         Err(DomainError::Internal("unused in this test".into()))
     }
 }

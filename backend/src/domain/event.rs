@@ -1,13 +1,20 @@
 //! イベント(エンティティ)・イベント参加・お知らせ・質問/回答・公開範囲と各 DM の trait(sd07・08・09・40・42)。
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::domain::admin_event::{
+    AdminEventCalendarItem, AdminEventDetail, AdminEventId, AdminEventListItem,
+    AdminEventStatusFilter,
+};
+use crate::domain::calendar::{CalendarEventItem, CalendarPeriod};
 use crate::domain::department::DepartmentId;
 use crate::domain::error::{DomainError, DomainResult};
-use crate::domain::facility::{BuildingId, FacilityId};
+use crate::domain::facility::{BuildingId, FacilityId, FloorEventItem};
+use crate::domain::post::PostViewer;
+use crate::domain::search::{NextScheduleCandidate, SearchEventItem};
 use crate::domain::user::{UserId, UserType};
 
 /// イベント名の最大文字数(`events.event_title VARCHAR(255)`)。
@@ -886,6 +893,12 @@ pub struct EventListOutcome {
     pub events: Vec<EventListItem>,
 }
 
+/// sd10-12〜14: イベント絞り込み件数応答。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EventCountOutcome {
+    pub count: i64,
+}
+
 /// sd07-41〜56: いいね切り替え応答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EventLikeToggleOutcome {
@@ -1105,6 +1118,15 @@ pub trait EventRepo: Send + Sync {
         offset: i64,
     ) -> DomainResult<Vec<StoredEventListItem>>;
 
+    /// sd10-12〜14: 公開範囲内で、中止したものは開催日(JST)が終わるまでのうち、絞り込み条件に該当するイベント件数を数える。
+    async fn count_events(
+        &self,
+        viewer: &EventViewer,
+        filter: &EventFilter,
+        participating_only: bool,
+        now: DateTime<Utc>,
+    ) -> DomainResult<i64>;
+
     /// sd19-11〜18・sd22-21〜25: 指定ユーザーが主催または参加中(状態=参加・未削除)のイベントのうち、
     /// 閲覧者の公開範囲内で、中止したものは開催日(JST)が終わるまでのイベントを開始日時昇順で取得する。
     async fn list_user_events(
@@ -1236,6 +1258,100 @@ pub trait EventRepo: Send + Sync {
         &self,
         now: DateTime<Utc>,
     ) -> DomainResult<Vec<TomorrowEventTarget>>;
+}
+
+/// 他機能(学内マップ sd13・管理イベント sd36/38・カレンダー sd11・検索 sd15)から
+/// イベント(`events`・`event_participations`)を読み取る共通の読み取り専用 DM(ADR-0096)。
+/// 実装は `infra::pg_events::PgEventRepo` に 1 本化する。
+#[async_trait]
+pub trait EventQueryRepo: Send + Sync {
+    // --- 学内マップ(sd13) ---
+    /// sd13-30〜32: その階のイベントを取得する(公開範囲内、学内のみ、中止は開催日当日まで)。
+    async fn list_visible_by_floor(
+        &self,
+        building_id: BuildingId,
+        floor_number: i32,
+        viewer_id: UserId,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Vec<FloorEventItem>>;
+
+    /// C13(sd13・施設.md): 屋外のイベントを取得する(公開範囲内、学内のみ、中止は開催日当日まで)。
+    async fn list_visible_outdoor(
+        &self,
+        viewer_id: UserId,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Vec<FloorEventItem>>;
+
+    // --- 管理者イベント照会(sd36・sd38) ---
+    /// sd36-3〜11・15〜23: 削除済みを除く全イベントを参加人数・通報件数つきで取得する。
+    async fn list_admin_events(
+        &self,
+        keyword: Option<&str>,
+        status: AdminEventStatusFilter,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminEventListItem>>;
+
+    /// sd36-25〜26・sd38-21〜22: 管理者向けイベント詳細を 1 件取得する(削除済みは None)。
+    async fn find_admin_event_detail(
+        &self,
+        event_id: AdminEventId,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<AdminEventDetail>>;
+
+    /// sd38-3〜8・12〜17: 指定期間に重なる削除済み以外の全イベント(学内・学外・オンライン)を通報件数つきで取得する。
+    async fn list_admin_calendar_events(
+        &self,
+        range_start: DateTime<Utc>,
+        range_end: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Vec<AdminEventCalendarItem>>;
+
+    // --- カレンダー(sd11) ---
+    /// sd11-6〜8: 閲覧者が参加しているイベントID一覧(`participation_status = 1` かつ未削除)を取得する。
+    async fn list_participating_event_ids(&self, user_id: UserId) -> DomainResult<Vec<i64>>;
+
+    /// sd11-9〜11: 指定イベントID一覧のうち、期間内・公開範囲内・未削除で、中止は開催日(JST)当日までのイベントを取得する。
+    async fn list_calendar_visible_by_ids_in_period(
+        &self,
+        event_ids: &[i64],
+        viewer_id: UserId,
+        period: CalendarPeriod,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Vec<CalendarEventItem>>;
+
+    /// sd11-15〜17・27〜29: 期間内・公開範囲内・未削除で、中止は開催日(JST)当日までの全イベントを取得する。
+    async fn list_calendar_visible_in_period(
+        &self,
+        viewer_id: UserId,
+        period: CalendarPeriod,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Vec<CalendarEventItem>>;
+
+    // --- 検索(sd15) ---
+    /// product-specs/検索.md: 参加・主催する今後のイベント(中止・削除・範囲外を除く)を取得する。
+    async fn list_upcoming_user_events(
+        &self,
+        viewer: &PostViewer,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Vec<NextScheduleCandidate>>;
+
+    /// sd15: 閲覧者の公開範囲内かつ削除済み・退会済み主催者を除くイベントをキーワードで検索する。
+    async fn search_visible_events(
+        &self,
+        viewer: &PostViewer,
+        keyword: &str,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<SearchEventItem>>;
+
+    /// sd15-30: 検索に一致した施設の当日(JST)の開催予定イベント件数を数える(公開範囲内・中止/削除除く)。
+    async fn count_today_visible_events_by_facility(
+        &self,
+        viewer: &PostViewer,
+        facility_ids: &[FacilityId],
+        day_start_utc: DateTime<Utc>,
+        day_end_utc: DateTime<Utc>,
+    ) -> DomainResult<HashMap<FacilityId, i64>>;
 }
 
 /// 相手別通知設定DM・通知DM のイベント関連通知(sd07・sd08・sd09・sd40・sd42)。

@@ -41,6 +41,7 @@ use crate::domain::clock::Clock;
 use crate::domain::media::MediaStorage;
 use crate::infra;
 
+const DEFAULT_PORT: u16 = 8080;
 const DEFAULT_ALLOWED_HD: &str = "g.neec.ac.jp";
 const DEFAULT_SUPABASE_BUCKET: &str = "kamatta-media";
 
@@ -68,7 +69,14 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        let port = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+        let port_raw = match std::env::var("PORT") {
+            Ok(v) => Some(v),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err("PORT が UTF-8 として読めない".to_string());
+            }
+        };
+        let port = parse_port(port_raw.as_deref())?;
         let database_url =
             std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL が未設定".to_string())?;
         let google_client_ids = std::env::var("GOOGLE_CLIENT_ID")
@@ -108,6 +116,17 @@ impl Config {
             storage,
             scheduler_secret,
         })
+    }
+}
+
+/// `PORT` 環境変数を解釈する。未設定・空なら 8080、数字以外や範囲外(0・65536 以上)は起動エラーにする(#152)。
+fn parse_port(raw: Option<&str>) -> Result<u16, String> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(DEFAULT_PORT),
+        Some(s) => match s.parse::<u16>() {
+            Ok(p) if p >= 1 => Ok(p),
+            _ => Err(format!("PORT は 1〜65535 の整数にする: {s:?}")),
+        },
     }
 }
 
@@ -257,16 +276,12 @@ pub fn build_app_state_with_storage(
     let congestion = Arc::new(infra::pg_facilities::PgCongestionStatusRepo::new(pool.clone()));
     let facility_use_plans =
         Arc::new(infra::pg_facilities::PgFacilityUsePlanRepo::new(pool.clone()));
-    let facility_events = Arc::new(infra::pg_facilities::PgFacilityEventRepo::new(pool.clone()));
     let pg_search = Arc::new(infra::pg_search::PgSearchRepo::new(pool.clone()));
     let pg_dm = Arc::new(infra::pg_dm::PgDmRepo::new(pool.clone()));
     let pg_reports = Arc::new(infra::pg_reports::PgReportRepo::new(pool.clone()));
     let pg_admin_browsing =
         Arc::new(infra::pg_admin_browsing::PgAdminBrowsingRepo::new(pool.clone()));
-    let pg_admin_events =
-        Arc::new(infra::pg_admin_events::PgAdminEventQueryRepo::new(pool.clone()));
-    let user_schedules = Arc::new(infra::pg_calendar::PgUserScheduleRepo::new(pool.clone()));
-    let calendar_events = Arc::new(infra::pg_calendar::PgCalendarEventRepo::new(pool));
+    let user_schedules = Arc::new(infra::pg_calendar::PgUserScheduleRepo::new(pool));
     let token_generator = Arc::new(infra::crypto::CsprngTokenGenerator);
     let token_hasher = Arc::new(infra::crypto::Sha256TokenHasher);
 
@@ -354,7 +369,6 @@ pub fn build_app_state_with_storage(
         media_storage: media_storage.clone(),
         token_generator: token_generator.clone(),
         user_operation_logs: user_operation_logs.clone(),
-        admin_operation_logs: admin_operation_logs.clone(),
         clock: clock.clone(),
     };
     let social = SocialDeps {
@@ -373,14 +387,13 @@ pub fn build_app_state_with_storage(
         facilities: facilities.clone(),
         congestion: congestion.clone(),
         use_plans: facility_use_plans.clone(),
-        events: facility_events,
+        events: pg_events.clone(),
         user_operation_logs: user_operation_logs.clone(),
         clock: clock.clone(),
     };
     let facility_posts = FacilityPostsDeps {
         facilities: facilities.clone(),
         use_plans: facility_use_plans.clone(),
-        user_operation_logs: user_operation_logs.clone(),
         clock: clock.clone(),
     };
     let admin_facilities = AdminFacilitiesDeps {
@@ -394,7 +407,7 @@ pub fn build_app_state_with_storage(
         events: pg_events.clone(),
         facilities,
         departments,
-        notifications: pg_events,
+        notifications: pg_events.clone(),
         media_storage: media_storage.clone(),
         token_generator: token_generator.clone(),
         user_operation_logs,
@@ -406,8 +419,9 @@ pub fn build_app_state_with_storage(
         search_histories: pg_search.clone(),
         posts: pg_search.clone(),
         facilities: pg_search.clone(),
-        users: pg_search.clone(),
-        events: pg_search,
+        users: pg_search,
+        schedules: user_schedules.clone(),
+        events: pg_events.clone(),
         media_storage: media_storage.clone(),
         clock: clock.clone(),
     };
@@ -424,12 +438,9 @@ pub fn build_app_state_with_storage(
         clock: clock.clone(),
     };
     let admin_browsing = AdminBrowsingDeps { browsing: pg_admin_browsing, media_storage };
-    let admin_events = AdminEventsDeps { events: pg_admin_events, clock: clock.clone() };
-    let calendar = CalendarDeps {
-        schedules: user_schedules.clone(),
-        events: calendar_events,
-        clock: clock.clone(),
-    };
+    let admin_events = AdminEventsDeps { events: pg_events.clone(), clock: clock.clone() };
+    let calendar =
+        CalendarDeps { schedules: user_schedules.clone(), events: pg_events, clock: clock.clone() };
     let schedule_editor = ScheduleEditorDeps { schedules: user_schedules, clock };
 
     AppState {
@@ -547,6 +558,22 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port設定は未設定や空なら8080にし数値以外や範囲外は起動エラーにする() {
+        assert_eq!(parse_port(None), Ok(8080));
+        assert_eq!(parse_port(Some("")), Ok(8080));
+        assert_eq!(parse_port(Some("   ")), Ok(8080));
+        assert_eq!(parse_port(Some("3000")), Ok(3000));
+        assert_eq!(parse_port(Some(" 8081 ")), Ok(8081));
+        assert_eq!(parse_port(Some("1")), Ok(1));
+        assert_eq!(parse_port(Some("65535")), Ok(65535));
+
+        for bad in ["abc", "8080a", "-1", "0", "65536", "999999"] {
+            let err = parse_port(Some(bad)).expect_err(&format!("{bad} must fail"));
+            assert!(err.contains("PORT"), "error must mention PORT: {err}");
+        }
+    }
 
     #[test]
     fn 開発用ログインは_1_のときだけ有効で_cloud_run_では起動を止める() {

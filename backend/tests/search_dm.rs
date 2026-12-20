@@ -16,6 +16,9 @@ use kamatta_backend::domain::auth::{IdTokenVerifier, IdentityClaims};
 use kamatta_backend::domain::auto_login_token::{
     AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, TokenHash, TokenHasher,
 };
+use kamatta_backend::domain::calendar::{
+    CalendarPeriod, ScheduleId, UserScheduleItem, UserScheduleRepo, ValidatedScheduleInput,
+};
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::DepartmentId;
 use kamatta_backend::domain::dm::{
@@ -24,6 +27,7 @@ use kamatta_backend::domain::dm::{
     StoredDmMedia, StoredDmMessage, StoredDmMessagesPage, dm_send_log_detail,
 };
 use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::event::EventQueryRepo;
 use kamatta_backend::domain::facility::{BuildingId, CongestionSummary, FacilityId};
 use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountId, GoogleAccountRepo};
 use kamatta_backend::domain::media::MediaStorage;
@@ -31,9 +35,9 @@ use kamatta_backend::domain::post::{
     PostAuthor, PostFilter, PostId, PostViewer, PostVisibility, StoredPostItem,
 };
 use kamatta_backend::domain::search::{
-    NextScheduleCandidate, NextScheduleKind, SearchEventItem, SearchEventQueryRepo,
-    SearchFacilityItem, SearchFacilityQueryRepo, SearchHistoryRepo, SearchPostQueryRepo,
-    SearchPostSort, SearchUserItem, SearchUserQueryRepo,
+    NextScheduleCandidate, NextScheduleKind, SearchEventItem, SearchFacilityItem,
+    SearchFacilityQueryRepo, SearchHistoryRepo, SearchPostQueryRepo, SearchPostSort,
+    SearchUserItem, SearchUserQueryRepo,
 };
 use kamatta_backend::domain::user::{
     NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
@@ -345,13 +349,133 @@ impl SearchUserQueryRepo for MemRepos {
 }
 
 #[async_trait]
-impl SearchEventQueryRepo for MemRepos {
-    async fn list_upcoming_user_schedules(
+impl UserScheduleRepo for MemRepos {
+    async fn list_by_period(
         &self,
         _user_id: UserId,
+        _period: CalendarPeriod,
+    ) -> DomainResult<Vec<UserScheduleItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_upcoming(
+        &self,
+        user_id: UserId,
         _jst_today_start_utc: DateTime<Utc>,
-    ) -> DomainResult<Vec<NextScheduleCandidate>> {
-        Ok(self.0.lock().expect("lock").schedules.clone())
+    ) -> DomainResult<Vec<UserScheduleItem>> {
+        Ok(self
+            .0
+            .lock()
+            .expect("lock")
+            .schedules
+            .iter()
+            .map(|c| UserScheduleItem {
+                schedule_id: ScheduleId(c.id),
+                user_id,
+                title: c.title.clone(),
+                category: c.category.unwrap_or(1),
+                category_label: String::new(),
+                starts_at: c.starts_at,
+                ends_at: c.ends_at,
+                all_day: c.all_day,
+                place: c.place.clone(),
+                memo: None,
+            })
+            .collect())
+    }
+    async fn find_owned(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+    ) -> DomainResult<Option<UserScheduleItem>> {
+        Ok(None)
+    }
+    async fn create(
+        &self,
+        _user_id: UserId,
+        _input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<UserScheduleItem> {
+        Err(DomainError::Internal("unused".into()))
+    }
+    async fn update(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+        _input: &ValidatedScheduleInput,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<UserScheduleItem>> {
+        Ok(None)
+    }
+    async fn delete(
+        &self,
+        _user_id: UserId,
+        _schedule_id: ScheduleId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl EventQueryRepo for MemRepos {
+    async fn list_visible_by_floor(
+        &self,
+        _building_id: BuildingId,
+        _floor_number: i32,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::facility::FloorEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_visible_outdoor(
+        &self,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::facility::FloorEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_admin_events(
+        &self,
+        _keyword: Option<&str>,
+        _status: kamatta_backend::domain::admin_event::AdminEventStatusFilter,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::admin_event::AdminEventListItem>> {
+        Ok(Vec::new())
+    }
+    async fn find_admin_event_detail(
+        &self,
+        _event_id: kamatta_backend::domain::admin_event::AdminEventId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<kamatta_backend::domain::admin_event::AdminEventDetail>> {
+        Ok(None)
+    }
+    async fn list_admin_calendar_events(
+        &self,
+        _range_start: DateTime<Utc>,
+        _range_end: DateTime<Utc>,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::admin_event::AdminEventCalendarItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+        Ok(Vec::new())
+    }
+    async fn list_calendar_visible_by_ids_in_period(
+        &self,
+        _event_ids: &[i64],
+        _viewer_id: UserId,
+        _period: CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::calendar::CalendarEventItem>> {
+        Ok(Vec::new())
+    }
+    async fn list_calendar_visible_in_period(
+        &self,
+        _viewer_id: UserId,
+        _period: CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::calendar::CalendarEventItem>> {
+        Ok(Vec::new())
     }
     async fn list_upcoming_user_events(
         &self,
@@ -771,6 +895,7 @@ fn setup_router() -> (Router, Arc<Mutex<Store>>, String, String, String, String)
         posts: repos.clone(),
         facilities: repos.clone(),
         users: repos.clone(),
+        schedules: repos.clone(),
         events: repos.clone(),
         media_storage: media_storage.clone(),
         clock: clock.clone(),

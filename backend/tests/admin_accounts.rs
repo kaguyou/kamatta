@@ -37,10 +37,11 @@ use kamatta_backend::domain::auto_login_token::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::event::EventQueryRepo;
 use kamatta_backend::domain::facility::{
     AdminCongestionPostItem, Building, BuildingId, CongestionLevel, CongestionStatusRepo,
-    CongestionSummary, Facility, FacilityEventRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
-    FacilityUsePlanItem, FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
+    CongestionSummary, Facility, FacilityId, FacilityRepo, FacilityUsePlanId, FacilityUsePlanItem,
+    FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
 };
 use kamatta_backend::domain::google_account::{
     GoogleAccount, GoogleAccountId, GoogleAccountRepo, UserStatus,
@@ -818,7 +819,7 @@ impl FacilityUsePlanRepo for MemRepos {
 }
 
 #[async_trait]
-impl FacilityEventRepo for MemRepos {
+impl EventQueryRepo for MemRepos {
     async fn list_visible_by_floor(
         &self,
         _building_id: BuildingId,
@@ -834,6 +835,74 @@ impl FacilityEventRepo for MemRepos {
         _now: DateTime<Utc>,
     ) -> DomainResult<Vec<FloorEventItem>> {
         Ok(vec![])
+    }
+    async fn list_admin_events(
+        &self,
+        _keyword: Option<&str>,
+        _status: kamatta_backend::domain::admin_event::AdminEventStatusFilter,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::admin_event::AdminEventListItem>> {
+        Ok(vec![])
+    }
+    async fn find_admin_event_detail(
+        &self,
+        _event_id: kamatta_backend::domain::admin_event::AdminEventId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<kamatta_backend::domain::admin_event::AdminEventDetail>> {
+        Ok(None)
+    }
+    async fn list_admin_calendar_events(
+        &self,
+        _range_start: DateTime<Utc>,
+        _range_end: DateTime<Utc>,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::admin_event::AdminEventCalendarItem>> {
+        Ok(vec![])
+    }
+    async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+        Ok(vec![])
+    }
+    async fn list_calendar_visible_by_ids_in_period(
+        &self,
+        _event_ids: &[i64],
+        _viewer_id: UserId,
+        _period: kamatta_backend::domain::calendar::CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::calendar::CalendarEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_calendar_visible_in_period(
+        &self,
+        _viewer_id: UserId,
+        _period: kamatta_backend::domain::calendar::CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::calendar::CalendarEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_upcoming_user_events(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::search::NextScheduleCandidate>> {
+        Ok(vec![])
+    }
+    async fn search_visible_events(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<kamatta_backend::domain::search::SearchEventItem>> {
+        Ok(vec![])
+    }
+    async fn count_today_visible_events_by_facility(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _facility_ids: &[FacilityId],
+        _day_start_utc: DateTime<Utc>,
+        _day_end_utc: DateTime<Utc>,
+    ) -> DomainResult<HashMap<FacilityId, i64>> {
+        Ok(HashMap::new())
     }
 }
 
@@ -1003,7 +1072,6 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
         facility_posts: FacilityPostsDeps {
             facilities: repos.clone(),
             use_plans: repos.clone(),
-            user_operation_logs: repos.clone(),
             clock: clock.clone(),
         },
         admin_facilities: AdminFacilitiesDeps {
@@ -1016,7 +1084,6 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
         posts: common::noop_posts_deps(
             repos.clone(),
             token_generator.clone(),
-            repos.clone(),
             repos.clone(),
             clock.clone(),
         ),

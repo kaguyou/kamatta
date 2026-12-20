@@ -24,12 +24,13 @@ use kamatta_backend::domain::post::{
     PostId, PostPoll, PostRepo, PostViewer, PostVisibility, SaveDraftInput, ShareToggleOutcome,
     StoredPostItem, VisiblePostMeta,
 };
+use kamatta_backend::domain::report::{ReportId, ReportTargetType};
 use kamatta_backend::domain::social::{
     CreateReportInput, FOLLOW_NOTIFICATION_DETAIL, FollowFilter, FollowRepo, FollowTab,
     FollowToggleOutcome, NotificationActor, NotificationFilter, NotificationId, NotificationRepo,
-    PostAuthorActionTarget, ReportId, ReportRepo, ReportTargetPreview, ReportTargetType,
-    SocialProfileRepo, StoredFollowUser, StoredNotificationItem, StoredUserProfile,
-    UpdateProfileInput, UserNotificationSettingRepo, follow_log_detail, report_log_detail,
+    PostAuthorActionTarget, ReportRepo, ReportTargetPreview, SocialProfileRepo, StoredFollowUser,
+    StoredNotificationItem, StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
+    follow_log_detail, report_log_detail,
 };
 use kamatta_backend::domain::user::{
     NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
@@ -319,7 +320,12 @@ impl PostRepo for MemRepos {
     async fn find_post_for_delete(&self, _p: PostId) -> DomainResult<Option<PostDeleteTarget>> {
         Ok(None)
     }
-    async fn soft_delete_post(&self, _p: PostId, _d: DateTime<Utc>) -> DomainResult<bool> {
+    async fn soft_delete_post(
+        &self,
+        _p: PostId,
+        _caller: Principal,
+        _d: DateTime<Utc>,
+    ) -> DomainResult<bool> {
         Ok(false)
     }
 }

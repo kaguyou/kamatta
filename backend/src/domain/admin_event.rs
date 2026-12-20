@@ -1,6 +1,5 @@
-//! 管理者向けのイベント一覧(sd36)・イベントカレンダー(sd38)の照会用型と query trait。
-//! 照会用の小さな trait に分けており、`EventRepo` への統合は #152 で整理する。
-use async_trait::async_trait;
+//! 管理者向けのイベント一覧(sd36)・イベントカレンダー(sd38)の照会用型。
+//! 読み取り用の trait は `domain::event::EventQueryRepo` に統合済み(ADR-0096)。
 use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
 use serde::Serialize;
 
@@ -181,33 +180,6 @@ pub struct AdminEventCalendarOutcome {
     pub year: i32,
     pub month: u32,
     pub events: Vec<AdminEventCalendarItem>,
-}
-
-/// sd36・sd38 用の読み取り専用イベント照会 trait(イベントDM・イベント参加申請DM・通報DM の読み取り)。
-#[async_trait]
-pub trait AdminEventQueryRepo: Send + Sync {
-    /// sd36-3〜11・15〜23: 削除済みを除く全イベントを参加人数・通報件数つきで取得する。
-    async fn list_events(
-        &self,
-        keyword: Option<&str>,
-        status: AdminEventStatusFilter,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<AdminEventListItem>>;
-
-    /// sd36-25〜26・sd38-21〜22: イベント詳細を 1 件取得する(削除済みは None)。
-    async fn find_event_detail(
-        &self,
-        event_id: AdminEventId,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Option<AdminEventDetail>>;
-
-    /// sd38-3〜8・12〜17: 指定期間に重なる削除済み以外の全イベント(学内・学外・オンライン)を通報件数つきで取得する。
-    async fn list_calendar_events(
-        &self,
-        range_start: DateTime<Utc>,
-        range_end: DateTime<Utc>,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<AdminEventCalendarItem>>;
 }
 
 #[cfg(test)]

@@ -16,13 +16,14 @@ use kamatta_backend::domain::auto_login_token::{
     AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, TokenHasher,
 };
 use kamatta_backend::domain::calendar::{
-    CalendarEventRepo, CalendarPeriod, ScheduleId, UserScheduleRepo, ValidatedScheduleInput,
+    CalendarPeriod, ScheduleId, UserScheduleRepo, ValidatedScheduleInput,
 };
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::DomainResult;
+use kamatta_backend::domain::event::EventQueryRepo;
 use kamatta_backend::domain::facility::{
-    BuildingId, CongestionLevel, CongestionStatusRepo, FacilityEventRepo, FacilityId, FacilityRepo,
-    FacilityUsePlanId, FacilityUsePlanRepo, NewFacilityUsePlan,
+    BuildingId, CongestionLevel, CongestionStatusRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
+    FacilityUsePlanRepo, NewFacilityUsePlan,
 };
 use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
 use kamatta_backend::domain::user::{UserAccountState, UserId, UserRepo};
@@ -31,9 +32,10 @@ use kamatta_backend::entry::{app_router, build_app_state, build_auth_deps, route
 use kamatta_backend::infra::crypto::Sha256TokenHasher;
 use kamatta_backend::infra::db;
 use kamatta_backend::infra::pg_auto_login_tokens::PgAutoLoginTokenRepo;
-use kamatta_backend::infra::pg_calendar::{PgCalendarEventRepo, PgUserScheduleRepo};
+use kamatta_backend::infra::pg_calendar::PgUserScheduleRepo;
+use kamatta_backend::infra::pg_events::PgEventRepo;
 use kamatta_backend::infra::pg_facilities::{
-    PgCongestionStatusRepo, PgFacilityEventRepo, PgFacilityRepo, PgFacilityUsePlanRepo,
+    PgCongestionStatusRepo, PgFacilityRepo, PgFacilityUsePlanRepo,
 };
 use kamatta_backend::infra::pg_google_accounts::PgGoogleAccountRepo;
 use kamatta_backend::infra::pg_user_operation_logs::PgUserOperationLogRepo;
@@ -1176,6 +1178,212 @@ async fn 復活は削除された投稿へのいいねを戻さずいいね数�
     assert_eq!(like_state(p).await, (true, 0));
     // 残っている Q へのいいねは戻り、いいね数も 1 に戻る(絞り込みが全部を止めていないこと)
     assert_eq!(like_state(q).await, (false, 1));
+}
+
+/// Issue #152 台帳 23: アカウント復活時、削除済み投稿へのコメント・投票と削除済みユーザーとの DM は戻さず、
+/// 相手が未削除(または今回一緒に復活した自分の投稿)の行だけを戻す。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 復活は削除済み投稿へのコメントと投票と削除済みユーザーとのdmを戻さず相手が生きている行だけ戻す()
+ {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let base = fixed_time();
+    let a = insert_user_with_profile(&pool, "restore-a", base - TimeDelta::days(10)).await;
+    let b = insert_user_with_profile(&pool, "restore-b", base - TimeDelta::days(10)).await;
+    let c = insert_user_with_profile(&pool, "restore-c", base - TimeDelta::days(10)).await;
+
+    // C の投稿 p_del(後で削除される)と p_alive(残る)、それぞれにアンケート選択肢を付ける
+    let mut c_posts = Vec::new();
+    for body in ["削除される投稿", "残る投稿"] {
+        let (pid,): (i64,) = sqlx::query_as(
+            "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+             VALUES ($1, $2, $3, 1, false, false) RETURNING post_id",
+        )
+        .bind(c)
+        .bind(body)
+        .bind(base - TimeDelta::days(3))
+        .fetch_one(&pool)
+        .await
+        .expect("c post");
+        sqlx::query(
+            "INSERT INTO poll_options (post_id, sort_order, option_text)
+             VALUES ($1, 1, 'はい'), ($1, 2, 'いいえ')",
+        )
+        .bind(pid)
+        .execute(&pool)
+        .await
+        .expect("poll opts");
+        sqlx::query(
+            "INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at)
+             VALUES ($1, $2, 1, $3)",
+        )
+        .bind(a)
+        .bind(pid)
+        .bind(base - TimeDelta::days(2))
+        .execute(&pool)
+        .await
+        .expect("vote");
+        c_posts.push(pid);
+    }
+    let (p_del, p_alive) = (c_posts[0], c_posts[1]);
+
+    // A 自身の投稿と、A のコメント 3 件(自分の投稿・削除される投稿・残る投稿)
+    let (a_own_post,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, 'A自身の投稿', $2, 1, false, false) RETURNING post_id",
+    )
+    .bind(a)
+    .bind(base - TimeDelta::days(3))
+    .fetch_one(&pool)
+    .await
+    .expect("a own post");
+
+    let mut comments = Vec::new();
+    for (parent, body) in [
+        (a_own_post, "自分へのコメント"),
+        (p_del, "削除投稿へのコメント"),
+        (p_alive, "生存投稿へのコメント"),
+    ] {
+        let (cid,): (i64,) = sqlx::query_as(
+            "INSERT INTO posts (author_id, reply_to_id, post_body, posted_at, visibility, is_draft, is_pinned)
+             VALUES ($1, $2, $3, $4, 1, false, false) RETURNING post_id",
+        )
+        .bind(a)
+        .bind(parent)
+        .bind(body)
+        .bind(base - TimeDelta::days(2))
+        .fetch_one(&pool)
+        .await
+        .expect("comment");
+        comments.push(cid);
+    }
+    let (c_own, c_on_del, c_on_alive) = (comments[0], comments[1], comments[2]);
+
+    // DM ルーム 2 つ: (A, B[後で削除]) と (A, C[残る])
+    let (ab_m1, ab_m2) = if a < b { (a, b) } else { (b, a) };
+    let (room_ab,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_message_rooms (member1_id, member2_id, created_at)
+         VALUES ($1, $2, $3) RETURNING direct_message_room_id",
+    )
+    .bind(ab_m1)
+    .bind(ab_m2)
+    .bind(base - TimeDelta::days(5))
+    .fetch_one(&pool)
+    .await
+    .expect("room ab");
+    let (dm_a_to_b,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, 'AからBへ', $3) RETURNING direct_message_id",
+    )
+    .bind(room_ab)
+    .bind(a)
+    .bind(base - TimeDelta::days(2))
+    .fetch_one(&pool)
+    .await
+    .expect("dm a->b");
+    let (dm_b_to_a,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, 'BからAへ', $3) RETURNING direct_message_id",
+    )
+    .bind(room_ab)
+    .bind(b)
+    .bind(base - TimeDelta::days(2))
+    .fetch_one(&pool)
+    .await
+    .expect("dm b->a");
+
+    let (ac_m1, ac_m2) = if a < c { (a, c) } else { (c, a) };
+    let (room_ac,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_message_rooms (member1_id, member2_id, created_at)
+         VALUES ($1, $2, $3) RETURNING direct_message_room_id",
+    )
+    .bind(ac_m1)
+    .bind(ac_m2)
+    .bind(base - TimeDelta::days(5))
+    .fetch_one(&pool)
+    .await
+    .expect("room ac");
+    let (dm_a_to_c,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, 'AからCへ', $3) RETURNING direct_message_id",
+    )
+    .bind(room_ac)
+    .bind(a)
+    .bind(base - TimeDelta::days(2))
+    .fetch_one(&pool)
+    .await
+    .expect("dm a->c");
+
+    // A が退会 → C の p_del が削除・B が退会 → A が復活
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    repo.soft_delete_user_data(UserId(a), base).await.expect("delete a");
+    sqlx::query("UPDATE posts SET is_deleted = true, deleted_at = $2 WHERE post_id = $1")
+        .bind(p_del)
+        .bind(base + TimeDelta::hours(1))
+        .execute(&pool)
+        .await
+        .expect("delete p_del");
+    repo.soft_delete_user_data(UserId(b), base + TimeDelta::hours(2)).await.expect("delete b");
+
+    let summary = repo.restore_user_data(UserId(a), base).await.expect("restore a");
+    assert_eq!(
+        summary.restored_posts, 3,
+        "自分の親投稿・自分へのコメント・生存投稿へのコメントの 3 件だけが戻る"
+    );
+
+    let post_deleted = |pid: i64| {
+        let pool = pool.clone();
+        async move {
+            let (d,): (bool,) = sqlx::query_as("SELECT is_deleted FROM posts WHERE post_id = $1")
+                .bind(pid)
+                .fetch_one(&pool)
+                .await
+                .expect("post");
+            d
+        }
+    };
+    assert!(!post_deleted(a_own_post).await, "自分の親投稿は戻る");
+    assert!(!post_deleted(c_own).await, "同時に戻った自分の親投稿へのコメントは戻る");
+    assert!(!post_deleted(c_on_alive).await, "未削除投稿へのコメントは戻る");
+    assert!(post_deleted(c_on_del).await, "削除済み投稿へのコメントは戻らない");
+
+    let vote_deleted = |pid: i64| {
+        let pool = pool.clone();
+        async move {
+            let (d,): (bool,) = sqlx::query_as(
+                "SELECT is_deleted FROM poll_votes WHERE user_id = $1 AND post_id = $2",
+            )
+            .bind(a)
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .expect("vote");
+            d
+        }
+    };
+    assert!(!vote_deleted(p_alive).await, "未削除投稿への投票は戻る");
+    assert!(vote_deleted(p_del).await, "削除済み投稿への投票は戻らない");
+
+    let dm_deleted = |mid: i64| {
+        let pool = pool.clone();
+        async move {
+            let (d,): (bool,) = sqlx::query_as(
+                "SELECT is_deleted FROM direct_messages WHERE direct_message_id = $1",
+            )
+            .bind(mid)
+            .fetch_one(&pool)
+            .await
+            .expect("dm");
+            d
+        }
+    };
+    assert!(!dm_deleted(dm_a_to_c).await, "未削除ユーザー C への DM は戻る");
+    assert!(dm_deleted(dm_a_to_b).await, "削除済みユーザー B への DM は戻らない");
+    assert!(dm_deleted(dm_b_to_a).await, "削除済みユーザー B からの DM も戻らない");
 }
 
 #[tokio::test]
@@ -2499,7 +2707,7 @@ async fn pg_facilities_系リポジトリが混雑度15分集計と選び直し�
     .await
     .expect("ev outdoor");
 
-    let ev_repo = PgFacilityEventRepo::new(pool.clone());
+    let ev_repo = PgEventRepo::new(pool.clone());
     let u1_events =
         ev_repo.list_visible_by_floor(BuildingId(b1), 3, UserId(u1), now).await.expect("u1 events");
     assert_eq!(u1_events.len(), 3); // 全体 + IT科限定 + 当日中止 (昨日中止は除外)
@@ -4568,7 +4776,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .await
     .expect("participations");
 
-    let repo = PgCalendarEventRepo::new(pool.clone());
+    let repo = PgEventRepo::new(pool.clone());
     let period = CalendarPeriod::new(
         Utc.with_ymd_and_hms(2026, 11, 30, 15, 0, 0).single().expect("t"),
         Utc.with_ymd_and_hms(2026, 12, 31, 15, 0, 0).single().expect("t"),
@@ -4576,8 +4784,10 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .expect("period");
 
     // 学生A(dept_a): 全体カレンダーで ev_public, ev_dept_a, ev_canceled_today の 3 件が見える(削除済みは除外)
-    let all_a =
-        repo.list_visible_in_period(UserId(u_a), period, jst_today_end).await.expect("all_a");
+    let all_a = repo
+        .list_calendar_visible_in_period(UserId(u_a), period, jst_today_end)
+        .await
+        .expect("all_a");
     let all_a_ids: Vec<i64> = all_a.iter().map(|e| e.event_id).collect();
     assert_eq!(all_a_ids, vec![ev_public, ev_dept_a, ev_canceled_today]);
     assert_eq!(all_a[0].place, "3号館 3F 305");
@@ -4587,14 +4797,18 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     assert_eq!(all_a[2].event_status, 2);
 
     // 翌日(JST 12/18 00:00)になると中止イベントは非表示になる
-    let all_a_next =
-        repo.list_visible_in_period(UserId(u_a), period, jst_next_day).await.expect("next");
+    let all_a_next = repo
+        .list_calendar_visible_in_period(UserId(u_a), period, jst_next_day)
+        .await
+        .expect("next");
     let all_a_next_ids: Vec<i64> = all_a_next.iter().map(|e| e.event_id).collect();
     assert_eq!(all_a_next_ids, vec![ev_public, ev_dept_a]);
 
     // 学生B(dept_b): 範囲外の ev_dept_a は全体カレンダーにも個人カレンダーにも決して出ない
-    let all_b =
-        repo.list_visible_in_period(UserId(u_b), period, jst_today_end).await.expect("all_b");
+    let all_b = repo
+        .list_calendar_visible_in_period(UserId(u_b), period, jst_today_end)
+        .await
+        .expect("all_b");
     let all_b_ids: Vec<i64> = all_b.iter().map(|e| e.event_id).collect();
     assert_eq!(all_b_ids, vec![ev_public, ev_canceled_today]);
     assert!(!all_b_ids.contains(&ev_dept_a));
@@ -4602,17 +4816,21 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     let b_part_ids = repo.list_participating_event_ids(UserId(u_b)).await.expect("b_part");
     assert_eq!(b_part_ids, vec![ev_dept_a]);
     let b_personal = repo
-        .list_visible_by_ids_in_period(&b_part_ids, UserId(u_b), period, jst_today_end)
+        .list_calendar_visible_by_ids_in_period(&b_part_ids, UserId(u_b), period, jst_today_end)
         .await
         .expect("b_personal");
     assert!(b_personal.is_empty(), "公開範囲外のイベントは参加行があっても個人カレンダーに出ない");
 
     // 教職員(user_type=2)と主催者本人(dept_b)は dept_a 限定イベントも見られる
-    let all_staff =
-        repo.list_visible_in_period(UserId(u_staff), period, jst_today_end).await.expect("staff");
+    let all_staff = repo
+        .list_calendar_visible_in_period(UserId(u_staff), period, jst_today_end)
+        .await
+        .expect("staff");
     assert!(all_staff.iter().any(|e| e.event_id == ev_dept_a));
-    let all_org =
-        repo.list_visible_in_period(UserId(u_org), period, jst_today_end).await.expect("org");
+    let all_org = repo
+        .list_calendar_visible_in_period(UserId(u_org), period, jst_today_end)
+        .await
+        .expect("org");
     assert!(all_org.iter().any(|e| e.event_id == ev_dept_a));
 
     // 学生A の個人カレンダー参加イベント: 開催日(JST 12/17)の終わりまでは、参加中の中止イベントも
@@ -4620,7 +4838,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     let a_part_ids = repo.list_participating_event_ids(UserId(u_a)).await.expect("a_part");
     assert!(a_part_ids.contains(&ev_canceled_today));
     let a_personal = repo
-        .list_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_today_end)
+        .list_calendar_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_today_end)
         .await
         .expect("a_personal");
     let a_personal_ids: Vec<i64> = a_personal.iter().map(|e| e.event_id).collect();
@@ -4631,7 +4849,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
 
     // 翌日(JST 12/18 00:00)になると、参加中でも中止イベントは個人カレンダーから消える
     let a_personal_next = repo
-        .list_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_next_day)
+        .list_calendar_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_next_day)
         .await
         .expect("a_personal_next");
     let a_personal_next_ids: Vec<i64> = a_personal_next.iter().map(|e| e.event_id).collect();
@@ -5687,9 +5905,10 @@ async fn pg_events_sd42_前日のお知らせはjst翌日開催のみ通知設�
 async fn pg_social_フォロー一覧と共有一覧と通報対象5種と通知タブと同時フォローを実dbで検証する() {
     use kamatta_backend::domain::department::DepartmentId;
     use kamatta_backend::domain::post::{PostId, PostViewer};
+    use kamatta_backend::domain::report::{ReportReason, ReportTargetType};
     use kamatta_backend::domain::social::{
         CreateReportInput, FollowFilter, FollowRepo, FollowTab, NotificationFilter,
-        NotificationRepo, ReportReason, ReportRepo, ReportTargetType, SocialProfileRepo,
+        NotificationRepo, ReportRepo, SocialProfileRepo,
     };
     use kamatta_backend::domain::user::UserType;
     use kamatta_backend::infra::pg_social::PgSocialRepo;
@@ -6275,9 +6494,8 @@ async fn pg_social_フォロー一覧と共有一覧と通報対象5種と通知
 #[tokio::test]
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn pg_social_フォロー切り替えと通報は操作ログの記録に失敗したら何も残さない() {
-    use kamatta_backend::domain::social::{
-        CreateReportInput, FollowRepo, ReportReason, ReportRepo, ReportTargetType,
-    };
+    use kamatta_backend::domain::report::{ReportReason, ReportTargetType};
+    use kamatta_backend::domain::social::{CreateReportInput, FollowRepo, ReportRepo};
     use kamatta_backend::infra::pg_social::PgSocialRepo;
 
     let pool = connect_test_db().await;
@@ -6425,9 +6643,10 @@ async fn pg_social_フォロー切り替えと通報は操作ログの記録に�
 #[tokio::test]
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn pg_social_プロフィール編集とフォロー物理削除と通知既読化と同時重複通報を実dbで検証する() {
+    use kamatta_backend::domain::report::{ReportReason, ReportTargetType};
     use kamatta_backend::domain::social::{
-        CreateReportInput, FollowRepo, NotificationFilter, NotificationRepo, ReportReason,
-        ReportRepo, ReportTargetType, SocialProfileRepo, UserNotificationSettingRepo,
+        CreateReportInput, FollowRepo, NotificationFilter, NotificationRepo, ReportRepo,
+        SocialProfileRepo, UserNotificationSettingRepo,
     };
     use kamatta_backend::infra::pg_social::PgSocialRepo;
 
@@ -7365,23 +7584,515 @@ async fn pg_イベント検索でカバー画像の保存先パスが取得で�
     .await
     .expect("event");
 
-    let search_repo = kamatta_backend::infra::pg_search::PgSearchRepo::new(pool.clone());
+    let event_repo = PgEventRepo::new(pool.clone());
     let viewer = kamatta_backend::domain::post::PostViewer {
         user_id: UserId(uid),
         user_type: kamatta_backend::domain::user::UserType::Student,
         department_id: None,
     };
-    let found = kamatta_backend::domain::search::SearchEventQueryRepo::search_visible_events(
-        &search_repo,
-        &viewer,
-        "カバー付き",
-        10,
-        0,
-    )
-    .await
-    .expect("search_visible_events");
+    let found = EventQueryRepo::search_visible_events(&event_repo, &viewer, "カバー付き", 10, 0)
+        .await
+        .expect("search_visible_events");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].cover_image_url.as_deref(), Some("events/1/cover.png"));
+}
+
+/// Issue #152 / ADR-0086 形 1: 投稿作成(sd04: 新規・下書き公開)と削除(sd41: 利用者・管理者)は
+/// 操作ログが書けなければ本体変更もロールバックする。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_posts_投稿の作成と下書き公開と削除は操作ログの記録に失敗したら本体を残さない() {
+    use kamatta_backend::domain::post::{
+        CreatePostInput, PostRepo, PostVisibility, SaveDraftInput,
+    };
+    use kamatta_backend::infra::pg_posts::PgPostRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+
+    let uid = insert_user_with_profile(&pool, "sub-post-tx", now).await;
+    let (admin_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO admins (admin_email, admin_name, admin_status, created_at)
+         VALUES ('post-tx-admin@g.neec.ac.jp', '管理者', 1, $1)
+         RETURNING admin_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("admin");
+
+    let repo = PgPostRepo::new(pool.clone());
+    // 失敗させる前に下書き 1 件と公開済み投稿 1 件(+コメント 1 件)を用意
+    let draft = repo
+        .save_draft(
+            UserId(uid),
+            &SaveDraftInput {
+                draft_id: None,
+                body: "下書き元の本文".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                poll_options: vec![],
+            },
+            now,
+        )
+        .await
+        .expect("save draft")
+        .expect("draft item");
+    let existing_post_id = repo
+        .publish_new_post(
+            UserId(uid),
+            &CreatePostInput {
+                draft_id: None,
+                body: "既存公開投稿".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                media: None,
+                poll_options: vec![],
+            },
+            now,
+        )
+        .await
+        .expect("existing post");
+
+    // ユーザー操作ログ・管理者操作ログの INSERT を失敗させるトリガー
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION kamatta_test_fail_post_log() RETURNS trigger AS $$
+         BEGIN RAISE EXCEPTION 'test: post operation log insert fails'; END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_post_ulog ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old ulog");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_post_alog ON admin_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old alog");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_post_ulog BEFORE INSERT ON user_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_post_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("ulog trigger");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_post_alog BEFORE INSERT ON admin_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_post_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("alog trigger");
+
+    let new_res = repo
+        .publish_new_post(
+            UserId(uid),
+            &CreatePostInput {
+                draft_id: None,
+                body: "残ってはいけない新規投稿".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                media: None,
+                poll_options: vec!["A".into(), "B".into()],
+            },
+            now,
+        )
+        .await;
+    let draft_res = repo
+        .publish_draft_post(
+            UserId(uid),
+            draft.post_id,
+            &CreatePostInput {
+                draft_id: Some(draft.post_id),
+                body: "公開失敗する本文".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                media: None,
+                poll_options: vec![],
+            },
+            now,
+        )
+        .await;
+    let user_del_res =
+        repo.soft_delete_post(existing_post_id, Principal::User(UserId(uid)), now).await;
+    let admin_del_res =
+        repo.soft_delete_post(existing_post_id, Principal::Admin(AdminId(admin_id)), now).await;
+
+    // 後片付けを先にする
+    sqlx::query("DROP TRIGGER kamatta_test_fail_post_ulog ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop ulog trigger");
+    sqlx::query("DROP TRIGGER kamatta_test_fail_post_alog ON admin_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop alog trigger");
+    sqlx::query("DROP FUNCTION kamatta_test_fail_post_log()")
+        .execute(&pool)
+        .await
+        .expect("drop fn");
+
+    assert!(new_res.is_err(), "ログ失敗なら新規投稿はエラー: {new_res:?}");
+    assert!(draft_res.is_err(), "ログ失敗なら下書き公開はエラー: {draft_res:?}");
+    assert!(user_del_res.is_err(), "ログ失敗なら利用者削除はエラー: {user_del_res:?}");
+    assert!(admin_del_res.is_err(), "ログ失敗なら管理者削除はエラー: {admin_del_res:?}");
+
+    // 失敗した新規投稿は残っておらず、下書きは下書きのまま、既存投稿も未削除のまま
+    let rows: Vec<(i64, String, bool, bool)> = sqlx::query_as(
+        "SELECT post_id, post_body, is_draft, is_deleted FROM posts ORDER BY post_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("posts");
+    assert_eq!(
+        rows,
+        vec![
+            (draft.post_id.0, "下書き元の本文".to_string(), true, false),
+            (existing_post_id.0, "既存公開投稿".to_string(), false, false),
+        ]
+    );
+    let (opt_cnt,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM poll_options").fetch_one(&pool).await.expect("opts");
+    assert_eq!(opt_cnt, 0, "ロールバックされた新規投稿のアンケート選択肢も残らない");
+    let (ulog_cnt,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM user_operation_logs")
+        .fetch_one(&pool)
+        .await
+        .expect("ulogs");
+    assert_eq!(ulog_cnt, 1, "失敗前の既存投稿作成ログ 1 件だけが残る");
+    let (alog_cnt,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM admin_operation_logs")
+        .fetch_one(&pool)
+        .await
+        .expect("alogs");
+    assert_eq!(alog_cnt, 0);
+
+    // トリガー解除後は下書き公開・管理者削除とも成功し、対応する操作ログが記録される
+    repo.publish_draft_post(
+        UserId(uid),
+        draft.post_id,
+        &CreatePostInput {
+            draft_id: Some(draft.post_id),
+            body: "公開された下書き".into(),
+            visibility: PostVisibility::WholeCampus,
+            department_ids: vec![],
+            place: None,
+            media: None,
+            poll_options: vec![],
+        },
+        now,
+    )
+    .await
+    .expect("publish ok")
+    .expect("some draft");
+    assert!(
+        repo.soft_delete_post(existing_post_id, Principal::Admin(AdminId(admin_id)), now)
+            .await
+            .expect("admin delete ok")
+    );
+    let (ulog_cnt2, alog_cnt2): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM user_operation_logs WHERE operation = 9),
+                (SELECT COUNT(*) FROM admin_operation_logs WHERE operation = 10)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("counts after ok");
+    assert_eq!((ulog_cnt2, alog_cnt2), (2, 1));
+
+    // 下書き公開のログは本人・種別 9・post_id まで正しく書かれる
+    let publish_log: (i64, i32, Option<String>) = sqlx::query_as(
+        "SELECT user_id, operation, operation_detail FROM user_operation_logs
+          WHERE operation = 9 ORDER BY log_id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("publish log");
+    assert_eq!(publish_log, (uid, 9, Some(format!("post_id={}", draft.post_id.0))));
+
+    // 利用者本人の削除が成功したら、種別 14・post_id のログが同じトランザクションで残る
+    assert!(
+        repo.soft_delete_post(draft.post_id, Principal::User(UserId(uid)), now)
+            .await
+            .expect("user delete ok")
+    );
+    let delete_log: (i64, i32, Option<String>) = sqlx::query_as(
+        "SELECT user_id, operation, operation_detail FROM user_operation_logs
+          WHERE operation = 14",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("user delete log");
+    assert_eq!(delete_log, (uid, 14, Some(format!("post_id={}", draft.post_id.0))));
+}
+
+/// Issue #152 / ADR-0086 形 1: 施設利用予定の投稿(sd14)は操作ログが書けなければ予定も残さない。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_facility_use_plans_は操作ログの記録に失敗したら施設利用予定を残さない() {
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    sqlx::query(
+        "TRUNCATE TABLE facility_use_plans, facilities, floors, buildings RESTART IDENTITY CASCADE",
+    )
+    .execute(&pool)
+    .await
+    .expect("truncate facilities");
+    let now = fixed_time();
+
+    let uid = insert_user_with_profile(&pool, "sub-fplan-tx", now).await;
+    let (b1,): (i64,) = sqlx::query_as(
+        "INSERT INTO buildings (building_name, map_position) VALUES ('3号館', 'x:10,y:20') RETURNING building_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("building");
+    sqlx::query("INSERT INTO floors (building_id, floor_number) VALUES ($1, 3)")
+        .bind(b1)
+        .execute(&pool)
+        .await
+        .expect("floor");
+    let (fid,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 3, '305教室', 1) RETURNING facility_id",
+    )
+    .bind(b1)
+    .fetch_one(&pool)
+    .await
+    .expect("facility");
+
+    let repo = PgFacilityUsePlanRepo::new(pool.clone());
+    let plan = NewFacilityUsePlan::new(
+        UserId(uid),
+        FacilityId(fid),
+        now + TimeDelta::hours(1),
+        now + TimeDelta::hours(2),
+        "ロールバック検証",
+    )
+    .expect("valid plan");
+
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION kamatta_test_fail_fplan_log() RETURNS trigger AS $$
+         BEGIN RAISE EXCEPTION 'test: facility use plan log insert fails'; END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_fplan_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_fplan_log BEFORE INSERT ON user_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_fplan_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let fail_res = repo.create(&plan, now).await;
+
+    sqlx::query("DROP TRIGGER kamatta_test_fail_fplan_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop trigger");
+    sqlx::query("DROP FUNCTION kamatta_test_fail_fplan_log()")
+        .execute(&pool)
+        .await
+        .expect("drop fn");
+
+    assert!(fail_res.is_err(), "ログ失敗なら施設利用予定登録もエラー: {fail_res:?}");
+    let (plans_cnt, logs_cnt): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM facility_use_plans),
+                (SELECT COUNT(*) FROM user_operation_logs)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("counts");
+    assert_eq!((plans_cnt, logs_cnt), (0, 0), "ログ失敗時は利用予定も残らない");
+
+    // トリガー解除後は利用予定と操作ログ(種別 8)が両方 1 件ずつ残る
+    let created = repo.create(&plan, now).await.expect("create ok");
+    let log_row: (i64, i32, Option<String>) =
+        sqlx::query_as("SELECT user_id, operation, operation_detail FROM user_operation_logs")
+            .fetch_one(&pool)
+            .await
+            .expect("log row");
+    assert_eq!(
+        log_row,
+        (
+            uid,
+            UserOperation::CreateFacilityUsePlan.code(),
+            Some(format!("use_plan_id={},facility_id={}", created.use_plan_id.0, fid)),
+        )
+    );
+}
+
+/// Issue #152 / sd10-12〜14: イベント件数取得は公開範囲・中止開催日当日まで・参加中・主催者の所属絞り込みを実 DB で反映する。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_events_件数取得は公開範囲と中止期限と参加中と主催者所属フィルタを反映する() {
+    use kamatta_backend::domain::department::DepartmentId;
+    use kamatta_backend::domain::event::{EventFilter, EventRepo, EventViewer};
+    use kamatta_backend::domain::user::UserType;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    sqlx::query("TRUNCATE TABLE departments RESTART IDENTITY CASCADE")
+        .execute(&pool)
+        .await
+        .expect("truncate depts");
+
+    // 2026-12-17 15:00 JST = 2026-12-17T06:00:00Z
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 6, 0, 0).single().expect("now");
+    let (d1,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('ITカレッジ', '情報処理科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("d1");
+    let (d2,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('デザインカレッジ', 'デザイン科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("d2");
+
+    let u1 = insert_user_with_profile(&pool, "ev-cnt-u1", now - TimeDelta::days(5)).await;
+    let u2 = insert_user_with_profile(&pool, "ev-cnt-u2", now - TimeDelta::days(5)).await;
+    sqlx::query("UPDATE profiles SET department_id = $2, grade = 2 WHERE user_id = $1")
+        .bind(u1)
+        .bind(d1)
+        .execute(&pool)
+        .await
+        .expect("p1");
+    sqlx::query("UPDATE profiles SET department_id = $2, grade = 3 WHERE user_id = $1")
+        .bind(u2)
+        .bind(d2)
+        .execute(&pool)
+        .await
+        .expect("p2");
+
+    // 1. u1(IT・2年)の全体イベント(開催予定)
+    let (ev_pub,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+                             venue_type, event_place, visibility, has_capacity, event_status, posted_at)
+         VALUES ($1, 'IT全体イベント', 'U1', $2, $3, 3, 'https://example.com', 1, false, 1, $4)
+         RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(now + TimeDelta::hours(2))
+    .bind(now + TimeDelta::hours(4))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_pub");
+
+    // 2. u1 の d1 限定イベント
+    let (ev_d1,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+                             venue_type, event_place, visibility, has_capacity, event_status, posted_at)
+         VALUES ($1, 'IT限定イベント', 'U1', $2, $3, 3, 'https://example.com', 2, false, 1, $4)
+         RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(now + TimeDelta::hours(3))
+    .bind(now + TimeDelta::hours(5))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_d1");
+    sqlx::query("INSERT INTO event_visibility_targets (event_id, department_id) VALUES ($1, $2)")
+        .bind(ev_d1)
+        .bind(d1)
+        .execute(&pool)
+        .await
+        .expect("evt");
+
+    // 3. u2(デザイン・3年)の当日中止イベント(当日 JST 内なので数える)
+    sqlx::query(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+                             venue_type, event_place, visibility, has_capacity, event_status,
+                             cancel_reason, canceled_at, posted_at)
+         VALUES ($1, '当日中止', 'U2', $2, $3, 3, 'https://example.com', 1, false, 2, '雨天', $4, $4)",
+    )
+    .bind(u2)
+    .bind(now + TimeDelta::hours(1))
+    .bind(now + TimeDelta::hours(2))
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ev_cancel_today");
+
+    // 4. u2 の昨日中止イベント(期限切れなので数えない)
+    sqlx::query(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+                             venue_type, event_place, visibility, has_capacity, event_status,
+                             cancel_reason, canceled_at, posted_at)
+         VALUES ($1, '昨日中止', 'U2', $2, $3, 3, 'https://example.com', 1, false, 2, '雨天', $4, $4)",
+    )
+    .bind(u2)
+    .bind(now - TimeDelta::days(1))
+    .bind(now - TimeDelta::hours(22))
+    .bind(now - TimeDelta::days(2))
+    .execute(&pool)
+    .await
+    .expect("ev_cancel_yesterday");
+
+    // 5. u2 が ev_pub に参加
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 1, $3)",
+    )
+    .bind(u2)
+    .bind(ev_pub)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("part");
+
+    let repo = PgEventRepo::new(pool.clone());
+    let viewer_u1 = EventViewer {
+        user_id: UserId(u1),
+        user_type: UserType::Student,
+        department_id: Some(DepartmentId(d1)),
+        display_name: "U1".into(),
+    };
+    let viewer_u2 = EventViewer {
+        user_id: UserId(u2),
+        user_type: UserType::Student,
+        department_id: Some(DepartmentId(d2)),
+        display_name: "U2".into(),
+    };
+
+    // u1 には ev_pub + ev_d1 + 当日中止 の 3 件
+    assert_eq!(
+        repo.count_events(&viewer_u1, &EventFilter::default(), false, now).await.expect("u1"),
+        3
+    );
+    // u2 には ev_pub + 当日中止 の 2 件(ev_d1 は範囲外、昨日中止は期限切れ)
+    assert_eq!(
+        repo.count_events(&viewer_u2, &EventFilter::default(), false, now).await.expect("u2"),
+        2
+    );
+    // u2 の参加中のみ = ev_pub の 1 件
+    assert_eq!(
+        repo.count_events(&viewer_u2, &EventFilter::default(), true, now).await.expect("u2 part"),
+        1
+    );
+    // カレッジ・学科・学年フィルタ
+    let f_it = EventFilter::normalized(Some("ITカレッジ"), None, None).expect("f_it");
+    assert_eq!(repo.count_events(&viewer_u1, &f_it, false, now).await.expect("it"), 2);
+    assert_eq!(repo.count_events(&viewer_u2, &f_it, false, now).await.expect("it u2"), 1);
+    let f_grade3 = EventFilter::normalized(None, None, Some(3)).expect("g3");
+    assert_eq!(repo.count_events(&viewer_u1, &f_grade3, false, now).await.expect("g3"), 1);
+    let f_d2 = EventFilter::normalized(None, Some(d2), None).expect("d2");
+    assert_eq!(repo.count_events(&viewer_u1, &f_d2, false, now).await.expect("d2"), 1);
 }
 
 #[tokio::test]

@@ -4,15 +4,16 @@ use std::sync::Arc;
 
 use crate::domain::admin_event::{
     AdminEventCalendarOutcome, AdminEventDetail, AdminEventId, AdminEventListItem,
-    AdminEventQueryRepo, AdminEventStatusFilter, jst_month_range, jst_year_month,
+    AdminEventStatusFilter, jst_month_range, jst_year_month,
 };
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::event::EventQueryRepo;
 
 /// sd36・sd38 が使う外部依存。
 #[derive(Clone)]
 pub struct AdminEventsDeps {
-    pub events: Arc<dyn AdminEventQueryRepo>,
+    pub events: Arc<dyn EventQueryRepo>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -29,7 +30,7 @@ pub async fn list_events(
         return Err(DomainError::Invalid("検索キーワードは 255 文字以内で入力してください".into()));
     }
     let now = deps.clock.now();
-    deps.events.list_events(keyword, status, now).await
+    deps.events.list_admin_events(keyword, status, now).await
 }
 
 /// sd36-25〜26・sd38-21〜22: イベントの詳細を 1 件取得する。
@@ -38,7 +39,7 @@ pub async fn get_event_detail(
     event_id: AdminEventId,
 ) -> DomainResult<AdminEventDetail> {
     let now = deps.clock.now();
-    deps.events.find_event_detail(event_id, now).await?.ok_or(DomainError::NotFound)
+    deps.events.find_admin_event_detail(event_id, now).await?.ok_or(DomainError::NotFound)
 }
 
 /// sd38-2〜8・11〜17: 指定年月(省略時は現在の JST 年月)の全体カレンダー用イベント一覧を取得する。
@@ -59,7 +60,7 @@ pub async fn list_calendar_events(
         }
     };
     let (range_start, range_end) = jst_month_range(y, m)?;
-    let events = deps.events.list_calendar_events(range_start, range_end, now).await?;
+    let events = deps.events.list_admin_calendar_events(range_start, range_end, now).await?;
     Ok(AdminEventCalendarOutcome { year: y, month: m, events })
 }
 
@@ -96,8 +97,24 @@ mod tests {
     }
 
     #[async_trait]
-    impl AdminEventQueryRepo for FakeEvents {
-        async fn list_events(
+    impl EventQueryRepo for FakeEvents {
+        async fn list_visible_by_floor(
+            &self,
+            _building_id: crate::domain::facility::BuildingId,
+            _floor_number: i32,
+            _viewer_id: UserId,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::facility::FloorEventItem>> {
+            Ok(vec![])
+        }
+        async fn list_visible_outdoor(
+            &self,
+            _viewer_id: UserId,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::facility::FloorEventItem>> {
+            Ok(vec![])
+        }
+        async fn list_admin_events(
             &self,
             keyword: Option<&str>,
             status: AdminEventStatusFilter,
@@ -106,14 +123,14 @@ mod tests {
             *self.last_filter.lock().expect("lock") = Some((keyword.map(String::from), status));
             Ok(self.list.clone())
         }
-        async fn find_event_detail(
+        async fn find_admin_event_detail(
             &self,
             _event_id: AdminEventId,
             _now: DateTime<Utc>,
         ) -> DomainResult<Option<AdminEventDetail>> {
             Ok(self.detail.clone())
         }
-        async fn list_calendar_events(
+        async fn list_admin_calendar_events(
             &self,
             range_start: DateTime<Utc>,
             range_end: DateTime<Utc>,
@@ -121,6 +138,52 @@ mod tests {
         ) -> DomainResult<Vec<AdminEventCalendarItem>> {
             *self.last_range.lock().expect("lock") = Some((range_start, range_end));
             Ok(self.calendar.clone())
+        }
+        async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+            Ok(vec![])
+        }
+        async fn list_calendar_visible_by_ids_in_period(
+            &self,
+            _event_ids: &[i64],
+            _viewer_id: UserId,
+            _period: crate::domain::calendar::CalendarPeriod,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::calendar::CalendarEventItem>> {
+            Ok(vec![])
+        }
+        async fn list_calendar_visible_in_period(
+            &self,
+            _viewer_id: UserId,
+            _period: crate::domain::calendar::CalendarPeriod,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::calendar::CalendarEventItem>> {
+            Ok(vec![])
+        }
+        async fn list_upcoming_user_events(
+            &self,
+            _viewer: &crate::domain::post::PostViewer,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::search::NextScheduleCandidate>> {
+            Ok(vec![])
+        }
+        async fn search_visible_events(
+            &self,
+            _viewer: &crate::domain::post::PostViewer,
+            _keyword: &str,
+            _limit: i64,
+            _offset: i64,
+        ) -> DomainResult<Vec<crate::domain::search::SearchEventItem>> {
+            Ok(vec![])
+        }
+        async fn count_today_visible_events_by_facility(
+            &self,
+            _viewer: &crate::domain::post::PostViewer,
+            _facility_ids: &[crate::domain::facility::FacilityId],
+            _day_start_utc: DateTime<Utc>,
+            _day_end_utc: DateTime<Utc>,
+        ) -> DomainResult<std::collections::HashMap<crate::domain::facility::FacilityId, i64>>
+        {
+            Ok(std::collections::HashMap::new())
         }
     }
 

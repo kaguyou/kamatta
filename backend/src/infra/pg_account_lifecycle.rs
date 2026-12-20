@@ -380,11 +380,12 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
         let uid = user_id.0;
 
-        // sd02-34〜36: アカウント削除で消した投稿・コメントを元に戻す(削除日時一致のみ)
-        let restored_posts = sqlx::query(
+        // sd02-34〜36: アカウント削除で消した投稿・コメントを元に戻す(削除日時一致のみ)。
+        // まず親投稿(reply_to_id IS NULL)を戻し、続けて親投稿が未削除のコメントだけを戻す(#152 台帳 23)
+        let restored_top_posts = sqlx::query(
             "UPDATE posts
                 SET is_deleted = false, deleted_at = NULL
-              WHERE author_id = $1 AND is_deleted = true AND deleted_at = $2",
+              WHERE author_id = $1 AND reply_to_id IS NULL AND is_deleted = true AND deleted_at = $2",
         )
         .bind(uid)
         .bind(deleted_at)
@@ -392,6 +393,25 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?
         .rows_affected();
+
+        let restored_comments = sqlx::query(
+            "UPDATE posts c
+                SET is_deleted = false, deleted_at = NULL
+              WHERE c.author_id = $1
+                AND c.reply_to_id IS NOT NULL
+                AND c.is_deleted = true
+                AND c.deleted_at = $2
+                AND EXISTS (SELECT 1 FROM posts p
+                             WHERE p.post_id = c.reply_to_id AND p.is_deleted = false)",
+        )
+        .bind(uid)
+        .bind(deleted_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?
+        .rows_affected();
+
+        let restored_posts = restored_top_posts + restored_comments;
 
         // sd02-55〜57: 主催していたイベントを元に戻す。
         // 下のいいね・共有・参加などが「相手のイベントが削除中でないか」を見るので、図の順より先に戻す
@@ -493,11 +513,13 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-49〜51: アンケート投票を元に戻す
+        // sd02-49〜51: アンケート投票を元に戻す(削除中の投稿への投票は戻さない)
         sqlx::query(
-            "UPDATE poll_votes
+            "UPDATE poll_votes pv
                 SET is_deleted = false, deleted_at = NULL
-              WHERE user_id = $1 AND is_deleted = true AND deleted_at = $2",
+              WHERE pv.user_id = $1 AND pv.is_deleted = true AND pv.deleted_at = $2
+                AND EXISTS (SELECT 1 FROM posts p
+                             WHERE p.post_id = pv.post_id AND p.is_deleted = false)",
         )
         .bind(uid)
         .bind(deleted_at)
@@ -505,11 +527,18 @@ impl AccountLifecycleRepo for PgAccountLifecycleRepo {
         .await
         .map_err(db_err)?;
 
-        // sd02-52〜54: ダイレクトメッセージを元に戻す
+        // sd02-52〜54: ダイレクトメッセージを元に戻す(相手ユーザーが削除中の部屋の DM は戻さない)
         sqlx::query(
-            "UPDATE direct_messages
+            "UPDATE direct_messages dm
                 SET is_deleted = false, deleted_at = NULL
-              WHERE sender_id = $1 AND is_deleted = true AND deleted_at = $2",
+               FROM direct_message_rooms r
+               JOIN users peer
+                 ON peer.user_id = CASE WHEN r.member1_id = $1 THEN r.member2_id ELSE r.member1_id END
+              WHERE dm.direct_message_room_id = r.direct_message_room_id
+                AND dm.sender_id = $1
+                AND dm.is_deleted = true
+                AND dm.deleted_at = $2
+                AND peer.is_deleted = false",
         )
         .bind(uid)
         .bind(deleted_at)

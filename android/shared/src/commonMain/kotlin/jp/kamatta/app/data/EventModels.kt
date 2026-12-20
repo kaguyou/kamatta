@@ -78,6 +78,11 @@ data class EventListResponse(
 )
 
 @Serializable
+data class EventCountResponse(
+    val count: Long,
+)
+
+@Serializable
 data class EventAnnouncementDto(
     @SerialName("announcement_id") val announcementId: Long,
     @SerialName("event_id") val eventId: Long,

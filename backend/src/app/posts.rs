@@ -2,7 +2,6 @@
 //! domain の trait だけに依存し、SQL や HTTP の詳細は持たない(ARCHITECTURE.md §2)。
 use std::sync::Arc;
 
-use crate::domain::admin_operation_log::{AdminOperation, AdminOperationLogRepo};
 use crate::domain::auto_login_token::{Principal, TokenGenerator};
 use crate::domain::clock::Clock;
 use crate::domain::department::{DepartmentId, DepartmentOptions, DepartmentRepo};
@@ -27,6 +26,7 @@ use crate::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
 /// sd03・04・05・10・39・41 の依存(entry で組み立て、`AppState` から `FromRef` で渡す)。
 #[derive(Clone)]
 pub struct PostsDeps {
+    /// 投稿DM。投稿作成(sd04)・削除(sd41)は操作ログの記録と 1 つのトランザクションで行う(ADR-0086 の形 1)
     pub posts: Arc<dyn PostRepo>,
     pub departments: Arc<dyn DepartmentRepo>,
     pub follows: Arc<dyn FollowQueryRepo>,
@@ -35,7 +35,6 @@ pub struct PostsDeps {
     pub media_storage: Arc<dyn MediaStorage>,
     pub token_generator: Arc<dyn TokenGenerator>,
     pub user_operation_logs: Arc<dyn UserOperationLogRepo>,
-    pub admin_operation_logs: Arc<dyn AdminOperationLogRepo>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -228,7 +227,7 @@ pub async fn create_post(
     };
     let now = deps.clock.now();
 
-    // sd04-25〜40: 下書きの公開 または 新規投稿の登録
+    // sd04-25〜40・47〜49: 下書きの公開 または 新規投稿の登録と、投稿作成の操作ログ(種別 9)を 1 Tx で行う(ADR-0086 の形 1)
     let post_id = match cmd.draft_id {
         Some(draft_id) => deps
             .posts
@@ -256,12 +255,6 @@ pub async fn create_post(
             )
             .await?;
     }
-
-    // sd04-47〜49: 投稿の作成をユーザー操作ログに記録する
-    let log_detail = format!("post_id={}", post_id.0);
-    deps.user_operation_logs
-        .record(user_id, UserOperation::CreatePost, Some(&log_detail), now)
-        .await?;
 
     let stored = deps
         .posts
@@ -483,25 +476,10 @@ pub async fn delete_post(
     }
 
     let now = deps.clock.now();
-    // sd41-8〜19: コメント・いいね・共有・投稿を論理削除する
-    let deleted = deps.posts.soft_delete_post(post_id, now).await?;
+    // sd41-8〜25: コメント・いいね・共有・投稿の論理削除と操作ログ(利用者=種別 14 / 管理者=種別 10)を 1 Tx で行う(ADR-0086 の形 1)
+    let deleted = deps.posts.soft_delete_post(post_id, caller, now).await?;
     if !deleted {
         return Err(DomainError::NotFound);
-    }
-
-    // sd41-20〜25: 操作ログを記録する
-    match caller {
-        Principal::User(uid) => {
-            let detail = format!("post_id={}", post_id.0);
-            deps.user_operation_logs
-                .record(uid, UserOperation::DeletePost, Some(&detail), now)
-                .await?;
-        }
-        Principal::Admin(admin_id) => {
-            deps.admin_operation_logs
-                .record(admin_id, AdminOperation::DeletePost, post_id.0, None, now)
-                .await?;
-        }
     }
 
     Ok(DeletePostOutcome { post_id, status: "deleted" })
@@ -595,13 +573,13 @@ mod tests {
     use chrono::{DateTime, TimeZone, Utc};
 
     use super::*;
-    use crate::domain::admin_operation_log::AdminOperationLogEntry;
+    use crate::domain::admin_operation_log::AdminOperation;
     use crate::domain::auto_login_token::{AdminId, RawToken};
     use crate::domain::department::Department;
     use crate::domain::media::{MAX_PHOTO_BYTES, StoredObjectInfo, UPLOAD_URL_TTL_SECS};
     use crate::domain::post::{
         PollOptionItem, PostAuthor, PostDeleteTarget, PostPoll, PostViewer, StoredPostMedia,
-        VisiblePostMeta,
+        VisiblePostMeta, post_log_detail,
     };
     use crate::domain::user::UserType;
     use crate::domain::user_operation_log::UserOperationLogEntry;
@@ -772,27 +750,6 @@ mod tests {
     }
 
     struct FakeAdminLogs(Mutex<Vec<(AdminId, AdminOperation, i64)>>);
-    #[async_trait]
-    impl AdminOperationLogRepo for FakeAdminLogs {
-        async fn record(
-            &self,
-            admin_id: AdminId,
-            operation: AdminOperation,
-            target_id: i64,
-            _detail: Option<&str>,
-            _logged_at: DateTime<Utc>,
-        ) -> DomainResult<()> {
-            self.0.lock().expect("lock").push((admin_id, operation, target_id));
-            Ok(())
-        }
-        async fn list_recent(
-            &self,
-            _limit: i64,
-            _offset: i64,
-        ) -> DomainResult<Vec<AdminOperationLogEntry>> {
-            Ok(Vec::new())
-        }
-    }
 
     #[derive(Clone)]
     struct MemPost {
@@ -821,10 +778,16 @@ mod tests {
         shares: Mutex<HashSet<(UserId, PostId)>>,
         votes: Mutex<HashMap<(UserId, PostId), i32>>,
         next_id: Mutex<i64>,
+        ulogs: Arc<FakeUserLogs>,
+        alogs: Arc<FakeAdminLogs>,
     }
 
     impl FakePostRepo {
-        fn new(viewers: Vec<PostViewer>) -> Self {
+        fn new(
+            viewers: Vec<PostViewer>,
+            ulogs: Arc<FakeUserLogs>,
+            alogs: Arc<FakeAdminLogs>,
+        ) -> Self {
             Self {
                 viewers: viewers.into_iter().map(|v| (v.user_id, v)).collect(),
                 author_icons: Mutex::new(HashMap::new()),
@@ -833,6 +796,8 @@ mod tests {
                 shares: Mutex::new(HashSet::new()),
                 votes: Mutex::new(HashMap::new()),
                 next_id: Mutex::new(1),
+                ulogs,
+                alogs,
             }
         }
 
@@ -1099,6 +1064,12 @@ mod tests {
                 media,
                 poll_options: input.poll_options.clone(),
             });
+            // 本物と同じく、同じ書き込みで操作ログ 9 を残す
+            self.ulogs.0.lock().expect("lock").push((
+                author_id,
+                UserOperation::CreatePost,
+                Some(post_log_detail(id)),
+            ));
             Ok(id)
         }
         async fn publish_draft_post(
@@ -1122,6 +1093,12 @@ mod tests {
             p.posted_at = now;
             p.updated_at = None;
             p.poll_options = input.poll_options.clone();
+            // 本物と同じく、同じ書き込みで操作ログ 9 を残す
+            self.ulogs.0.lock().expect("lock").push((
+                author_id,
+                UserOperation::CreatePost,
+                Some(post_log_detail(draft_id)),
+            ));
             Ok(Some(draft_id))
         }
         async fn find_visible_post(
@@ -1304,6 +1281,7 @@ mod tests {
         async fn soft_delete_post(
             &self,
             post_id: PostId,
+            caller: Principal,
             _deleted_at: DateTime<Utc>,
         ) -> DomainResult<bool> {
             let mut posts = self.posts.lock().expect("lock");
@@ -1313,6 +1291,25 @@ mod tests {
                     p.is_deleted = true;
                     if p.post_id == post_id {
                         found = true;
+                    }
+                }
+            }
+            if found {
+                // 本物と同じく、削除できたときだけ同じ書き込みで操作ログを残す
+                match caller {
+                    Principal::User(uid) => {
+                        self.ulogs.0.lock().expect("lock").push((
+                            uid,
+                            UserOperation::DeletePost,
+                            Some(post_log_detail(post_id)),
+                        ));
+                    }
+                    Principal::Admin(admin_id) => {
+                        self.alogs.0.lock().expect("lock").push((
+                            admin_id,
+                            AdminOperation::DeletePost,
+                            post_id.0,
+                        ));
                     }
                 }
             }
@@ -1359,7 +1356,7 @@ mod tests {
         let alogs = Arc::new(FakeAdminLogs(Mutex::new(Vec::new())));
 
         let deps = PostsDeps {
-            posts: Arc::new(FakePostRepo::new(viewers)),
+            posts: Arc::new(FakePostRepo::new(viewers, ulogs.clone(), alogs.clone())),
             departments: Arc::new(FakeDepartmentRepo(vec![dept1, dept2])),
             follows: Arc::new(FakeFollowRepo(follows)),
             direct_messages: Arc::new(FakeDmRepo(unread)),
@@ -1367,7 +1364,6 @@ mod tests {
             media_storage: Arc::new(FakeMediaStorage::default()),
             token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
             user_operation_logs: ulogs.clone(),
-            admin_operation_logs: alogs.clone(),
             clock: Arc::new(FixedClock(now())),
         };
         (deps, notif, ulogs, alogs)
@@ -1741,19 +1737,23 @@ mod tests {
 
     #[tokio::test]
     async fn sd03_sd05_投稿者とコメント投稿者のアイコンも添付と1回の一括署名で変換する() {
-        let (mut deps, _, _, _) = setup();
-        let posts_repo = Arc::new(FakePostRepo::new(vec![
-            PostViewer {
-                user_id: UserId(1),
-                user_type: UserType::Student,
-                department_id: Some(DepartmentId(1)),
-            },
-            PostViewer {
-                user_id: UserId(2),
-                user_type: UserType::Student,
-                department_id: Some(DepartmentId(1)),
-            },
-        ]));
+        let (mut deps, _, ulogs, alogs) = setup();
+        let posts_repo = Arc::new(FakePostRepo::new(
+            vec![
+                PostViewer {
+                    user_id: UserId(1),
+                    user_type: UserType::Student,
+                    department_id: Some(DepartmentId(1)),
+                },
+                PostViewer {
+                    user_id: UserId(2),
+                    user_type: UserType::Student,
+                    department_id: Some(DepartmentId(1)),
+                },
+            ],
+            ulogs,
+            alogs,
+        ));
         {
             let mut icons = posts_repo.author_icons.lock().expect("lock");
             icons.insert(UserId(1), "profiles/1/icon.png".into());
@@ -1800,19 +1800,23 @@ mod tests {
 
     #[tokio::test]
     async fn sd03_sd05_一括署名自体が失敗しても一覧と詳細を500にせず画像なしで返す() {
-        let (mut deps, _, _, _) = setup();
-        let posts_repo = Arc::new(FakePostRepo::new(vec![
-            PostViewer {
-                user_id: UserId(1),
-                user_type: UserType::Student,
-                department_id: Some(DepartmentId(1)),
-            },
-            PostViewer {
-                user_id: UserId(2),
-                user_type: UserType::Student,
-                department_id: Some(DepartmentId(1)),
-            },
-        ]));
+        let (mut deps, _, ulogs, alogs) = setup();
+        let posts_repo = Arc::new(FakePostRepo::new(
+            vec![
+                PostViewer {
+                    user_id: UserId(1),
+                    user_type: UserType::Student,
+                    department_id: Some(DepartmentId(1)),
+                },
+                PostViewer {
+                    user_id: UserId(2),
+                    user_type: UserType::Student,
+                    department_id: Some(DepartmentId(1)),
+                },
+            ],
+            ulogs,
+            alogs,
+        ));
         {
             let mut icons = posts_repo.author_icons.lock().expect("lock");
             icons.insert(UserId(1), "profiles/1/icon.png".into());
@@ -1851,19 +1855,23 @@ mod tests {
 
     #[tokio::test]
     async fn sd03_sd05_profiles配下以外の投稿者アイコン値はそのまま返さずnoneにする() {
-        let (mut deps, _, _, _) = setup();
-        let posts_repo = Arc::new(FakePostRepo::new(vec![
-            PostViewer {
-                user_id: UserId(1),
-                user_type: UserType::Student,
-                department_id: Some(DepartmentId(1)),
-            },
-            PostViewer {
-                user_id: UserId(2),
-                user_type: UserType::Student,
-                department_id: Some(DepartmentId(1)),
-            },
-        ]));
+        let (mut deps, _, ulogs, alogs) = setup();
+        let posts_repo = Arc::new(FakePostRepo::new(
+            vec![
+                PostViewer {
+                    user_id: UserId(1),
+                    user_type: UserType::Student,
+                    department_id: Some(DepartmentId(1)),
+                },
+                PostViewer {
+                    user_id: UserId(2),
+                    user_type: UserType::Student,
+                    department_id: Some(DepartmentId(1)),
+                },
+            ],
+            ulogs,
+            alogs,
+        ));
         {
             let mut icons = posts_repo.author_icons.lock().expect("lock");
             icons.insert(UserId(1), "https://example.com/external.png".into());

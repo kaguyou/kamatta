@@ -20,7 +20,7 @@ use kamatta_backend::domain::admin_browsing::{
 };
 use kamatta_backend::domain::admin_event::{
     AdminEventCalendarItem, AdminEventDetail, AdminEventDisplayStatus, AdminEventId,
-    AdminEventListItem, AdminEventQueryRepo, AdminEventStatusFilter,
+    AdminEventListItem, AdminEventStatusFilter,
 };
 use kamatta_backend::domain::admin_operation_log::{
     AdminOperation, AdminOperationLogEntry, AdminOperationLogRepo,
@@ -33,6 +33,7 @@ use kamatta_backend::domain::auto_login_token::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{Department, DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::event::EventQueryRepo;
 use kamatta_backend::domain::google_account::{
     GoogleAccount, GoogleAccountId, GoogleAccountRepo, UserStatus,
 };
@@ -404,6 +405,7 @@ impl PostRepo for MemRepos {
     async fn soft_delete_post(
         &self,
         post_id: PostId,
+        caller: Principal,
         _deleted_at: DateTime<Utc>,
     ) -> DomainResult<bool> {
         let mut s = self.0.lock().expect("lock");
@@ -411,6 +413,9 @@ impl PostRepo for MemRepos {
             && !*deleted
         {
             *deleted = true;
+            if let Principal::Admin(admin_id) = caller {
+                s.admin_logs.push((admin_id, AdminOperation::DeletePost, post_id.0, None));
+            }
             return Ok(true);
         }
         Ok(false)
@@ -748,8 +753,24 @@ impl AdminBrowsingRepo for MemRepos {
 }
 
 #[async_trait]
-impl AdminEventQueryRepo for MemRepos {
-    async fn list_events(
+impl EventQueryRepo for MemRepos {
+    async fn list_visible_by_floor(
+        &self,
+        _building_id: kamatta_backend::domain::facility::BuildingId,
+        _floor_number: i32,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::facility::FloorEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_visible_outdoor(
+        &self,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::facility::FloorEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_admin_events(
         &self,
         _keyword: Option<&str>,
         _status: AdminEventStatusFilter,
@@ -775,7 +796,7 @@ impl AdminEventQueryRepo for MemRepos {
             pending_report_count: 1,
         }])
     }
-    async fn find_event_detail(
+    async fn find_admin_event_detail(
         &self,
         event_id: AdminEventId,
         _now: DateTime<Utc>,
@@ -811,7 +832,7 @@ impl AdminEventQueryRepo for MemRepos {
             pending_report_count: 1,
         }))
     }
-    async fn list_calendar_events(
+    async fn list_admin_calendar_events(
         &self,
         _range_start: DateTime<Utc>,
         _range_end: DateTime<Utc>,
@@ -835,6 +856,51 @@ impl AdminEventQueryRepo for MemRepos {
             report_count: 1,
             pending_report_count: 1,
         }])
+    }
+    async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+        Ok(vec![])
+    }
+    async fn list_calendar_visible_by_ids_in_period(
+        &self,
+        _event_ids: &[i64],
+        _viewer_id: UserId,
+        _period: kamatta_backend::domain::calendar::CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::calendar::CalendarEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_calendar_visible_in_period(
+        &self,
+        _viewer_id: UserId,
+        _period: kamatta_backend::domain::calendar::CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::calendar::CalendarEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_upcoming_user_events(
+        &self,
+        _viewer: &PostViewer,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::search::NextScheduleCandidate>> {
+        Ok(vec![])
+    }
+    async fn search_visible_events(
+        &self,
+        _viewer: &PostViewer,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<kamatta_backend::domain::search::SearchEventItem>> {
+        Ok(vec![])
+    }
+    async fn count_today_visible_events_by_facility(
+        &self,
+        _viewer: &PostViewer,
+        _facility_ids: &[kamatta_backend::domain::facility::FacilityId],
+        _day_start_utc: DateTime<Utc>,
+        _day_end_utc: DateTime<Utc>,
+    ) -> DomainResult<HashMap<kamatta_backend::domain::facility::FacilityId, i64>> {
+        Ok(HashMap::new())
     }
 }
 
@@ -883,7 +949,6 @@ fn setup() -> (Router, Arc<Mutex<MemStore>>, String, String) {
         media_storage: repos.clone(),
         token_generator: Arc::new(UnusedTokenGen),
         user_operation_logs: repos.clone(),
-        admin_operation_logs: repos.clone(),
         clock: clock.clone(),
     };
     let admin_reports = AdminReportsDeps {
