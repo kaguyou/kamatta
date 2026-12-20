@@ -228,6 +228,13 @@ pub trait UserScheduleRepo: Send + Sync {
         period: CalendarPeriod,
     ) -> DomainResult<Vec<UserScheduleItem>>;
 
+    /// product-specs/検索.md(sd15): 本人のユーザー予定(全カテゴリ、削除済み除く)から当日以降の候補を取得する。
+    async fn list_upcoming(
+        &self,
+        user_id: UserId,
+        jst_today_start_utc: DateTime<Utc>,
+    ) -> DomainResult<Vec<UserScheduleItem>>;
+
     /// sd12-3〜5: 本人のユーザー予定(未削除)を 1 件取得する。
     async fn find_owned(
         &self,
@@ -270,32 +277,6 @@ pub trait UserScheduleRepo: Send + Sync {
 /// 予定のユーザー操作ログ(種別 35〜37)の `operation_detail`(`docs/design-docs/user-operation-types.md`)。
 pub fn schedule_log_detail(schedule_id: ScheduleId) -> String {
     format!("schedule_id={}", schedule_id.0)
-}
-
-/// sd11 が参照するイベント・イベント参加の読み取り専用 DM(`events`・`event_participations`)。
-/// `dm.puml` の D20(イベントDM)・D21(イベント参加DM)の読み取り口に当たる。
-/// イベントのスライスで `EventRepo` が実装されたらそちらに統合する(#152)。
-#[async_trait]
-pub trait CalendarEventRepo: Send + Sync {
-    /// sd11-6〜8: 閲覧者が参加しているイベントID一覧(`participation_status = 1` かつ未削除)を取得する。
-    async fn list_participating_event_ids(&self, user_id: UserId) -> DomainResult<Vec<i64>>;
-
-    /// sd11-9〜11: 指定イベントID一覧のうち、期間内・公開範囲内・未削除で、中止は開催日(JST)当日までのイベントを取得する。
-    async fn list_visible_by_ids_in_period(
-        &self,
-        event_ids: &[i64],
-        viewer_id: UserId,
-        period: CalendarPeriod,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<CalendarEventItem>>;
-
-    /// sd11-15〜17・27〜29: 期間内・公開範囲内・未削除で、中止は開催日(JST)当日までの全イベントを取得する。
-    async fn list_visible_in_period(
-        &self,
-        viewer_id: UserId,
-        period: CalendarPeriod,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<CalendarEventItem>>;
 }
 
 #[cfg(test)]

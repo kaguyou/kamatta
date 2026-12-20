@@ -36,7 +36,7 @@ macro_rules! visible_to_viewer_sql {
 }
 
 pub struct PgEventRepo {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 impl PgEventRepo {

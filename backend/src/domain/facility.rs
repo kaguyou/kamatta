@@ -434,26 +434,6 @@ pub trait FacilityUsePlanRepo: Send + Sync {
     ) -> DomainResult<bool>;
 }
 
-/// sd13 が参照するイベントDM の読み取り口(`events` 表)。
-#[async_trait]
-pub trait FacilityEventRepo: Send + Sync {
-    /// sd13-30〜32: その階のイベントを取得する(公開範囲内、学内のみ、中止は開催日当日まで)。
-    async fn list_visible_by_floor(
-        &self,
-        building_id: BuildingId,
-        floor_number: i32,
-        viewer_id: UserId,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<FloorEventItem>>;
-
-    /// C13(sd13・施設.md): 屋外のイベントを取得する(公開範囲内、学内のみ、中止は開催日当日まで)。
-    async fn list_visible_outdoor(
-        &self,
-        viewer_id: UserId,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<FloorEventItem>>;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

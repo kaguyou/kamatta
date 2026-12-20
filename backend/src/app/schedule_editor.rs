@@ -123,6 +123,14 @@ mod tests {
             Ok(vec![])
         }
 
+        async fn list_upcoming(
+            &self,
+            _user_id: UserId,
+            _jst_today_start_utc: DateTime<Utc>,
+        ) -> DomainResult<Vec<UserScheduleItem>> {
+            Ok(vec![])
+        }
+
         async fn find_owned(
             &self,
             user_id: UserId,

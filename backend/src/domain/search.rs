@@ -414,44 +414,6 @@ pub trait SearchUserQueryRepo: Send + Sync {
     ) -> DomainResult<Vec<SearchUserItem>>;
 }
 
-/// sd15 のイベント・ユーザー予定の読み取り専用 DM。
-/// 並行作業中の S4(イベント)・S5(カレンダー)と trait 定義を奪い合わないために分離しており、
-/// S4 の `EventRepo`・S5 の予定リポジトリが揃った段階で統合する(#152)。
-#[async_trait]
-pub trait SearchEventQueryRepo: Send + Sync {
-    /// product-specs/検索.md: 自分のユーザー予定(全カテゴリ、削除済み除く)から当日以降の候補を取得する。
-    async fn list_upcoming_user_schedules(
-        &self,
-        user_id: UserId,
-        jst_today_start_utc: DateTime<Utc>,
-    ) -> DomainResult<Vec<NextScheduleCandidate>>;
-
-    /// product-specs/検索.md: 参加・主催する今後のイベント(中止・削除・範囲外を除く)を取得する。
-    async fn list_upcoming_user_events(
-        &self,
-        viewer: &PostViewer,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<NextScheduleCandidate>>;
-
-    /// sd15: 閲覧者の公開範囲内かつ削除済み・退会済み主催者を除くイベントをキーワードで検索する。
-    async fn search_visible_events(
-        &self,
-        viewer: &PostViewer,
-        keyword: &str,
-        limit: i64,
-        offset: i64,
-    ) -> DomainResult<Vec<SearchEventItem>>;
-
-    /// sd15-30: 検索に一致した施設の当日(JST)の開催予定イベント件数を数える(公開範囲内・中止/削除除く)。
-    async fn count_today_visible_events_by_facility(
-        &self,
-        viewer: &PostViewer,
-        facility_ids: &[FacilityId],
-        day_start_utc: DateTime<Utc>,
-        day_end_utc: DateTime<Utc>,
-    ) -> DomainResult<HashMap<FacilityId, i64>>;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

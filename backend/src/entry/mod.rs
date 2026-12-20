@@ -257,16 +257,12 @@ pub fn build_app_state_with_storage(
     let congestion = Arc::new(infra::pg_facilities::PgCongestionStatusRepo::new(pool.clone()));
     let facility_use_plans =
         Arc::new(infra::pg_facilities::PgFacilityUsePlanRepo::new(pool.clone()));
-    let facility_events = Arc::new(infra::pg_facilities::PgFacilityEventRepo::new(pool.clone()));
     let pg_search = Arc::new(infra::pg_search::PgSearchRepo::new(pool.clone()));
     let pg_dm = Arc::new(infra::pg_dm::PgDmRepo::new(pool.clone()));
     let pg_reports = Arc::new(infra::pg_reports::PgReportRepo::new(pool.clone()));
     let pg_admin_browsing =
         Arc::new(infra::pg_admin_browsing::PgAdminBrowsingRepo::new(pool.clone()));
-    let pg_admin_events =
-        Arc::new(infra::pg_admin_events::PgAdminEventQueryRepo::new(pool.clone()));
-    let user_schedules = Arc::new(infra::pg_calendar::PgUserScheduleRepo::new(pool.clone()));
-    let calendar_events = Arc::new(infra::pg_calendar::PgCalendarEventRepo::new(pool));
+    let user_schedules = Arc::new(infra::pg_calendar::PgUserScheduleRepo::new(pool));
     let token_generator = Arc::new(infra::crypto::CsprngTokenGenerator);
     let token_hasher = Arc::new(infra::crypto::Sha256TokenHasher);
 
@@ -370,7 +366,7 @@ pub fn build_app_state_with_storage(
         facilities: facilities.clone(),
         congestion: congestion.clone(),
         use_plans: facility_use_plans.clone(),
-        events: facility_events,
+        events: pg_events.clone(),
         user_operation_logs: user_operation_logs.clone(),
         clock: clock.clone(),
     };
@@ -391,7 +387,7 @@ pub fn build_app_state_with_storage(
         events: pg_events.clone(),
         facilities,
         departments,
-        notifications: pg_events,
+        notifications: pg_events.clone(),
         media_storage: media_storage.clone(),
         token_generator: token_generator.clone(),
         user_operation_logs,
@@ -403,8 +399,9 @@ pub fn build_app_state_with_storage(
         search_histories: pg_search.clone(),
         posts: pg_search.clone(),
         facilities: pg_search.clone(),
-        users: pg_search.clone(),
-        events: pg_search,
+        users: pg_search,
+        schedules: user_schedules.clone(),
+        events: pg_events.clone(),
         media_storage: media_storage.clone(),
         clock: clock.clone(),
     };
@@ -421,12 +418,9 @@ pub fn build_app_state_with_storage(
         clock: clock.clone(),
     };
     let admin_browsing = AdminBrowsingDeps { browsing: pg_admin_browsing, media_storage };
-    let admin_events = AdminEventsDeps { events: pg_admin_events, clock: clock.clone() };
-    let calendar = CalendarDeps {
-        schedules: user_schedules.clone(),
-        events: calendar_events,
-        clock: clock.clone(),
-    };
+    let admin_events = AdminEventsDeps { events: pg_events.clone(), clock: clock.clone() };
+    let calendar =
+        CalendarDeps { schedules: user_schedules.clone(), events: pg_events, clock: clock.clone() };
     let schedule_editor = ScheduleEditorDeps { schedules: user_schedules, clock };
 
     AppState {

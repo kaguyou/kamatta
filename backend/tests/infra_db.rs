@@ -16,13 +16,14 @@ use kamatta_backend::domain::auto_login_token::{
     AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, TokenHasher,
 };
 use kamatta_backend::domain::calendar::{
-    CalendarEventRepo, CalendarPeriod, ScheduleId, UserScheduleRepo, ValidatedScheduleInput,
+    CalendarPeriod, ScheduleId, UserScheduleRepo, ValidatedScheduleInput,
 };
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::DomainResult;
+use kamatta_backend::domain::event::EventQueryRepo;
 use kamatta_backend::domain::facility::{
-    BuildingId, CongestionLevel, CongestionStatusRepo, FacilityEventRepo, FacilityId, FacilityRepo,
-    FacilityUsePlanId, FacilityUsePlanRepo, NewFacilityUsePlan,
+    BuildingId, CongestionLevel, CongestionStatusRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
+    FacilityUsePlanRepo, NewFacilityUsePlan,
 };
 use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountRepo, UserStatus};
 use kamatta_backend::domain::user::{UserAccountState, UserId, UserRepo};
@@ -31,9 +32,10 @@ use kamatta_backend::entry::{app_router, build_app_state, build_auth_deps, route
 use kamatta_backend::infra::crypto::Sha256TokenHasher;
 use kamatta_backend::infra::db;
 use kamatta_backend::infra::pg_auto_login_tokens::PgAutoLoginTokenRepo;
-use kamatta_backend::infra::pg_calendar::{PgCalendarEventRepo, PgUserScheduleRepo};
+use kamatta_backend::infra::pg_calendar::PgUserScheduleRepo;
+use kamatta_backend::infra::pg_events::PgEventRepo;
 use kamatta_backend::infra::pg_facilities::{
-    PgCongestionStatusRepo, PgFacilityEventRepo, PgFacilityRepo, PgFacilityUsePlanRepo,
+    PgCongestionStatusRepo, PgFacilityRepo, PgFacilityUsePlanRepo,
 };
 use kamatta_backend::infra::pg_google_accounts::PgGoogleAccountRepo;
 use kamatta_backend::infra::pg_user_operation_logs::PgUserOperationLogRepo;
@@ -2410,7 +2412,7 @@ async fn pg_facilities_系リポジトリが混雑度15分集計と選び直し�
     .await
     .expect("ev outdoor");
 
-    let ev_repo = PgFacilityEventRepo::new(pool.clone());
+    let ev_repo = PgEventRepo::new(pool.clone());
     let u1_events =
         ev_repo.list_visible_by_floor(BuildingId(b1), 3, UserId(u1), now).await.expect("u1 events");
     assert_eq!(u1_events.len(), 3); // 全体 + IT科限定 + 当日中止 (昨日中止は除外)
@@ -4469,7 +4471,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .await
     .expect("participations");
 
-    let repo = PgCalendarEventRepo::new(pool.clone());
+    let repo = PgEventRepo::new(pool.clone());
     let period = CalendarPeriod::new(
         Utc.with_ymd_and_hms(2026, 11, 30, 15, 0, 0).single().expect("t"),
         Utc.with_ymd_and_hms(2026, 12, 31, 15, 0, 0).single().expect("t"),
@@ -4477,8 +4479,10 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     .expect("period");
 
     // 学生A(dept_a): 全体カレンダーで ev_public, ev_dept_a, ev_canceled_today の 3 件が見える(削除済みは除外)
-    let all_a =
-        repo.list_visible_in_period(UserId(u_a), period, jst_today_end).await.expect("all_a");
+    let all_a = repo
+        .list_calendar_visible_in_period(UserId(u_a), period, jst_today_end)
+        .await
+        .expect("all_a");
     let all_a_ids: Vec<i64> = all_a.iter().map(|e| e.event_id).collect();
     assert_eq!(all_a_ids, vec![ev_public, ev_dept_a, ev_canceled_today]);
     assert_eq!(all_a[0].place, "3号館 3F 305");
@@ -4488,14 +4492,18 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     assert_eq!(all_a[2].event_status, 2);
 
     // 翌日(JST 12/18 00:00)になると中止イベントは非表示になる
-    let all_a_next =
-        repo.list_visible_in_period(UserId(u_a), period, jst_next_day).await.expect("next");
+    let all_a_next = repo
+        .list_calendar_visible_in_period(UserId(u_a), period, jst_next_day)
+        .await
+        .expect("next");
     let all_a_next_ids: Vec<i64> = all_a_next.iter().map(|e| e.event_id).collect();
     assert_eq!(all_a_next_ids, vec![ev_public, ev_dept_a]);
 
     // 学生B(dept_b): 範囲外の ev_dept_a は全体カレンダーにも個人カレンダーにも決して出ない
-    let all_b =
-        repo.list_visible_in_period(UserId(u_b), period, jst_today_end).await.expect("all_b");
+    let all_b = repo
+        .list_calendar_visible_in_period(UserId(u_b), period, jst_today_end)
+        .await
+        .expect("all_b");
     let all_b_ids: Vec<i64> = all_b.iter().map(|e| e.event_id).collect();
     assert_eq!(all_b_ids, vec![ev_public, ev_canceled_today]);
     assert!(!all_b_ids.contains(&ev_dept_a));
@@ -4503,17 +4511,21 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     let b_part_ids = repo.list_participating_event_ids(UserId(u_b)).await.expect("b_part");
     assert_eq!(b_part_ids, vec![ev_dept_a]);
     let b_personal = repo
-        .list_visible_by_ids_in_period(&b_part_ids, UserId(u_b), period, jst_today_end)
+        .list_calendar_visible_by_ids_in_period(&b_part_ids, UserId(u_b), period, jst_today_end)
         .await
         .expect("b_personal");
     assert!(b_personal.is_empty(), "公開範囲外のイベントは参加行があっても個人カレンダーに出ない");
 
     // 教職員(user_type=2)と主催者本人(dept_b)は dept_a 限定イベントも見られる
-    let all_staff =
-        repo.list_visible_in_period(UserId(u_staff), period, jst_today_end).await.expect("staff");
+    let all_staff = repo
+        .list_calendar_visible_in_period(UserId(u_staff), period, jst_today_end)
+        .await
+        .expect("staff");
     assert!(all_staff.iter().any(|e| e.event_id == ev_dept_a));
-    let all_org =
-        repo.list_visible_in_period(UserId(u_org), period, jst_today_end).await.expect("org");
+    let all_org = repo
+        .list_calendar_visible_in_period(UserId(u_org), period, jst_today_end)
+        .await
+        .expect("org");
     assert!(all_org.iter().any(|e| e.event_id == ev_dept_a));
 
     // 学生A の個人カレンダー参加イベント: 開催日(JST 12/17)の終わりまでは、参加中の中止イベントも
@@ -4521,7 +4533,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
     let a_part_ids = repo.list_participating_event_ids(UserId(u_a)).await.expect("a_part");
     assert!(a_part_ids.contains(&ev_canceled_today));
     let a_personal = repo
-        .list_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_today_end)
+        .list_calendar_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_today_end)
         .await
         .expect("a_personal");
     let a_personal_ids: Vec<i64> = a_personal.iter().map(|e| e.event_id).collect();
@@ -4532,7 +4544,7 @@ async fn pg_calendar_events_は公開範囲外と削除済みと期限切れ中�
 
     // 翌日(JST 12/18 00:00)になると、参加中でも中止イベントは個人カレンダーから消える
     let a_personal_next = repo
-        .list_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_next_day)
+        .list_calendar_visible_by_ids_in_period(&a_part_ids, UserId(u_a), period, jst_next_day)
         .await
         .expect("a_personal_next");
     let a_personal_next_ids: Vec<i64> = a_personal_next.iter().map(|e| e.event_id).collect();
@@ -7266,21 +7278,15 @@ async fn pg_イベント検索でカバー画像の保存先パスが取得で�
     .await
     .expect("event");
 
-    let search_repo = kamatta_backend::infra::pg_search::PgSearchRepo::new(pool.clone());
+    let event_repo = PgEventRepo::new(pool.clone());
     let viewer = kamatta_backend::domain::post::PostViewer {
         user_id: UserId(uid),
         user_type: kamatta_backend::domain::user::UserType::Student,
         department_id: None,
     };
-    let found = kamatta_backend::domain::search::SearchEventQueryRepo::search_visible_events(
-        &search_repo,
-        &viewer,
-        "カバー付き",
-        10,
-        0,
-    )
-    .await
-    .expect("search_visible_events");
+    let found = EventQueryRepo::search_visible_events(&event_repo, &viewer, "カバー付き", 10, 0)
+        .await
+        .expect("search_visible_events");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].cover_image_url.as_deref(), Some("events/1/cover.png"));
 }
