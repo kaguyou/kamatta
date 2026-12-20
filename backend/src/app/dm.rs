@@ -10,9 +10,9 @@ use crate::domain::auto_login_token::TokenGenerator;
 use crate::domain::clock::Clock;
 use crate::domain::dm::{
     DEFAULT_DM_MESSAGES_LIMIT, DirectMessageId, DirectMessageRepo, DirectMessageRoomId,
-    DirectMessageRoomRepo, DmMediaItem, DmMessageItem, DmMessagesOutcome, DmRoomListOutcome,
-    MAX_DM_MESSAGES_LIMIT, NewDmMedia, OpenDmRoomOutcome, RoomMembers, StoredDmMessage,
-    validate_dm_body,
+    DirectMessageRoomRepo, DmMediaItem, DmMessageCursor, DmMessageItem, DmMessagesOutcome,
+    DmRoomListOutcome, MAX_DM_MESSAGES_LIMIT, NewDmMedia, OpenDmRoomOutcome, RoomMembers,
+    StoredDmMessage, validate_dm_body,
 };
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::{
@@ -79,21 +79,30 @@ pub async fn open_room(
     Ok(OpenDmRoomOutcome { room_id: access.room_id, partner: access.partner, created })
 }
 
-/// sd18-2・6〜12: ルーム内のメッセージ一覧を取得し、相手の未読メッセージを既読にする。
-/// ルームの 2 人のメンバー以外は 404 を返す。
+/// sd18-2・6〜12: ルーム内のメッセージ一覧を取得し、初期取得・新着ポーリング時は相手の未読を既読にする。
+/// - `before_id` 指定時はさらに古いメッセージをさかのぼって取得する(ADR-0100)。既読更新と相手アイコン再署名は行わない。
+/// - `after_id` と `before_id` の同時指定は 400。ルームの 2 人のメンバー以外は 404 を返す。
 pub async fn list_messages(
     deps: &DmDeps,
     viewer_id: UserId,
     room_id: DirectMessageRoomId,
     after_id: Option<i64>,
+    before_id: Option<i64>,
     limit: Option<i64>,
 ) -> DomainResult<DmMessagesOutcome> {
-    let after_id = match after_id {
-        None => None,
-        Some(v) if v <= 0 => {
+    let cursor = match (after_id, before_id) {
+        (Some(_), Some(_)) => {
+            return Err(DomainError::Invalid("after_id と before_id は同時に指定できない".into()));
+        }
+        (Some(v), None) if v <= 0 => {
             return Err(DomainError::Invalid("after_id は 1 以上にする".into()));
         }
-        Some(v) => Some(DirectMessageId(v)),
+        (None, Some(v)) if v <= 0 => {
+            return Err(DomainError::Invalid("before_id は 1 以上にする".into()));
+        }
+        (Some(v), None) => DmMessageCursor::After(DirectMessageId(v)),
+        (None, Some(v)) => DmMessageCursor::Before(DirectMessageId(v)),
+        (None, None) => DmMessageCursor::Latest,
     };
     let limit = match limit {
         None => DEFAULT_DM_MESSAGES_LIMIT,
@@ -108,27 +117,36 @@ pub async fn list_messages(
         deps.rooms.find_room_for_member(room_id, viewer_id).await?.ok_or(DomainError::NotFound)?;
 
     // sd18-6〜8: ダイレクトメッセージを取得する
-    let mut stored = deps.messages.list_messages(room_id, after_id, limit).await?;
+    let mut page = deps.messages.list_messages(room_id, cursor, limit).await?;
 
-    // sd18-9〜11: 相手のダイレクトメッセージを既読にする
-    deps.messages.mark_partner_messages_read(room_id, viewer_id).await?;
-    for msg in &mut stored {
-        if msg.sender_id != viewer_id {
-            msg.is_read = true;
+    // sd18-9〜11: 初期取得と新着ポーリング時のみ相手の未読メッセージを既読にする(ADR-0100: before_id では既読化しない)
+    if !matches!(cursor, DmMessageCursor::Before(_)) {
+        deps.messages.mark_partner_messages_read(room_id, viewer_id).await?;
+        for msg in &mut page.messages {
+            if msg.sender_id != viewer_id {
+                msg.is_read = true;
+            }
         }
     }
 
-    // 差分ポーリング(after_id あり)では相手アイコンを再署名しない(アプリが前の iconUrl を保つ)。
+    // 差分ポーリング(after_id)と過去取得(before_id)では相手アイコンを再署名しない(アプリが前の iconUrl を保つ: ADR-0100)。
     // 退会済み・利用停止中の相手も署名せず None にする(product-specs/投稿とDM.md)。
-    let partner_icon_slot = if after_id.is_some() || should_hide_partner_icon(&access.partner) {
-        access.partner.icon_url = None;
-        None
-    } else {
-        Some(&mut access.partner.icon_url)
-    };
+    let partner_icon_slot =
+        if !matches!(cursor, DmMessageCursor::Latest) || should_hide_partner_icon(&access.partner) {
+            access.partner.icon_url = None;
+            None
+        } else {
+            Some(&mut access.partner.icon_url)
+        };
 
-    let messages = sign_messages_and_partner_icon(deps, viewer_id, stored, partner_icon_slot).await;
-    Ok(DmMessagesOutcome { room_id: access.room_id, partner: access.partner, messages })
+    let messages =
+        sign_messages_and_partner_icon(deps, viewer_id, page.messages, partner_icon_slot).await;
+    Ok(DmMessagesOutcome {
+        room_id: access.room_id,
+        partner: access.partner,
+        messages,
+        has_more: page.has_more,
+    })
 }
 
 /// sd18-16〜18: DM 添付の写真・動画の一時アップロード URL を発行する(ADR-0016・ADR-0069)。
@@ -323,7 +341,8 @@ mod tests {
     use super::*;
     use crate::domain::auto_login_token::RawToken;
     use crate::domain::dm::{
-        DmPartner, DmRoomAccess, DmRoomSummary, StoredDmMedia, dm_send_log_detail,
+        DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, StoredDmMedia,
+        StoredDmMessagesPage, dm_send_log_detail,
     };
     use crate::domain::media::{MAX_PHOTO_BYTES, StoredObjectInfo, UPLOAD_URL_TTL_SECS};
     use crate::domain::user::UserType;
@@ -512,20 +531,39 @@ mod tests {
         async fn list_messages(
             &self,
             room_id: DirectMessageRoomId,
-            after_id: Option<DirectMessageId>,
+            cursor: DmMessageCursor,
             limit: i64,
-        ) -> DomainResult<Vec<StoredDmMessage>> {
+        ) -> DomainResult<StoredDmMessagesPage> {
             let guard = self.messages.lock().expect("lock");
             let mut list: Vec<_> = guard
                 .iter()
                 .filter(|m| {
-                    m.room_id == room_id && after_id.is_none_or(|aid| m.message_id.0 > aid.0)
+                    m.room_id == room_id
+                        && match cursor {
+                            DmMessageCursor::Latest => true,
+                            DmMessageCursor::After(aid) => m.message_id.0 > aid.0,
+                            DmMessageCursor::Before(bid) => m.message_id.0 < bid.0,
+                        }
                 })
                 .cloned()
                 .collect();
-            list.sort_by_key(|m| m.message_id.0);
-            list.truncate(limit as usize);
-            Ok(list)
+            let limit_usize = limit as usize;
+            let has_more = match cursor {
+                DmMessageCursor::After(_) => {
+                    list.sort_by_key(|m| m.message_id.0);
+                    let more = list.len() > limit_usize;
+                    list.truncate(limit_usize);
+                    more
+                }
+                DmMessageCursor::Latest | DmMessageCursor::Before(_) => {
+                    list.sort_by_key(|m| std::cmp::Reverse(m.message_id.0));
+                    let more = list.len() > limit_usize;
+                    list.truncate(limit_usize);
+                    list.reverse();
+                    more
+                }
+            };
+            Ok(StoredDmMessagesPage { messages: list, has_more })
         }
 
         async fn mark_partner_messages_read(
@@ -670,7 +708,8 @@ mod tests {
     #[tokio::test]
     async fn sd18_ルームメンバー以外は閲覧も送信も404になる() {
         let (deps, _) = build_deps(HashMap::new(), vec![]);
-        let read_res = list_messages(&deps, UserId(5), DirectMessageRoomId(1), None, None).await;
+        let read_res =
+            list_messages(&deps, UserId(5), DirectMessageRoomId(1), None, None, None).await;
         assert!(matches!(read_res, Err(DomainError::NotFound)));
 
         let send_res = send_message(
@@ -686,7 +725,7 @@ mod tests {
     #[tokio::test]
     async fn sd18_メッセージ取得で相手の未読が既読になり署名失敗の添付だけ外される() {
         let (deps, _) = build_deps(HashMap::new(), vec!["dm/2/missing.jpg".into()]);
-        let out = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None)
+        let out = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None, None)
             .await
             .expect("list messages ok");
         assert_eq!(out.messages.len(), 1);
@@ -910,7 +949,7 @@ mod tests {
             Some("https://signed.example/profiles/5/icon.png")
         );
 
-        let talk = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None)
+        let talk = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None, None)
             .await
             .expect("list_messages ok");
         assert_eq!(
@@ -992,13 +1031,14 @@ mod tests {
         assert_eq!(opened_suspended.partner.icon_url, None);
 
         // メッセージ取得(退会済み・利用停止中)
-        let talk_deleted = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None)
+        let talk_deleted = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None, None)
             .await
             .expect("talk deleted ok");
         assert_eq!(talk_deleted.partner.icon_url, None);
-        let talk_suspended = list_messages(&deps, UserId(1), DirectMessageRoomId(2), None, None)
-            .await
-            .expect("talk suspended ok");
+        let talk_suspended =
+            list_messages(&deps, UserId(1), DirectMessageRoomId(2), None, None, None)
+                .await
+                .expect("talk suspended ok");
         assert_eq!(talk_suspended.partner.icon_url, None);
 
         assert!(
@@ -1046,9 +1086,10 @@ mod tests {
         };
 
         // 新着なしのポーリング: 相手アイコンは None で、署名も一切呼ばれない
-        let polled_empty = list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(1), None)
-            .await
-            .expect("poll empty ok");
+        let polled_empty =
+            list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(1), None, None)
+                .await
+                .expect("poll empty ok");
         assert_eq!(polled_empty.partner.icon_url, None);
         assert!(polled_empty.messages.is_empty());
         assert!(storage.signed_calls.lock().expect("lock").is_empty());
@@ -1067,15 +1108,163 @@ mod tests {
                 storage_path: "dm/2/new.jpg".into(),
             }],
         });
-        let polled_new = list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(1), None)
-            .await
-            .expect("poll new ok");
+        let polled_new =
+            list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(1), None, None)
+                .await
+                .expect("poll new ok");
         assert_eq!(polled_new.partner.icon_url, None);
         assert_eq!(polled_new.messages.len(), 1);
         assert_eq!(polled_new.messages[0].media[0].url, "https://signed.example/dm/2/new.jpg");
         assert_eq!(
             *storage.signed_calls.lock().expect("lock"),
             vec![vec!["dm/2/new.jpg".to_string()]]
+        );
+    }
+
+    #[tokio::test]
+    async fn sd18_before_idで過去メッセージをさかのぼりhas_moreとアイコン非再署名と既読非更新を確認できる()
+    {
+        let now = utc(2026, 12, 17, 4, 0);
+        let messages = Arc::new(Mutex::new(vec![
+            StoredDmMessage {
+                message_id: DirectMessageId(1),
+                room_id: DirectMessageRoomId(1),
+                sender_id: UserId(2),
+                body: Some("1通目".into()),
+                sent_at: utc(2026, 12, 17, 3, 10),
+                is_read: true,
+                media: vec![StoredDmMedia {
+                    sort_order: 1,
+                    file_kind: MediaKind::Photo,
+                    storage_path: "dm/2/old.jpg".into(),
+                }],
+            },
+            StoredDmMessage {
+                message_id: DirectMessageId(2),
+                room_id: DirectMessageRoomId(1),
+                sender_id: UserId(1),
+                body: Some("2通目".into()),
+                sent_at: utc(2026, 12, 17, 3, 20),
+                is_read: true,
+                media: vec![],
+            },
+            StoredDmMessage {
+                message_id: DirectMessageId(3),
+                room_id: DirectMessageRoomId(1),
+                sender_id: UserId(2),
+                body: Some("3通目".into()),
+                sent_at: utc(2026, 12, 17, 3, 30),
+                is_read: true,
+                media: vec![],
+            },
+            StoredDmMessage {
+                message_id: DirectMessageId(4),
+                room_id: DirectMessageRoomId(1),
+                sender_id: UserId(2),
+                body: Some("4通目".into()),
+                sent_at: utc(2026, 12, 17, 3, 40),
+                is_read: true,
+                media: vec![],
+            },
+            StoredDmMessage {
+                message_id: DirectMessageId(5),
+                room_id: DirectMessageRoomId(1),
+                sender_id: UserId(2),
+                body: Some("5通目(最新)".into()),
+                sent_at: utc(2026, 12, 17, 3, 50),
+                is_read: false,
+                media: vec![],
+            },
+        ]));
+        let mut p2 = partner(2, "山田 花子", false, false);
+        p2.icon_url = Some("profiles/2/icon.png".into());
+        let mut partners = HashMap::new();
+        partners.insert(UserId(1), partner(1, "田中 太郎", false, false));
+        partners.insert(UserId(2), p2);
+
+        let rooms = Arc::new(FakeRoomRepo {
+            partners,
+            rooms: Mutex::new(vec![FakeRoom {
+                room_id: DirectMessageRoomId(1),
+                members: RoomMembers::new(UserId(1), UserId(2)).expect("ordered"),
+                last_message_at: Some(utc(2026, 12, 17, 3, 50)),
+            }]),
+            messages: messages.clone(),
+        });
+        let storage = Arc::new(FakeMediaStorage::new(HashMap::new(), vec![]));
+        let logs: LoggedOps = Arc::new(Mutex::new(Vec::new()));
+        let deps = DmDeps {
+            rooms,
+            messages: Arc::new(FakeMessageRepo { messages: messages.clone(), logs }),
+            media_storage: storage.clone(),
+            token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        // 同時指定・0 以下は 400
+        assert!(matches!(
+            list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(1), Some(5), None).await,
+            Err(DomainError::Invalid(_))
+        ));
+        assert!(matches!(
+            list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, Some(0), None).await,
+            Err(DomainError::Invalid(_))
+        ));
+
+        // 初期取得(limit=2): 最新 2 件 [4, 5]、has_more=true、相手アイコン署名あり・未読 5 通目を既読化
+        let first = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None, Some(2))
+            .await
+            .expect("first page");
+        assert_eq!(
+            first.messages.iter().map(|m| m.message_id.0).collect::<Vec<_>>(),
+            vec![4, 5]
+        );
+        assert!(first.has_more);
+        assert_eq!(
+            first.partner.icon_url.as_deref(),
+            Some("https://signed.example/profiles/2/icon.png")
+        );
+        assert!(first.messages[1].is_read);
+
+        // 末尾に相手から未読 6 通目が届いた状態で、過去ページ(before_id=4, limit=2)を読む
+        messages.lock().expect("lock").push(StoredDmMessage {
+            message_id: DirectMessageId(6),
+            room_id: DirectMessageRoomId(1),
+            sender_id: UserId(2),
+            body: Some("6通目(未読)".into()),
+            sent_at: utc(2026, 12, 17, 3, 55),
+            is_read: false,
+            media: vec![],
+        });
+        storage.signed_calls.lock().expect("lock").clear();
+
+        let second = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, Some(4), Some(2))
+            .await
+            .expect("second page");
+        assert_eq!(
+            second.messages.iter().map(|m| m.message_id.0).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert!(second.has_more);
+        assert_eq!(second.partner.icon_url, None, "before_id では相手アイコンを再署名しない");
+        assert!(storage.signed_calls.lock().expect("lock").is_empty());
+        // 末尾の未読 6 通目は before_id では既読化されない
+        assert!(
+            !messages.lock().expect("lock").last().expect("msg 6").is_read,
+            "before_id では末尾の新着未読を既読にしない"
+        );
+
+        // さらに古いページ(before_id=2, limit=2): [1]、has_more=false、添付だけ署名し相手アイコンは署名しない
+        let third = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, Some(2), Some(2))
+            .await
+            .expect("third page");
+        assert_eq!(third.messages.iter().map(|m| m.message_id.0).collect::<Vec<_>>(), vec![1]);
+        assert!(!third.has_more);
+        assert_eq!(third.partner.icon_url, None);
+        assert_eq!(third.messages[0].media[0].url, "https://signed.example/dm/2/old.jpg");
+        assert_eq!(
+            *storage.signed_calls.lock().expect("lock"),
+            vec![vec!["dm/2/old.jpg".to_string()]]
         );
     }
 }

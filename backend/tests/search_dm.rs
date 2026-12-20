@@ -19,9 +19,9 @@ use kamatta_backend::domain::auto_login_token::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::DepartmentId;
 use kamatta_backend::domain::dm::{
-    DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo, DmPartner,
-    DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMedia, StoredDmMessage,
-    dm_send_log_detail,
+    DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo,
+    DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMedia,
+    StoredDmMessage, StoredDmMessagesPage, dm_send_log_detail,
 };
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::facility::{BuildingId, CongestionSummary, FacilityId};
@@ -479,16 +479,40 @@ impl DirectMessageRepo for MemRepos {
     async fn list_messages(
         &self,
         room_id: DirectMessageRoomId,
-        after_id: Option<DirectMessageId>,
+        cursor: DmMessageCursor,
         limit: i64,
-    ) -> DomainResult<Vec<StoredDmMessage>> {
+    ) -> DomainResult<StoredDmMessagesPage> {
         let s = self.0.lock().expect("lock");
-        Ok(s.messages
+        let mut list: Vec<_> = s
+            .messages
             .iter()
-            .filter(|m| m.room_id == room_id && after_id.is_none_or(|aid| m.message_id.0 > aid.0))
-            .take(limit as usize)
+            .filter(|m| {
+                m.room_id == room_id
+                    && match cursor {
+                        DmMessageCursor::Latest => true,
+                        DmMessageCursor::After(aid) => m.message_id.0 > aid.0,
+                        DmMessageCursor::Before(bid) => m.message_id.0 < bid.0,
+                    }
+            })
             .cloned()
-            .collect())
+            .collect();
+        let limit_usize = limit as usize;
+        let has_more = match cursor {
+            DmMessageCursor::After(_) => {
+                list.sort_by_key(|m| m.message_id.0);
+                let more = list.len() > limit_usize;
+                list.truncate(limit_usize);
+                more
+            }
+            DmMessageCursor::Latest | DmMessageCursor::Before(_) => {
+                list.sort_by_key(|m| std::cmp::Reverse(m.message_id.0));
+                let more = list.len() > limit_usize;
+                list.truncate(limit_usize);
+                list.reverse();
+                more
+            }
+        };
+        Ok(StoredDmMessagesPage { messages: list, has_more })
     }
 
     async fn mark_partner_messages_read(
@@ -1005,4 +1029,113 @@ async fn dmエンドポイントはルーム作成とメンバー外404と添付
     let logs = &store.lock().expect("lock").user_logs;
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0].1, UserOperation::SendDirectMessage);
+}
+
+#[tokio::test]
+async fn dmのメッセージ取得はbefore_idとhas_moreで過去ページをさかのぼれ同時指定は400になる() {
+    let (app, _store, tok_u1, tok_u2, _, _) = setup_router();
+
+    let (st, created) = req_json(
+        &app,
+        Method::POST,
+        "/dm/rooms",
+        Some(&tok_u1),
+        Some(json!({"partner_user_id": 2})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let room_id = created["room_id"].as_i64().expect("room_id");
+
+    // 5 通送信する
+    let mut ids = Vec::new();
+    for i in 1..=5 {
+        let (st, sent) = req_json(
+            &app,
+            Method::POST,
+            &format!("/dm/rooms/{room_id}/messages"),
+            Some(&tok_u1),
+            Some(json!({"body": format!("msg-{i}")})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        ids.push(sent["message_id"].as_i64().expect("id"));
+    }
+
+    // after_id と before_id の同時指定は 400、before_id=0 も 400
+    let (st, _) = req_json(
+        &app,
+        Method::GET,
+        &format!("/dm/rooms/{room_id}/messages?after_id={}&before_id={}", ids[0], ids[4]),
+        Some(&tok_u2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _) = req_json(
+        &app,
+        Method::GET,
+        &format!("/dm/rooms/{room_id}/messages?before_id=0"),
+        Some(&tok_u2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 最新 2 件: [4, 5], has_more=true
+    let (st, page1) = req_json(
+        &app,
+        Method::GET,
+        &format!("/dm/rooms/{room_id}/messages?limit=2"),
+        Some(&tok_u2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(page1["has_more"], true);
+    let p1_ids: Vec<i64> = page1["messages"]
+        .as_array()
+        .expect("arr")
+        .iter()
+        .map(|m| m["message_id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(p1_ids, vec![ids[3], ids[4]]);
+
+    // before_id=ids[3] で 2 件: [2, 3], has_more=true
+    let (st, page2) = req_json(
+        &app,
+        Method::GET,
+        &format!("/dm/rooms/{room_id}/messages?before_id={}&limit=2", ids[3]),
+        Some(&tok_u2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(page2["has_more"], true);
+    let p2_ids: Vec<i64> = page2["messages"]
+        .as_array()
+        .expect("arr")
+        .iter()
+        .map(|m| m["message_id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(p2_ids, vec![ids[1], ids[2]]);
+
+    // before_id=ids[1] で残り 1 件: [1], has_more=false
+    let (st, page3) = req_json(
+        &app,
+        Method::GET,
+        &format!("/dm/rooms/{room_id}/messages?before_id={}&limit=2", ids[1]),
+        Some(&tok_u2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(page3["has_more"], false);
+    let p3_ids: Vec<i64> = page3["messages"]
+        .as_array()
+        .expect("arr")
+        .iter()
+        .map(|m| m["message_id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(p3_ids, vec![ids[0]]);
 }

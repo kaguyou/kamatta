@@ -7284,3 +7284,120 @@ async fn pg_イベント検索でカバー画像の保存先パスが取得で�
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].cover_image_url.as_deref(), Some("events/1/cover.png"));
 }
+
+#[tokio::test]
+#[ignore = "make test-db が KAMATTA_TEST_DATABASE_URL を渡して実行する"]
+async fn pg_dm_過去メッセージをbefore_idでさかのぼりhas_moreと削除除外とafter_idを確認できる() {
+    use kamatta_backend::domain::dm::{
+        DirectMessageRepo, DirectMessageRoomRepo, DmMessageCursor, RoomMembers,
+    };
+    use kamatta_backend::infra::pg_dm::PgDmRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = Utc.with_ymd_and_hms(2026, 12, 20, 3, 0, 0).single().expect("now");
+
+    let mut uids = Vec::new();
+    for (i, (sub, email, sn)) in [
+        ("ga-dm-pg1", "a024c0911@g.neec.ac.jp", "a024c0911"),
+        ("ga-dm-pg2", "a024c0912@g.neec.ac.jp", "a024c0912"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ga_id: i64 = sqlx::query_scalar(
+            "INSERT INTO google_accounts (google_sub, google_email, user_status)
+             VALUES ($1, $2, 1) RETURNING google_account_id",
+        )
+        .bind(sub)
+        .bind(email)
+        .fetch_one(&pool)
+        .await
+        .expect("ga");
+        let uid: i64 = sqlx::query_scalar(
+            "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+             VALUES ($1, 1, 1, $2, true, $3) RETURNING user_id",
+        )
+        .bind(ga_id)
+        .bind(sn)
+        .bind(now)
+        .fetch_one(&pool)
+        .await
+        .expect("uid");
+        sqlx::query("INSERT INTO profiles (user_id, display_name) VALUES ($1, $2)")
+            .bind(uid)
+            .bind(format!("DMユーザ{}", i + 1))
+            .execute(&pool)
+            .await
+            .expect("profile");
+        uids.push(UserId(uid));
+    }
+
+    let dm_repo = PgDmRepo::new(pool.clone());
+    let members = RoomMembers::new(uids[0], uids[1]).expect("members");
+    let (access, created) =
+        dm_repo.create_room(members, uids[0], now).await.expect("create_room");
+    assert!(created);
+
+    // 6 件作成し、3 件目を論理削除しておく
+    let mut ids = Vec::new();
+    for i in 1..=6 {
+        let msg = dm_repo
+            .create_message(
+                access.room_id,
+                if i % 2 == 1 { uids[0] } else { uids[1] },
+                Some(&format!("m{i}")),
+                None,
+                now + TimeDelta::seconds(i),
+            )
+            .await
+            .expect("create_message");
+        ids.push(msg.message_id);
+    }
+    sqlx::query("UPDATE direct_messages SET is_deleted = true WHERE direct_message_id = $1")
+        .bind(ids[2].0)
+        .execute(&pool)
+        .await
+        .expect("soft delete m3");
+
+    // 残り有効は [ids[0], ids[1], ids[3], ids[4], ids[5]] の 5 件
+    // Latest limit=2 -> [ids[4], ids[5]], has_more=true
+    let p1 = dm_repo
+        .list_messages(access.room_id, DmMessageCursor::Latest, 2)
+        .await
+        .expect("latest");
+    assert_eq!(p1.messages.iter().map(|m| m.message_id).collect::<Vec<_>>(), vec![ids[4], ids[5]]);
+    assert!(p1.has_more);
+
+    // Before(ids[4]) limit=2 -> 論理削除された ids[2] を飛ばして [ids[1], ids[3]], has_more=true
+    let p2 = dm_repo
+        .list_messages(access.room_id, DmMessageCursor::Before(ids[4]), 2)
+        .await
+        .expect("before 1");
+    assert_eq!(p2.messages.iter().map(|m| m.message_id).collect::<Vec<_>>(), vec![ids[1], ids[3]]);
+    assert!(p2.has_more);
+
+    // Before(ids[1]) limit=2 -> [ids[0]], has_more=false
+    let p3 = dm_repo
+        .list_messages(access.room_id, DmMessageCursor::Before(ids[1]), 2)
+        .await
+        .expect("before 2");
+    assert_eq!(p3.messages.iter().map(|m| m.message_id).collect::<Vec<_>>(), vec![ids[0]]);
+    assert!(!p3.has_more);
+
+    // After(ids[3]) limit=1 -> [ids[4]], has_more=true
+    let after1 = dm_repo
+        .list_messages(access.room_id, DmMessageCursor::After(ids[3]), 1)
+        .await
+        .expect("after 1");
+    assert_eq!(after1.messages.iter().map(|m| m.message_id).collect::<Vec<_>>(), vec![ids[4]]);
+    assert!(after1.has_more);
+
+    // After(ids[4]) limit=2 -> [ids[5]], has_more=false
+    let after2 = dm_repo
+        .list_messages(access.room_id, DmMessageCursor::After(ids[4]), 2)
+        .await
+        .expect("after 2");
+    assert_eq!(after2.messages.iter().map(|m| m.message_id).collect::<Vec<_>>(), vec![ids[5]]);
+    assert!(!after2.has_more);
+}

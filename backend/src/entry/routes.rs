@@ -1447,10 +1447,11 @@ async fn dm_open_room(
 #[derive(Deserialize)]
 struct DmMessagesQuery {
     after_id: Option<i64>,
+    before_id: Option<i64>,
     limit: Option<i64>,
 }
 
-/// sd18-2・6〜12: DM トークのメッセージ一覧を取得し、相手の未読メッセージを既読にする。
+/// sd18-2・6〜12: DM トークのメッセージ一覧を取得し、初期取得・新着ポーリング時は相手の未読を既読にする。
 async fn dm_list_messages(
     auth: Authenticated,
     State(deps): State<DmDeps>,
@@ -1466,6 +1467,7 @@ async fn dm_list_messages(
         user_id,
         DirectMessageRoomId(room_id),
         query.after_id,
+        query.before_id,
         query.limit,
     )
     .await?;

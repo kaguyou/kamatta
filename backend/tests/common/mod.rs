@@ -30,8 +30,9 @@ use kamatta_backend::domain::calendar::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::dm::{
-    DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo, DmPartner,
-    DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMessage,
+    DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo,
+    DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers,
+    StoredDmMessage, StoredDmMessagesPage,
 };
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::event::{
@@ -420,10 +421,10 @@ impl DirectMessageRepo for NoopPosts {
     async fn list_messages(
         &self,
         _room_id: DirectMessageRoomId,
-        _after_id: Option<DirectMessageId>,
+        _cursor: DmMessageCursor,
         _limit: i64,
-    ) -> DomainResult<Vec<StoredDmMessage>> {
-        Ok(Vec::new())
+    ) -> DomainResult<StoredDmMessagesPage> {
+        Ok(StoredDmMessagesPage { messages: Vec::new(), has_more: false })
     }
     async fn mark_partner_messages_read(
         &self,
