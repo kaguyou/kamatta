@@ -6,10 +6,12 @@ type DialogProps = {
   /** 箱の幅: sm = 400px(ログアウト確認)、既定 = 480px(停止申請)、lg = 560px(詳細) */
   size?: "sm" | "md" | "lg";
   onClose?: () => void;
+  /** 見出しと別の名前で読ませたいとき(例: 見出しはイベント名、名前は「イベント詳細」) */
+  label?: string;
   children: ReactNode;
 };
 
-export function Dialog({ title, size = "md", onClose, children }: DialogProps) {
+export function Dialog({ title, size = "md", onClose, label, children }: DialogProps) {
   const titleId = useId();
   const boxRef = useRef<HTMLDivElement | null>(null);
 
@@ -24,7 +26,8 @@ export function Dialog({ title, size = "md", onClose, children }: DialogProps) {
         className={size === "md" ? "dl" : `dl ${size}`}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
+        aria-labelledby={label ? undefined : titleId}
+        aria-label={label}
         tabIndex={-1}
         onKeyDown={(e) => {
           if (e.key === "Escape" && onClose) onClose();

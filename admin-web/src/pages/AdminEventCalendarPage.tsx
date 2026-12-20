@@ -1,55 +1,24 @@
-// sd38 イベントカレンダー画面（管理者）
+// sd38 イベントカレンダー画面（管理者）(P2-Admin-Calendar)
 import { useEffect, useMemo, useState } from "react";
 import {
   deleteEventByAdmin,
-  eventDisplayStatusLabel,
   fetchAdminEventCalendar,
   fetchAdminEventDetail,
   type AdminEventCalendarItem,
   type AdminEventDetail,
 } from "../api/adminEvents";
 import { ApiClientError } from "../api/client";
-import { formatDateTime } from "../routes";
+import { DoneBanner, ErrorBanner } from "../components/Banner";
+import { EventDetailDialog, EventStatusPill } from "../components/EventParts";
+import { ChevronLeftIcon, ChevronRightIcon } from "../components/icons";
+import { buildMonthCells, cellKey, type DayCell } from "../utils/calendarCells";
+import { formatMonthDayWeek, formatTimeRange, jstDateKey, jstToday } from "../utils/dateFormat";
+import { participantsLabel } from "../utils/eventLabels";
 
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
-function currentJstYearMonth(): { year: number; month: number } {
-  const jst = new Date(Date.now() + JST_OFFSET_MS);
-  return { year: jst.getUTCFullYear(), month: jst.getUTCMonth() + 1 };
-}
-
-function jstDateKey(iso: string): string {
-  const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return "";
-  const jst = new Date(ms + JST_OFFSET_MS);
-  const y = jst.getUTCFullYear();
-  const m = String(jst.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(jst.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-function buildMonthCells(year: number, month: number): (number | null)[] {
-  const firstDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const cells: (number | null)[] = [];
-  for (let i = 0; i < firstDow; i += 1) {
-    cells.push(null);
-  }
-  for (let day = 1; day <= daysInMonth; day += 1) {
-    cells.push(day);
-  }
-  while (cells.length % 7 !== 0) {
-    cells.push(null);
-  }
-  return cells;
-}
-
 type AdminEventCalendarPageProps = {
+  /** 開く月。指定したときは日付を選ばずに開く(指定しなければ今月を開き、今日を選ぶ) */
   initialYear?: number;
   initialMonth?: number;
   onUnauthorized?: () => void;
@@ -62,9 +31,10 @@ export function AdminEventCalendarPage({
 }: AdminEventCalendarPageProps) {
   const initial = useMemo(() => {
     if (initialYear != null && initialMonth != null) {
-      return { year: initialYear, month: initialMonth };
+      return { year: initialYear, month: initialMonth, selected: null };
     }
-    return currentJstYearMonth();
+    const today = jstToday();
+    return { year: today.year, month: today.month, selected: cellKey(today) };
   }, [initialYear, initialMonth]);
 
   const [year, setYear] = useState(initial.year);
@@ -77,7 +47,7 @@ export function AdminEventCalendarPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
-  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
+  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(initial.selected);
   const [selectedDetail, setSelectedDetail] = useState<AdminEventDetail | null>(null);
 
   useEffect(() => {
@@ -117,10 +87,11 @@ export function AdminEventCalendarPage({
   }, [events]);
 
   const cells = useMemo(() => buildMonthCells(year, month), [year, month]);
+  const todayKey = cellKey(jstToday());
 
   // 取り直しの読み込み中表示は、月を変えたときに出す(effect の中で setState しない)
-  function showMonth(nextYear: number, nextMonth: number) {
-    setSelectedDateKey(null);
+  function showMonth(nextYear: number, nextMonth: number, select: string | null) {
+    setSelectedDateKey(select);
     if (nextYear === year && nextMonth === month) return;
     setYear(nextYear);
     setMonth(nextMonth);
@@ -129,12 +100,20 @@ export function AdminEventCalendarPage({
 
   function moveMonth(delta: number) {
     const next = new Date(Date.UTC(year, month - 1 + delta, 1));
-    showMonth(next.getUTCFullYear(), next.getUTCMonth() + 1);
+    showMonth(next.getUTCFullYear(), next.getUTCMonth() + 1, null);
   }
 
   function moveToday() {
-    const today = currentJstYearMonth();
-    showMonth(today.year, today.month);
+    const today = jstToday();
+    showMonth(today.year, today.month, cellKey(today));
+  }
+
+  function selectCell(c: DayCell) {
+    if (c.out) {
+      showMonth(c.year, c.month, cellKey(c));
+    } else {
+      setSelectedDateKey(cellKey(c));
+    }
   }
 
   async function handleOpenDetail(eventId: number) {
@@ -183,199 +162,173 @@ export function AdminEventCalendarPage({
   }
 
   const dayEvents = selectedDateKey ? (eventsByDay.get(selectedDateKey) ?? []) : [];
+  const selectedParts = selectedDateKey?.split("-").map(Number) ?? null;
 
   return (
-    <section>
-      <div className="section-header">
-        <h2>
-          イベントカレンダー（{year}年{month}月）
-        </h2>
-        <div className="button-row">
-          <button type="button" className="btn-secondary" onClick={() => moveMonth(-1)}>
-            前の月
-          </button>
-          <button type="button" className="btn-secondary" onClick={moveToday}>
-            今日
-          </button>
-          <button type="button" className="btn-secondary" onClick={() => moveMonth(1)}>
-            次の月
-          </button>
-        </div>
+    <>
+      <div className="row sp">
+        <h1>イベントカレンダー</h1>
+        <span className="mut">学内で投稿されたイベントの一覧（全体カレンダー）</span>
       </div>
 
-      {notice && (
-        <p role="status" className="alert-info">
-          {notice}
-        </p>
-      )}
-      {loadError && (
-        <p role="alert" className="alert-error">
-          {loadError}
-        </p>
-      )}
-      {detailError && (
-        <p role="alert" className="alert-error">
-          {detailError}
-        </p>
-      )}
-      {actionError && (
-        <p role="alert" className="alert-error">
-          {actionError}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+      {notice && <DoneBanner>{notice}</DoneBanner>}
+      {loadError && <ErrorBanner>{loadError}</ErrorBanner>}
+      {detailError && <ErrorBanner>{detailError}</ErrorBanner>}
+      {actionError && <ErrorBanner>{actionError}</ErrorBanner>}
 
-      {!loading && !loadError && (
-        <div className="calendar-layout">
-          <div className="card">
-            <div className="calendar-grid">
-              {WEEKDAYS.map((w) => (
-                <div key={w} className="calendar-weekday">
-                  {w}
-                </div>
-              ))}
-              {cells.map((day, idx) => {
-                if (day == null) {
-                  return <div key={`empty-${idx}`} className="calendar-cell empty" />;
-                }
-                const key = `${year}-${pad2(month)}-${pad2(day)}`;
-                const list = eventsByDay.get(key) ?? [];
-                const active = selectedDateKey === key;
+      <div className="two">
+        <section className="card cal">
+          <div className="mh">
+            <h2>
+              {year}年 {month}月
+            </h2>
+            <button type="button" className="btn s m" onClick={moveToday}>
+              今日
+            </button>
+            <button type="button" className="nb" aria-label="前の月" onClick={() => moveMonth(-1)}>
+              <ChevronLeftIcon />
+            </button>
+            <button type="button" className="nb" aria-label="次の月" onClick={() => moveMonth(1)}>
+              <ChevronRightIcon />
+            </button>
+          </div>
+          <div className="wk">
+            {WEEKDAYS.map((w, i) => (
+              <span key={w} className={i === 0 ? "su" : i === 6 ? "sa" : undefined}>
+                {w}
+              </span>
+            ))}
+          </div>
+          {loading ? (
+            <p className="loading" style={{ padding: "24px 0" }}>
+              読み込み中...
+            </p>
+          ) : (
+            <div className="gr" role="group" aria-label="月のカレンダー">
+              {cells.map((c, idx) => {
+                const key = cellKey(c);
+                // 前後の月のマスは、その月を取得していないのでイベントを出さない
+                const list = c.out ? [] : (eventsByDay.get(key) ?? []);
+                const dow = idx % 7;
+                const cls = [
+                  "dc",
+                  c.out ? "out" : "",
+                  dow === 0 ? "su" : dow === 6 ? "sa" : "",
+                  key === todayKey ? "td" : "",
+                  key === selectedDateKey ? "sel" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                const label = [
+                  `${c.month}月${c.day}日`,
+                  ...list.map((ev) =>
+                    ev.display_status === "canceled" ? `${ev.event_title}（中止）` : ev.event_title,
+                  ),
+                ].join("、");
                 return (
                   <button
                     key={key}
                     type="button"
-                    className={active ? "calendar-cell active" : "calendar-cell"}
-                    aria-label={`${year}年${month}月${day}日`}
-                    onClick={() => setSelectedDateKey(key)}
+                    className={cls}
+                    aria-label={label}
+                    aria-pressed={key === selectedDateKey}
+                    onClick={() => selectCell(c)}
                   >
-                    <span className="calendar-day-num">{day}</span>
-                    <ul className="calendar-event-list">
-                      {list.map((ev) => {
-                        const reported = ev.report_count > 0;
-                        const canceled = ev.display_status === "canceled";
-                        return (
-                          <li
-                            key={ev.event_id}
-                            className={[
-                              "calendar-event-chip",
-                              reported ? "calendar-event-reported" : "",
-                              canceled ? "calendar-event-canceled" : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" ")}
-                          >
-                            {canceled ? `【中止】${ev.event_title}` : ev.event_title}
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    <span className="n">{c.day}</span>
+                    {list.map((ev) =>
+                      ev.display_status === "canceled" ? (
+                        <span key={ev.event_id} className="ec x">
+                          <em>中止</em>
+                          <s>{ev.event_title}</s>
+                        </span>
+                      ) : (
+                        <span key={ev.event_id} className={ev.report_count > 0 ? "ec r" : "ec"}>
+                          {ev.event_title}
+                        </span>
+                      ),
+                    )}
                   </button>
                 );
               })}
             </div>
+          )}
+          <div className="row" style={{ gap: 16, marginTop: 4 }}>
+            <span className="mut lg-item">
+              <i style={{ background: "var(--primary-soft)" }} />
+              イベント
+            </span>
+            <span className="mut lg-item">
+              <i style={{ background: "var(--danger-bg)" }} />
+              通報あり
+            </span>
+            <span className="mut lg-item">
+              <em className="cxt">中止</em>
+              <s>取り消し線</s>で表示
+            </span>
           </div>
+        </section>
 
-          <aside className="card calendar-side" aria-label="選択日のイベント一覧">
-            <h3>{selectedDateKey ? `${selectedDateKey} のイベント` : "日付を選択してください"}</h3>
-            {selectedDateKey && dayEvents.length === 0 && (
-              <p className="muted">この日のイベントはありません。</p>
-            )}
-            {dayEvents.length > 0 && (
-              <ul className="simple-list">
-                {dayEvents.map((ev) => (
-                  <li key={ev.event_id} className="calendar-side-item">
-                    <div>
-                      <strong
-                        className={ev.display_status === "canceled" ? "text-canceled" : undefined}
-                      >
-                        {ev.event_title}
-                      </strong>{" "}
-                      {ev.display_status === "canceled" && (
-                        <span className="badge badge-danger">中止</span>
-                      )}{" "}
-                      {ev.report_count > 0 && (
-                        <span className="badge badge-danger">通報 {ev.report_count} 件</span>
-                      )}
-                    </div>
-                    <div className="muted">
-                      {ev.organizer_display_name} / {ev.place_display}
-                    </div>
-                    <div className="muted">
-                      {formatDateTime(ev.starts_at)} 〜 {formatDateTime(ev.ends_at)}
-                    </div>
-                    <div className="button-row">
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => void handleOpenDetail(ev.event_id)}
-                      >
-                        詳細
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-danger"
-                        disabled={deletingId === ev.event_id}
-                        onClick={() => void handleDelete(ev)}
-                      >
-                        {deletingId === ev.event_id ? "削除中..." : "削除"}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </aside>
-        </div>
-      )}
+        <aside className="card side" aria-label="選択日のイベント一覧">
+          {selectedParts && (
+            <div className="b" style={{ fontSize: 16 }}>
+              {formatMonthDayWeek(selectedParts[0], selectedParts[1], selectedParts[2])}のイベント
+            </div>
+          )}
+          {selectedDateKey && !loading && dayEvents.length === 0 && (
+            <span className="mut">この日のイベントはありません。</span>
+          )}
+          {dayEvents.map((ev) => (
+            <div key={ev.event_id} className="it">
+              <div className="row sp" style={{ alignItems: "flex-start" }}>
+                <b className={ev.display_status === "canceled" ? "cx" : undefined}>
+                  {ev.event_title}
+                </b>
+                <span className="row" style={{ gap: 6, flex: "none" }}>
+                  {ev.report_count > 0 && <span className="pl r">通報 {ev.report_count}件</span>}
+                  <EventStatusPill status={ev.display_status} />
+                </span>
+              </div>
+              <span className="mut">
+                {formatTimeRange(ev.starts_at, ev.ends_at)} · {ev.place_display}
+              </span>
+              <span className="mut">
+                主催：{ev.organizer_display_name} · {participantsLabel(ev)}
+              </span>
+              <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn s m"
+                  style={{ flex: 1 }}
+                  onClick={() => void handleOpenDetail(ev.event_id)}
+                >
+                  詳細
+                </button>
+                <button
+                  type="button"
+                  className="btn d m"
+                  style={{ flex: 1 }}
+                  disabled={deletingId === ev.event_id}
+                  onClick={() => void handleDelete(ev)}
+                >
+                  {deletingId === ev.event_id ? "削除中..." : "削除"}
+                </button>
+              </div>
+            </div>
+          ))}
+          <p className="mut" style={{ margin: 0, lineHeight: 1.6 }}>
+            日付を選ぶと、その日のイベントがここに表示されます。
+          </p>
+        </aside>
+      </div>
 
       {selectedDetail && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="イベント詳細">
-          <div className="card modal-card">
-            <h3>{selectedDetail.event_title}</h3>
-            <dl className="detail-list">
-              <dt>主催</dt>
-              <dd>{selectedDetail.organizer_display_name}</dd>
-              <dt>日時</dt>
-              <dd>
-                {formatDateTime(selectedDetail.starts_at)} 〜{" "}
-                {formatDateTime(selectedDetail.ends_at)}
-              </dd>
-              <dt>場所</dt>
-              <dd>{selectedDetail.place_display}</dd>
-              <dt>状態</dt>
-              <dd>
-                {eventDisplayStatusLabel(selectedDetail.display_status)}
-                {selectedDetail.cancel_reason ? `（理由: ${selectedDetail.cancel_reason}）` : ""}
-              </dd>
-              <dt>通報件数</dt>
-              <dd>
-                計 {selectedDetail.report_count} 件（未対応 {selectedDetail.pending_report_count}{" "}
-                件）
-              </dd>
-              <dt>説明</dt>
-              <dd className="preserve-lines">{selectedDetail.description ?? "—"}</dd>
-            </dl>
-            <div className="button-row">
-              <button
-                type="button"
-                className="btn-danger"
-                disabled={deletingId === selectedDetail.event_id}
-                onClick={() => void handleDelete(selectedDetail)}
-              >
-                {deletingId === selectedDetail.event_id ? "削除中..." : "このイベントを削除"}
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setSelectedDetail(null)}
-              >
-                閉じる
-              </button>
-            </div>
-          </div>
-        </div>
+        <EventDetailDialog
+          detail={selectedDetail}
+          deleting={deletingId === selectedDetail.event_id}
+          onDelete={() => void handleDelete(selectedDetail)}
+          onClose={() => setSelectedDetail(null)}
+        />
       )}
-    </section>
+    </>
   );
 }

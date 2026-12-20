@@ -2,7 +2,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   deleteEventByAdmin,
-  eventDisplayStatusLabel,
   fetchAdminEventDetail,
   fetchAdminEvents,
   type AdminEventDetail,
@@ -10,7 +9,11 @@ import {
   type AdminEventStatusFilter,
 } from "../api/adminEvents";
 import { ApiClientError } from "../api/client";
-import { formatDateTime } from "../routes";
+import { DoneBanner, ErrorBanner } from "../components/Banner";
+import { EventDetailDialog, EventStatusPill } from "../components/EventParts";
+import { SearchIcon } from "../components/icons";
+import { formatEventStart } from "../utils/dateFormat";
+import { participantsLabel } from "../utils/eventLabels";
 
 type AdminEventsPageProps = {
   onUnauthorized?: () => void;
@@ -111,213 +114,136 @@ export function AdminEventsPage({ onUnauthorized }: AdminEventsPageProps) {
   }
 
   return (
-    <section>
-      <h2>イベント管理</h2>
-
-      <form className="search-form" onSubmit={handleSearchSubmit}>
-        <input
-          type="search"
-          aria-label="イベント検索"
-          placeholder="イベント名・主催者名で絞り込み"
-          value={keywordInput}
-          onChange={(e) => setKeywordInput(e.target.value)}
-        />
-        <button type="submit" className="btn-primary">
-          絞り込む
-        </button>
-      </form>
-
-      <div className="tab-bar" role="tablist" aria-label="イベント状態フィルタ">
-        {(
-          [
-            { key: "all", label: "すべて" },
-            { key: "upcoming", label: "開催前" },
-            { key: "canceled", label: "中止" },
-            { key: "ended", label: "終了" },
-            { key: "reported", label: "通報あり" },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={statusFilter === tab.key}
-            className={statusFilter === tab.key ? "tab-button active" : "tab-button"}
-            onClick={() => {
-              if (tab.key === statusFilter) return;
-              setStatusFilter(tab.key);
-              setLoading(true);
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+    <>
+      <div className="row sp">
+        <h1>イベント</h1>
+        {!loading && !loadError && <span className="mut">全 {events.length}件</span>}
       </div>
 
-      {notice && (
-        <p role="status" className="alert-info">
-          {notice}
-        </p>
-      )}
-      {loadError && (
-        <p role="alert" className="alert-error">
-          {loadError}
-        </p>
-      )}
-      {detailError && (
-        <p role="alert" className="alert-error">
-          {detailError}
-        </p>
-      )}
-      {actionError && (
-        <p role="alert" className="alert-error">
-          {actionError}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
-      {loadingDetail && <p>詳細を読み込み中...</p>}
+      <div className="row" style={{ gap: 12 }}>
+        <form className="sch" role="search" onSubmit={handleSearchSubmit}>
+          <SearchIcon />
+          <input
+            aria-label="イベント検索"
+            placeholder="イベント名・主催者で検索"
+            value={keywordInput}
+            onChange={(e) => setKeywordInput(e.target.value)}
+          />
+        </form>
+        <div className="chips" role="group" aria-label="イベント状態フィルタ">
+          {(
+            [
+              { key: "all", label: "すべて" },
+              { key: "upcoming", label: "開催前" },
+              { key: "canceled", label: "中止" },
+              { key: "ended", label: "終了" },
+              { key: "reported", label: "通報あり" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              aria-pressed={statusFilter === tab.key}
+              className={statusFilter === tab.key ? "on" : undefined}
+              onClick={() => {
+                if (tab.key === statusFilter) return;
+                setStatusFilter(tab.key);
+                setLoading(true);
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {notice && <DoneBanner>{notice}</DoneBanner>}
+      {loadError && <ErrorBanner>{loadError}</ErrorBanner>}
+      {detailError && <ErrorBanner>{detailError}</ErrorBanner>}
+      {actionError && <ErrorBanner>{actionError}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
+      {loadingDetail && <p className="loading">詳細を読み込み中...</p>}
 
       {!loading && !loadError && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>イベント名</th>
-              <th>主催</th>
-              <th>日時</th>
-              <th>場所</th>
-              <th>参加人数</th>
-              <th>状態 / 通報</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.length === 0 ? (
+        <div className="card tbl">
+          <table className="cmp">
+            <thead>
               <tr>
-                <td colSpan={7} className="empty-cell">
-                  該当するイベントはありません。
-                </td>
+                <th>イベント名</th>
+                <th>主催</th>
+                <th>日時</th>
+                <th>場所</th>
+                <th>参加</th>
+                <th>状態</th>
+                <th></th>
               </tr>
-            ) : (
-              events.map((ev) => (
-                <tr key={ev.event_id}>
-                  <td>
-                    <strong
-                      className={ev.display_status === "canceled" ? "text-canceled" : undefined}
-                    >
-                      {ev.event_title}
-                    </strong>
-                  </td>
-                  <td>{ev.organizer_display_name}</td>
-                  <td>
-                    {formatDateTime(ev.starts_at)} 〜 {formatDateTime(ev.ends_at)}
-                  </td>
-                  <td>{ev.place_display}</td>
-                  <td>
-                    {ev.has_capacity && ev.capacity != null
-                      ? `${ev.participant_count} / ${ev.capacity} 名`
-                      : `${ev.participant_count} 名`}
-                  </td>
-                  <td>
-                    <span
-                      className={
-                        ev.display_status === "canceled"
-                          ? "badge badge-danger"
-                          : ev.display_status === "ended"
-                            ? "badge badge-pending"
-                            : "badge badge-executed"
-                      }
-                    >
-                      {eventDisplayStatusLabel(ev.display_status)}
-                    </span>{" "}
-                    {ev.report_count > 0 && (
-                      <span className="badge badge-danger">通報 {ev.report_count} 件</span>
-                    )}
-                  </td>
-                  <td className="actions-cell">
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => void handleOpenDetail(ev.event_id)}
-                    >
-                      詳細
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-danger"
-                      disabled={deletingId === ev.event_id}
-                      onClick={() => void handleDelete(ev)}
-                    >
-                      {deletingId === ev.event_id ? "削除中..." : "削除"}
-                    </button>
+            </thead>
+            <tbody>
+              {events.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="empty">
+                    該当するイベントはありません。
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                events.map((ev) => (
+                  <tr
+                    key={ev.event_id}
+                    className={ev.display_status === "canceled" ? "cxr" : undefined}
+                  >
+                    <td>
+                      <b>{ev.event_title}</b>
+                      {ev.report_count > 0 && (
+                        <>
+                          {" "}
+                          <span className="pl r" style={{ marginLeft: 6 }}>
+                            通報 {ev.report_count}件
+                          </span>
+                        </>
+                      )}
+                    </td>
+                    <td>{ev.organizer_display_name}</td>
+                    <td className="nw">{formatEventStart(ev.starts_at)}</td>
+                    <td>{ev.place_display}</td>
+                    <td className="nw">{participantsLabel(ev)}</td>
+                    <td>
+                      <EventStatusPill status={ev.display_status} />
+                    </td>
+                    <td>
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="btn s m"
+                          onClick={() => void handleOpenDetail(ev.event_id)}
+                        >
+                          詳細
+                        </button>
+                        <button
+                          type="button"
+                          className="btn d m"
+                          disabled={deletingId === ev.event_id}
+                          onClick={() => void handleDelete(ev)}
+                        >
+                          {deletingId === ev.event_id ? "削除中..." : "削除"}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {selectedDetail && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="イベント詳細">
-          <div className="card modal-card">
-            <h3>{selectedDetail.event_title}</h3>
-            <dl className="detail-list">
-              <dt>主催</dt>
-              <dd>
-                {selectedDetail.organizer_display_name}（ID: {selectedDetail.organizer_id}）
-              </dd>
-              <dt>開催日時</dt>
-              <dd>
-                {formatDateTime(selectedDetail.starts_at)} 〜{" "}
-                {formatDateTime(selectedDetail.ends_at)}
-              </dd>
-              <dt>場所</dt>
-              <dd>{selectedDetail.place_display}</dd>
-              <dt>状態</dt>
-              <dd>
-                {eventDisplayStatusLabel(selectedDetail.display_status)}
-                {selectedDetail.cancel_reason ? `（理由: ${selectedDetail.cancel_reason}）` : ""}
-              </dd>
-              <dt>参加人数</dt>
-              <dd>
-                {selectedDetail.has_capacity && selectedDetail.capacity != null
-                  ? `${selectedDetail.participant_count} / ${selectedDetail.capacity} 名`
-                  : `${selectedDetail.participant_count} 名（定員なし）`}
-              </dd>
-              <dt>公開範囲</dt>
-              <dd>
-                {selectedDetail.visibility === 2
-                  ? `学科限定（${selectedDetail.visibility_department_names.join("・") || "指定あり"}）`
-                  : "学内全体"}
-              </dd>
-              <dt>通報件数</dt>
-              <dd>
-                計 {selectedDetail.report_count} 件（未対応 {selectedDetail.pending_report_count}{" "}
-                件）
-              </dd>
-              <dt>説明</dt>
-              <dd className="preserve-lines">{selectedDetail.description ?? "—"}</dd>
-            </dl>
-            <div className="button-row">
-              <button
-                type="button"
-                className="btn-danger"
-                disabled={deletingId === selectedDetail.event_id}
-                onClick={() => void handleDelete(selectedDetail)}
-              >
-                {deletingId === selectedDetail.event_id ? "削除中..." : "このイベントを削除"}
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setSelectedDetail(null)}
-              >
-                閉じる
-              </button>
-            </div>
-          </div>
-        </div>
+        <EventDetailDialog
+          detail={selectedDetail}
+          deleting={deletingId === selectedDetail.event_id}
+          onDelete={() => void handleDelete(selectedDetail)}
+          onClose={() => setSelectedDetail(null)}
+        />
       )}
-    </section>
+    </>
   );
 }
