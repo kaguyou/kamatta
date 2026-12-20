@@ -81,6 +81,31 @@ describe("AdminEventsPage (sd36)", () => {
     expect(calls).toContain("DELETE /api/events/100");
   });
 
+  it("検索欄の虫眼鏡のボタンを押すと、入れた言葉で絞り込む", async () => {
+    const listUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        listUrls.push(url);
+        const events = url.includes("q=") ? [] : [sampleEventListItem];
+        return new Response(JSON.stringify({ events }));
+      }),
+    );
+
+    render(<AdminEventsPage />);
+    expect(await screen.findByText("12月LT大会")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "イベント検索" }), {
+      target: { value: "読書会" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "検索" }));
+
+    await waitFor(() => expect(screen.queryByText("12月LT大会")).not.toBeInTheDocument());
+    expect(listUrls).toHaveLength(2);
+    expect(listUrls[1]).toBe(`/api/admin/events?status=all&q=${encodeURIComponent("読書会")}`);
+  });
+
   it("詳細モーダルからも sd40 で削除でき、モーダルを閉じて一覧から消す", async () => {
     vi.stubGlobal(
       "fetch",

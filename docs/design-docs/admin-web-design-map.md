@@ -24,7 +24,7 @@
 | P2-Admin-Profile | sd34 `AdminProfilePage` `#/profile` | 表示 | 一部 | 名前の下の「全権限」は出さない(ADR-0049、#151) |
 | P2-Admin-Logout-Confirm | sd34 サイドナビの「ログアウト」(`LogoutDialog`) | 確認ダイアログ | 合わせた | どの画面からでも開ける(デザインはプロフィールの上) |
 | P2-Admin-Profile-Edit | sd35 `AdminProfileEditPage` `#/profile/edit` | 新しい画像を選んだ後 | 合わせた | — |
-| P2-Admin-Events | sd36 `AdminEventsPage` `#/events` | 一覧 | 合わせた | 「詳細」はダイアログ(デザインに詳細の画面が無い)。削除の確認はブラウザの確認ダイアログ(デザインに確認の形が無い) |
+| P2-Admin-Events | sd36 `AdminEventsPage` `#/events` | 一覧 | 合わせた | 「詳細」はダイアログ(デザインに詳細の画面が無い)。削除の確認はブラウザの確認ダイアログ(デザインに確認の形が無い)。検索欄の虫眼鏡は押せるボタン(「検索」、Enter と同じく絞り込む) |
 | P2-Admin-Map | sd37 `FacilitiesPage` `#/facilities` | 建物を選んだ・屋外を選んだ | 一部 | 建物の箱は `buildings.map_position` の位置に置く(地図の画像は #152)。最初はどこも選ばない。混雑のカードの件数は「直近15分の投稿」(集計の幅が 15 分) |
 | P2-Admin-Calendar | sd38 `AdminEventCalendarPage` `#/events/calendar` | 月と選んだ日 | 合わせた | マスの線はデザインの CSS の値(1px `#E3E6EF`)。デザインの描画で太く見えるのはボタンの既定の枠が残っているため。中止で通報もあるイベントは、中止の形(「中止」の印と取り消し線)に通報ありの赤を重ね、マスの名前に「（中止）（通報あり）」を入れる(デザインに無い組み合わせ) |
 

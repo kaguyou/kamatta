@@ -122,7 +122,10 @@ export function AdminEventsPage({ onUnauthorized }: AdminEventsPageProps) {
 
       <div className="row" style={{ gap: 12 }}>
         <form className="sch" role="search" onSubmit={handleSearchSubmit}>
-          <SearchIcon />
+          {/* 虫眼鏡を押しても検索できる(Enter のほかに押す場所を残す) */}
+          <button type="submit" className="sch-go" aria-label="検索">
+            <SearchIcon />
+          </button>
           <input
             aria-label="イベント検索"
             placeholder="イベント名・主催者で検索"
