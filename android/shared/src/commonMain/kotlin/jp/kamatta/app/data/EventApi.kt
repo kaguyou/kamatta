@@ -26,6 +26,13 @@ interface EventApi {
         offset: Int = 0,
     ): EventListResponse
 
+    /** sd10-12〜14: 絞り込み条件に該当する公開範囲内のイベント件数を数える。 */
+    suspend fun getEventCount(
+        token: String,
+        participatingOnly: Boolean = false,
+        filter: PostFilter = PostFilter(),
+    ): EventCountResponse
+
     /** sd19-10〜18: 自分のプロフィールのイベントタブ(主催・参加中イベント一覧)。 */
     suspend fun listOwnEvents(
         token: String,
@@ -86,6 +93,21 @@ class HttpEventApi(
             filter.grade?.let { parameter("grade", it) }
             parameter("limit", limit)
             parameter("offset", offset)
+        }
+        return parseOrThrow(res)
+    }
+
+    override suspend fun getEventCount(
+        token: String,
+        participatingOnly: Boolean,
+        filter: PostFilter,
+    ): EventCountResponse {
+        val res = client.get("$root/events/count") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (participatingOnly) parameter("participating", "true")
+            filter.college?.let { parameter("college", it) }
+            filter.departmentId?.let { parameter("department_id", it) }
+            filter.grade?.let { parameter("grade", it) }
         }
         return parseOrThrow(res)
     }

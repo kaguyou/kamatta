@@ -11,11 +11,11 @@ use crate::domain::department::{DepartmentId, DepartmentRepo};
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::event::{
     CreateEventData, DayBeforeRemindersOutcome, DeleteEventOutcome, DeleteEventQuestionOutcome,
-    EventAnnouncementItem, EventCancelParticipationOutcome, EventDetail, EventFilter, EventId,
-    EventJoinOutcome, EventLikeToggleOutcome, EventListItem, EventListOutcome,
-    EventNotificationRepo, EventParticipationStatus, EventQuestionId, EventQuestionItem,
-    EventQuestionReplyItem, EventRepo, EventShareToggleOutcome, EventSort, EventStatus,
-    EventVenueType, EventVisibility, NOTIFICATION_KIND_EVENT_CANCELED,
+    EventAnnouncementItem, EventCancelParticipationOutcome, EventCountOutcome, EventDetail,
+    EventFilter, EventId, EventJoinOutcome, EventLikeToggleOutcome, EventListItem,
+    EventListOutcome, EventNotificationRepo, EventParticipationStatus, EventQuestionId,
+    EventQuestionItem, EventQuestionReplyItem, EventRepo, EventShareToggleOutcome, EventSort,
+    EventStatus, EventVenueType, EventVisibility, NOTIFICATION_KIND_EVENT_CANCELED,
     NOTIFICATION_KIND_EVENT_CHAT, NOTIFICATION_KIND_EVENT_DELETED_BY_ADMIN,
     NOTIFICATION_KIND_EVENT_LIKE, NOTIFICATION_KIND_EVENT_PARTICIPATION,
     NOTIFICATION_KIND_EVENT_SCHEDULE_OR_VENUE_CHANGED, NOTIFICATION_KIND_EVENT_SHARE,
@@ -111,6 +111,20 @@ pub async fn list_events(
         .await?;
     let events = sign_event_list(deps, viewer_id, stored, now).await;
     Ok(EventListOutcome { events })
+}
+
+/// sd10-8・12〜14: イベント一覧からの絞り込み条件に該当する公開範囲内のイベント件数を数える。
+pub async fn count_events(
+    deps: &EventsDeps,
+    viewer_id: UserId,
+    filter: EventFilter,
+    participating_only: bool,
+) -> DomainResult<EventCountOutcome> {
+    let viewer = deps.events.find_viewer(viewer_id).await?.ok_or(DomainError::Unauthorized)?;
+    let now = deps.clock.now();
+    // sd10-12〜14: 公開範囲内で中止は開催日当日までのイベント件数を取得する
+    let count = deps.events.count_events(&viewer, &filter, participating_only, now).await?;
+    Ok(EventCountOutcome { count })
 }
 
 /// sd19-10〜18: 自分のプロフィールのイベントタブ(主催・参加中イベントを開催中・未来昇順、過去降順で取得する)。
@@ -1527,6 +1541,40 @@ mod tests {
                 }),
             }
             Ok(out.into_iter().skip(offset as usize).take(limit as usize).collect())
+        }
+
+        async fn count_events(
+            &self,
+            viewer: &EventViewer,
+            filter: &EventFilter,
+            participating_only: bool,
+            now: DateTime<Utc>,
+        ) -> DomainResult<i64> {
+            let st = self.0.lock().expect("lock");
+            let jst_today = (now + TimeDelta::hours(9)).date_naive();
+            let count = st
+                .events
+                .iter()
+                .filter(|e| !e.is_deleted)
+                .filter(|e| viewer.can_view(e.organizer_id, e.visibility, &e.dept_ids))
+                .filter(|e| {
+                    e.status == EventStatus::Scheduled
+                        || (e.starts_at + TimeDelta::hours(9)).date_naive() >= jst_today
+                })
+                .filter(|e| {
+                    !participating_only
+                        || st.participations.get(&(viewer.user_id, e.id))
+                            == Some(&EventParticipationStatus::Participating)
+                })
+                .filter(|e| match filter.department_id {
+                    None => true,
+                    Some(dept_id) => {
+                        st.viewers.get(&e.organizer_id).and_then(|v| v.department_id)
+                            == Some(dept_id)
+                    }
+                })
+                .count() as i64;
+            Ok(count)
         }
 
         async fn list_user_events(
@@ -3023,5 +3071,47 @@ mod tests {
         assert_eq!(out.events.len(), 1);
         assert_eq!(out.events[0].event_id, ev.event_id);
         assert!(out.events[0].cover_image_url.is_none());
+    }
+
+    #[tokio::test]
+    async fn sd10_イベント件数は公開範囲と中止期限と参加中条件と絞り込みを反映して数える() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+
+        // User 1(学科1)が全体イベントと学科1限定イベントを作成
+        let mut pub_cmd = sample_create_cmd();
+        pub_cmd.visibility = EventVisibility::WholeCampus;
+        pub_cmd.department_ids = vec![];
+        let ev_public = create_event(&deps, UserId(1), pub_cmd).await.expect("pub");
+        let mut dept1_cmd = sample_create_cmd();
+        dept1_cmd.title = "学科1限定".into();
+        let _ev_dept1 = create_event(&deps, UserId(1), dept1_cmd).await.expect("dept1");
+
+        // User 3(学科2)には全体イベント 1 件だけが見える
+        let c_u3 = count_events(&deps, UserId(3), EventFilter::default(), false).await.expect("u3");
+        assert_eq!(c_u3.count, 1);
+        // User 1(主催者)・User 2(学科1)・User 4(教職員)には 2 件とも見える
+        let c_u1 = count_events(&deps, UserId(1), EventFilter::default(), false).await.expect("u1");
+        assert_eq!(c_u1.count, 2);
+        let c_u2 = count_events(&deps, UserId(2), EventFilter::default(), false).await.expect("u2");
+        assert_eq!(c_u2.count, 2);
+        let c_staff =
+            count_events(&deps, UserId(4), EventFilter::default(), false).await.expect("staff");
+        assert_eq!(c_staff.count, 2);
+
+        // 参加中フィルタ: User 3 が参加する前は 0、参加後は 1
+        let c_part_before =
+            count_events(&deps, UserId(3), EventFilter::default(), true).await.expect("part 0");
+        assert_eq!(c_part_before.count, 0);
+        join_event(&deps, UserId(3), ev_public.event_id).await.expect("join");
+        let c_part_after =
+            count_events(&deps, UserId(3), EventFilter::default(), true).await.expect("part 1");
+        assert_eq!(c_part_after.count, 1);
+
+        // 主催者学科フィルタ(学科1=1件、学科2=0件)
+        let f_dept1 = EventFilter::normalized(None, Some(1), None).expect("f1");
+        let f_dept2 = EventFilter::normalized(None, Some(2), None).expect("f2");
+        assert_eq!(count_events(&deps, UserId(3), f_dept1, false).await.expect("d1").count, 1);
+        assert_eq!(count_events(&deps, UserId(3), f_dept2, false).await.expect("d2").count, 0);
     }
 }

@@ -893,6 +893,12 @@ pub struct EventListOutcome {
     pub events: Vec<EventListItem>,
 }
 
+/// sd10-12〜14: イベント絞り込み件数応答。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EventCountOutcome {
+    pub count: i64,
+}
+
 /// sd07-41〜56: いいね切り替え応答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EventLikeToggleOutcome {
@@ -1111,6 +1117,15 @@ pub trait EventRepo: Send + Sync {
         limit: i64,
         offset: i64,
     ) -> DomainResult<Vec<StoredEventListItem>>;
+
+    /// sd10-12〜14: 公開範囲内で、中止したものは開催日(JST)が終わるまでのうち、絞り込み条件に該当するイベント件数を数える。
+    async fn count_events(
+        &self,
+        viewer: &EventViewer,
+        filter: &EventFilter,
+        participating_only: bool,
+        now: DateTime<Utc>,
+    ) -> DomainResult<i64>;
 
     /// sd19-11〜18・sd22-21〜25: 指定ユーザーが主催または参加中(状態=参加・未削除)のイベントのうち、
     /// 閲覧者の公開範囲内で、中止したものは開催日(JST)が終わるまでのイベントを開始日時昇順で取得する。

@@ -683,6 +683,15 @@ impl EventRepo for NoopPosts {
     ) -> DomainResult<Vec<StoredEventListItem>> {
         Ok(Vec::new())
     }
+    async fn count_events(
+        &self,
+        _viewer: &EventViewer,
+        _filter: &EventFilter,
+        _participating_only: bool,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<i64> {
+        Ok(0)
+    }
     async fn list_user_events(
         &self,
         _target_user_id: UserId,

@@ -2,6 +2,7 @@ package jp.kamatta.app.ui
 
 import jp.kamatta.app.data.ApiException
 import jp.kamatta.app.data.DepartmentItem
+import jp.kamatta.app.data.EventApi
 import jp.kamatta.app.data.PostApi
 import jp.kamatta.app.data.PostFilter
 import jp.kamatta.app.platform.TokenStorage
@@ -17,6 +18,7 @@ data class FilterUiState(
     val selectedDepartmentId: Long? = null,
     val selectedGrade: Int? = null,
     val matchingCount: Long? = null,
+    val itemLabel: String = "投稿",
     val isLoadingOptions: Boolean = true,
     val isLoadingCount: Boolean = false,
     val errorMessage: String? = null,
@@ -47,19 +49,23 @@ data class FilterUiState(
 
 /**
  * sd10 絞り込み画面(カレッジ・学科・学年)の Presenter。
- * tab が null のときはイベント一覧(sd07-29〜30)から開いたもの。イベントの件数を数える API(sd10-12〜)はまだ無いので件数は出さない(#152)。
+ * `tab` が指定されているときは投稿件数(sd10-9〜11)、`tab == null` かつ `eventApi` が渡されたときは
+ * イベント一覧(sd07-29〜30)のイベント件数(sd10-12〜14)を数える。
  */
 class FilterPresenter(
     private val api: PostApi,
     private val tokenStorage: TokenStorage,
     private val tab: TimelineTab?,
     initialFilter: PostFilter,
+    private val eventApi: EventApi? = null,
+    private val participatingOnly: Boolean = false,
 ) {
     private val _state = MutableStateFlow(
         FilterUiState(
             selectedCollege = initialFilter.college,
             selectedDepartmentId = initialFilter.departmentId,
             selectedGrade = initialFilter.grade,
+            itemLabel = if (tab == null && eventApi != null) "イベント" else "投稿",
         ),
     )
     val state: StateFlow<FilterUiState> = _state.asStateFlow()
@@ -124,13 +130,21 @@ class FilterPresenter(
     }
 
     private suspend fun refreshCount() {
-        val countTab = tab ?: return
+        val countTab = tab
+        val evApi = eventApi
+        if (countTab == null && evApi == null) return
         val token = tokenStorage.load() ?: return expireSession()
         _state.update { it.copy(isLoadingCount = true, errorMessage = null) }
         val filter = _state.value.toPostFilter()
-        runCatching { api.getPostCount(token, countTab.apiValue, filter) }.fold(
-            onSuccess = { res ->
-                _state.update { it.copy(isLoadingCount = false, matchingCount = res.count) }
+        runCatching {
+            if (countTab != null) {
+                api.getPostCount(token, countTab.apiValue, filter).count
+            } else {
+                requireNotNull(evApi).getEventCount(token, participatingOnly, filter).count
+            }
+        }.fold(
+            onSuccess = { count ->
+                _state.update { it.copy(isLoadingCount = false, matchingCount = count) }
             },
             onFailure = { handleFailure(it) },
         )

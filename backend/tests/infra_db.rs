@@ -7808,3 +7808,165 @@ async fn pg_facility_use_plans_は操作ログの記録に失敗したら施設�
         )
     );
 }
+
+/// Issue #152 / sd10-12〜14: イベント件数取得は公開範囲・中止開催日当日まで・参加中・主催者の所属絞り込みを実 DB で反映する。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_events_件数取得は公開範囲と中止期限と参加中と主催者所属フィルタを反映する() {
+    use kamatta_backend::domain::department::DepartmentId;
+    use kamatta_backend::domain::event::{EventFilter, EventRepo, EventViewer};
+    use kamatta_backend::domain::user::UserType;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    sqlx::query("TRUNCATE TABLE departments RESTART IDENTITY CASCADE")
+        .execute(&pool)
+        .await
+        .expect("truncate depts");
+
+    // 2026-12-17 15:00 JST = 2026-12-17T06:00:00Z
+    let now = Utc.with_ymd_and_hms(2026, 12, 17, 6, 0, 0).single().expect("now");
+    let (d1,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('ITカレッジ', '情報処理科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("d1");
+    let (d2,): (i64,) = sqlx::query_as(
+        "INSERT INTO departments (college, department_name) VALUES ('デザインカレッジ', 'デザイン科') RETURNING department_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("d2");
+
+    let u1 = insert_user_with_profile(&pool, "ev-cnt-u1", now - TimeDelta::days(5)).await;
+    let u2 = insert_user_with_profile(&pool, "ev-cnt-u2", now - TimeDelta::days(5)).await;
+    sqlx::query("UPDATE profiles SET department_id = $2, grade = 2 WHERE user_id = $1")
+        .bind(u1)
+        .bind(d1)
+        .execute(&pool)
+        .await
+        .expect("p1");
+    sqlx::query("UPDATE profiles SET department_id = $2, grade = 3 WHERE user_id = $1")
+        .bind(u2)
+        .bind(d2)
+        .execute(&pool)
+        .await
+        .expect("p2");
+
+    // 1. u1(IT・2年)の全体イベント(開催予定)
+    let (ev_pub,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+                             venue_type, event_place, visibility, has_capacity, event_status, posted_at)
+         VALUES ($1, 'IT全体イベント', 'U1', $2, $3, 3, 'https://example.com', 1, false, 1, $4)
+         RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(now + TimeDelta::hours(2))
+    .bind(now + TimeDelta::hours(4))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_pub");
+
+    // 2. u1 の d1 限定イベント
+    let (ev_d1,): (i64,) = sqlx::query_as(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+                             venue_type, event_place, visibility, has_capacity, event_status, posted_at)
+         VALUES ($1, 'IT限定イベント', 'U1', $2, $3, 3, 'https://example.com', 2, false, 1, $4)
+         RETURNING event_id",
+    )
+    .bind(u1)
+    .bind(now + TimeDelta::hours(3))
+    .bind(now + TimeDelta::hours(5))
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("ev_d1");
+    sqlx::query("INSERT INTO event_visibility_targets (event_id, department_id) VALUES ($1, $2)")
+        .bind(ev_d1)
+        .bind(d1)
+        .execute(&pool)
+        .await
+        .expect("evt");
+
+    // 3. u2(デザイン・3年)の当日中止イベント(当日 JST 内なので数える)
+    sqlx::query(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+                             venue_type, event_place, visibility, has_capacity, event_status,
+                             cancel_reason, canceled_at, posted_at)
+         VALUES ($1, '当日中止', 'U2', $2, $3, 3, 'https://example.com', 1, false, 2, '雨天', $4, $4)",
+    )
+    .bind(u2)
+    .bind(now + TimeDelta::hours(1))
+    .bind(now + TimeDelta::hours(2))
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("ev_cancel_today");
+
+    // 4. u2 の昨日中止イベント(期限切れなので数えない)
+    sqlx::query(
+        "INSERT INTO events (organizer_id, event_title, organizer_display_name, starts_at, ends_at,
+                             venue_type, event_place, visibility, has_capacity, event_status,
+                             cancel_reason, canceled_at, posted_at)
+         VALUES ($1, '昨日中止', 'U2', $2, $3, 3, 'https://example.com', 1, false, 2, '雨天', $4, $4)",
+    )
+    .bind(u2)
+    .bind(now - TimeDelta::days(1))
+    .bind(now - TimeDelta::hours(22))
+    .bind(now - TimeDelta::days(2))
+    .execute(&pool)
+    .await
+    .expect("ev_cancel_yesterday");
+
+    // 5. u2 が ev_pub に参加
+    sqlx::query(
+        "INSERT INTO event_participations (user_id, event_id, participation_status, applied_at)
+         VALUES ($1, $2, 1, $3)",
+    )
+    .bind(u2)
+    .bind(ev_pub)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("part");
+
+    let repo = PgEventRepo::new(pool.clone());
+    let viewer_u1 = EventViewer {
+        user_id: UserId(u1),
+        user_type: UserType::Student,
+        department_id: Some(DepartmentId(d1)),
+        display_name: "U1".into(),
+    };
+    let viewer_u2 = EventViewer {
+        user_id: UserId(u2),
+        user_type: UserType::Student,
+        department_id: Some(DepartmentId(d2)),
+        display_name: "U2".into(),
+    };
+
+    // u1 には ev_pub + ev_d1 + 当日中止 の 3 件
+    assert_eq!(
+        repo.count_events(&viewer_u1, &EventFilter::default(), false, now).await.expect("u1"),
+        3
+    );
+    // u2 には ev_pub + 当日中止 の 2 件(ev_d1 は範囲外、昨日中止は期限切れ)
+    assert_eq!(
+        repo.count_events(&viewer_u2, &EventFilter::default(), false, now).await.expect("u2"),
+        2
+    );
+    // u2 の参加中のみ = ev_pub の 1 件
+    assert_eq!(
+        repo.count_events(&viewer_u2, &EventFilter::default(), true, now).await.expect("u2 part"),
+        1
+    );
+    // カレッジ・学科・学年フィルタ
+    let f_it = EventFilter::normalized(Some("ITカレッジ"), None, None).expect("f_it");
+    assert_eq!(repo.count_events(&viewer_u1, &f_it, false, now).await.expect("it"), 2);
+    assert_eq!(repo.count_events(&viewer_u2, &f_it, false, now).await.expect("it u2"), 1);
+    let f_grade3 = EventFilter::normalized(None, None, Some(3)).expect("g3");
+    assert_eq!(repo.count_events(&viewer_u1, &f_grade3, false, now).await.expect("g3"), 1);
+    let f_d2 = EventFilter::normalized(None, Some(d2), None).expect("d2");
+    assert_eq!(repo.count_events(&viewer_u1, &f_d2, false, now).await.expect("d2"), 1);
+}

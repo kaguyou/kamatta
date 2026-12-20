@@ -18,6 +18,7 @@ import jp.kamatta.app.data.DraftListResponse
 import jp.kamatta.app.data.EventAnnouncementDto
 import jp.kamatta.app.data.EventApi
 import jp.kamatta.app.data.EventCancelParticipationResponse
+import jp.kamatta.app.data.EventCountResponse
 import jp.kamatta.app.data.EventDetailDto
 import jp.kamatta.app.data.EventJoinResponse
 import jp.kamatta.app.data.EventLikeToggleResponse
@@ -134,6 +135,17 @@ private class FakeEventApi : EventApi {
     var events: List<EventListItemDto> = listOf(listItem(1), listItem(2, isOrganizer = true))
     var detail: EventDetailDto = detail()
     var lastListArgs: Triple<EventSortOption, Boolean, PostFilter>? = null
+    var lastCountArgs: Pair<Boolean, PostFilter>? = null
+    var countCalls: Int = 0
+    var countProvider: (Boolean, PostFilter) -> Long = { participating, filter ->
+        when {
+            participating -> 1L
+            filter.grade != null -> 2L
+            filter.departmentId != null -> 3L
+            filter.college != null -> 4L
+            else -> 5L
+        }
+    }
     var failWith: ApiException? = null
     var joinFailure: ApiException? = null
     var createRequest: CreateEventRequest? = null
@@ -157,6 +169,17 @@ private class FakeEventApi : EventApi {
         check()
         lastListArgs = Triple(sort, participatingOnly, filter)
         return EventListResponse(if (participatingOnly) emptyList() else events)
+    }
+
+    override suspend fun getEventCount(
+        token: String,
+        participatingOnly: Boolean,
+        filter: PostFilter,
+    ): EventCountResponse {
+        check()
+        countCalls += 1
+        lastCountArgs = participatingOnly to filter
+        return EventCountResponse(countProvider(participatingOnly, filter))
     }
 
     override suspend fun listOwnEvents(token: String, limit: Int, offset: Int): EventListResponse {
@@ -684,6 +707,56 @@ class EventPresentersTest {
         assertEquals(0, postApi.countCalls)
         assertNull(p.state.value.matchingCount)
         assertEquals("ITカレッジ", p.state.value.toPostFilter().college)
+    }
+
+    @Test
+    fun sd10_イベント一覧から開いた絞り込みはイベント件数を数えて条件変更とリセットで更新する() = runTest {
+        val postApi = FakeEventPostApi()
+        val eventApi = FakeEventApi()
+        val p = FilterPresenter(
+            api = postApi,
+            tokenStorage = FakeEventTokenStorage(),
+            tab = null,
+            initialFilter = PostFilter(),
+            eventApi = eventApi,
+            participatingOnly = false,
+        )
+        p.load()
+        assertEquals(0, postApi.countCalls)
+        assertEquals(1, eventApi.countCalls)
+        assertEquals("イベント", p.state.value.itemLabel)
+        assertEquals(5L, p.state.value.matchingCount)
+        assertEquals(false to PostFilter(), eventApi.lastCountArgs)
+
+        p.selectCollege("ITカレッジ")
+        assertEquals(4L, p.state.value.matchingCount)
+        assertEquals("ITカレッジ", eventApi.lastCountArgs?.second?.college)
+
+        p.selectDepartment(1L)
+        assertEquals(3L, p.state.value.matchingCount)
+        assertEquals(1L, eventApi.lastCountArgs?.second?.departmentId)
+
+        p.selectGrade(2)
+        assertEquals(2L, p.state.value.matchingCount)
+        assertEquals(2, eventApi.lastCountArgs?.second?.grade)
+
+        p.reset()
+        assertEquals(5L, p.state.value.matchingCount)
+        assertEquals(PostFilter(), eventApi.lastCountArgs?.second)
+        assertEquals(0, postApi.countCalls)
+
+        // 参加中オンのときは participatingOnly=true を件数 API に渡す
+        val pPart = FilterPresenter(
+            api = postApi,
+            tokenStorage = FakeEventTokenStorage(),
+            tab = null,
+            initialFilter = PostFilter(),
+            eventApi = eventApi,
+            participatingOnly = true,
+        )
+        pPart.load()
+        assertEquals(1L, pPart.state.value.matchingCount)
+        assertEquals(true, eventApi.lastCountArgs?.first)
     }
 
     @Test

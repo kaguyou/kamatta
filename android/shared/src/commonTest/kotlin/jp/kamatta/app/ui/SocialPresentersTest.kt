@@ -17,6 +17,7 @@ import jp.kamatta.app.data.EditableProfileResponse
 import jp.kamatta.app.data.EventAnnouncementDto
 import jp.kamatta.app.data.EventApi
 import jp.kamatta.app.data.EventCancelParticipationResponse
+import jp.kamatta.app.data.EventCountResponse
 import jp.kamatta.app.data.EventDetailDto
 import jp.kamatta.app.data.EventJoinResponse
 import jp.kamatta.app.data.EventLikeToggleResponse
@@ -416,6 +417,12 @@ private class FakeEventApiForSocial : EventApi {
         limit: Int,
         offset: Int,
     ) = EventListResponse(emptyList())
+
+    override suspend fun getEventCount(
+        token: String,
+        participatingOnly: Boolean,
+        filter: PostFilter,
+    ) = EventCountResponse(0L)
 
     override suspend fun listOwnEvents(token: String, limit: Int, offset: Int): EventListResponse {
         nextError?.let { throw it }

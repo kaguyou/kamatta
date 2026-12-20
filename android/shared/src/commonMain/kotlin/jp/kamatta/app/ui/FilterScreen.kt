@@ -92,7 +92,7 @@ fun FilterScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     val countText = when {
                         ui.isLoadingCount -> "件数を集計中..."
-                        ui.matchingCount != null -> "${ui.matchingCount}件の投稿を表示"
+                        ui.matchingCount != null -> "${ui.matchingCount}件の${ui.itemLabel}を表示"
                         else -> "この条件で表示"
                     }
                     Button(

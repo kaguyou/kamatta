@@ -524,6 +524,33 @@ impl EventRepo for MemRepos {
             .map(|e| Self::to_stored(&s, e, viewer.user_id))
             .collect())
     }
+    async fn count_events(
+        &self,
+        viewer: &EventViewer,
+        filter: &EventFilter,
+        participating_only: bool,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<i64> {
+        let s = self.0.lock().expect("lock");
+        let count = s
+            .events
+            .iter()
+            .filter(|e| !e.is_deleted)
+            .filter(|e| viewer.can_view(e.organizer_id, e.visibility, &e.dept_ids))
+            .filter(|e| {
+                !participating_only
+                    || s.participations.get(&(viewer.user_id, e.id))
+                        == Some(&EventParticipationStatus::Participating)
+            })
+            .filter(|e| match filter.department_id {
+                None => true,
+                Some(dept_id) => {
+                    s.viewers.get(&e.organizer_id).and_then(|v| v.department_id) == Some(dept_id)
+                }
+            })
+            .count() as i64;
+        Ok(count)
+    }
     async fn list_user_events(
         &self,
         target_user_id: UserId,
@@ -1412,4 +1439,91 @@ async fn sd19_sd22_プロフィールとユーザープロフィールのイベ�
     assert_eq!(st, StatusCode::NOT_FOUND);
     let (st, _) = send(&app, Method::GET, "/profile/me/events", None, None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn sd10_イベント件数エンドポイントは絞り込みと参加中と不正入力と未認証を正しく処理する() {
+    let (app, u1, u2, u3, admin) = setup_router();
+
+    // User 1(学科1)が全体公開 1 件と学科1限定 1 件を作成
+    let (st, ev_pub) = send(
+        &app,
+        Method::POST,
+        "/events",
+        Some(&u1),
+        Some(json!({
+            "title": "全体イベント",
+            "starts_at": "2026-12-20T05:00:00Z",
+            "ends_at": "2026-12-20T07:00:00Z",
+            "venue_type": "online",
+            "place": "https://meet.example/pub",
+            "visibility": "whole_campus",
+            "has_capacity": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let pub_id = ev_pub["event_id"].as_i64().expect("pub_id");
+
+    let (st, _) = send(
+        &app,
+        Method::POST,
+        "/events",
+        Some(&u1),
+        Some(json!({
+            "title": "学科1限定イベント",
+            "starts_at": "2026-12-21T05:00:00Z",
+            "ends_at": "2026-12-21T07:00:00Z",
+            "venue_type": "online",
+            "place": "https://meet.example/d1",
+            "visibility": "selected_departments",
+            "department_ids": [1],
+            "has_capacity": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // User 2(学科1)には 2 件、User 3(学科2)には全体公開の 1 件だけ
+    let (st, body2) = send(&app, Method::GET, "/events/count", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body2["count"], 2);
+
+    let (st, body3) = send(&app, Method::GET, "/events/count", Some(&u3), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body3["count"], 1);
+
+    // 参加中フィルタ: 参加前は 0、参加後は 1
+    let (st, p0) =
+        send(&app, Method::GET, "/events/count?participating=true", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(p0["count"], 0);
+
+    let (st, _) =
+        send(&app, Method::POST, &format!("/events/{pub_id}/participations"), Some(&u2), None)
+            .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, p1) =
+        send(&app, Method::GET, "/events/count?participating=true", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(p1["count"], 1);
+
+    // 主催者学科フィルタ
+    let (st, d1) = send(&app, Method::GET, "/events/count?department_id=1", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(d1["count"], 2);
+    let (st, d2) = send(&app, Method::GET, "/events/count?department_id=2", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(d2["count"], 0);
+
+    // 範囲外パラメータは 400、未認証は 401、管理者トークンは 403
+    let (st, _) = send(&app, Method::GET, "/events/count?grade=5", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = send(&app, Method::GET, "/events/count?department_id=0", Some(&u2), None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = send(&app, Method::GET, "/events/count", None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _) = send(&app, Method::GET, "/events/count", Some(&admin), None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
 }

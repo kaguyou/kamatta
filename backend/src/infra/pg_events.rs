@@ -788,6 +788,59 @@ impl EventRepo for PgEventRepo {
         self.hydrate_events(rows, viewer.user_id).await
     }
 
+    async fn count_events(
+        &self,
+        viewer: &EventViewer,
+        filter: &EventFilter,
+        participating_only: bool,
+        now: DateTime<Utc>,
+    ) -> DomainResult<i64> {
+        let is_staff = viewer.user_type == UserType::Staff;
+        let dept_id = viewer.department_id.map(|d| d.0);
+        let (count,): (i64,) = sqlx::query_as(concat!(
+            "SELECT COUNT(*)::BIGINT
+               FROM events e
+               LEFT JOIN profiles pr ON pr.user_id = e.organizer_id
+               LEFT JOIN departments d ON d.department_id = pr.department_id
+              WHERE e.is_deleted = false
+                AND (
+                    e.event_status = 1
+                    OR (
+                        e.event_status = 2
+                        AND (e.starts_at AT TIME ZONE 'Asia/Tokyo')::date >= ($4 AT TIME ZONE 'Asia/Tokyo')::date
+                    )
+                )
+                AND ",
+            visible_to_viewer_sql!(),
+            "
+                AND (
+                    NOT $5
+                    OR EXISTS (
+                        SELECT 1 FROM event_participations ep
+                         WHERE ep.event_id = e.event_id
+                           AND ep.user_id = $1
+                           AND ep.participation_status = 1
+                           AND ep.is_deleted = false
+                    )
+                )
+                AND ($6::text IS NULL OR d.college = $6)
+                AND ($7::bigint IS NULL OR pr.department_id = $7)
+                AND ($8::int IS NULL OR pr.grade = $8)"
+        ))
+        .bind(viewer.user_id.0)
+        .bind(is_staff)
+        .bind(dept_id)
+        .bind(now)
+        .bind(participating_only)
+        .bind(filter.college.as_deref())
+        .bind(filter.department_id.map(|d| d.0))
+        .bind(filter.grade)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(count)
+    }
+
     async fn list_user_events(
         &self,
         target_user_id: UserId,
