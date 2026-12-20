@@ -89,6 +89,7 @@ data class DmMessagesResponse(
     @SerialName("room_id") val roomId: Long,
     val partner: DmPartner,
     val messages: List<DmMessageItem> = emptyList(),
+    @SerialName("has_more") val hasMore: Boolean = false,
 )
 
 @Serializable

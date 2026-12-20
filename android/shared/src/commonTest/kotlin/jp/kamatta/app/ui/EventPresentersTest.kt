@@ -54,6 +54,8 @@ import jp.kamatta.app.platform.MediaPickResult
 import jp.kamatta.app.platform.MediaPicker
 import jp.kamatta.app.platform.PickedMedia
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.JstDate
+import jp.kamatta.app.util.toUtcMidnightMillis
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -767,5 +769,83 @@ class EventPresentersTest {
         var hostReported: Long? = null
         host.reportEvent { hostReported = it }
         assertNull(hostReported)
+    }
+
+    @Test
+    fun sd09_日時ピッカーで選んだ日付と時刻がJSTとして反映され既存検証とUTC送信が動く() = runTest {
+        val api = FakeEventApi()
+        val p = editor(api)
+        p.loadInitial()
+        p.updateTitle("クリスマスLT会")
+        p.selectFacility(12)
+
+        // ピッカー経由で 2026-12-25 09:05〜11:30、開場 08:45、申込締切 2026-12-24 18:00 を選ぶ
+        p.selectDateMillis(JstDate(2026, 12, 25).toUtcMidnightMillis())
+        p.selectStartTime(9, 5)
+        p.selectEndTime(8, 30) // 開始より前 → 検証エラーになる
+        p.selectDoorsOpenTime(9, 30) // 開始より後 → 検証エラーになる
+        p.selectDeadlineDateMillis(JstDate(2026, 12, 25).toUtcMidnightMillis())
+        assertEquals("2026-12-25 23:59", p.state.value.deadlineText)
+        assertFalse(p.submit())
+        assertEquals("終了は開始より後にしてください", p.state.value.fieldErrors[EventField.END])
+        assertEquals("開始時刻より前の時刻を入れてください", p.state.value.fieldErrors[EventField.DOORS_OPEN])
+        assertEquals("開始日時より前にしてください", p.state.value.fieldErrors[EventField.DEADLINE])
+
+        // ピッカーで正しい値へ直し、クリアも確認する
+        p.selectEndTime(11, 30)
+        assertNull(p.state.value.fieldErrors[EventField.END])
+        p.selectDoorsOpenTime(8, 45)
+        assertNull(p.state.value.fieldErrors[EventField.DOORS_OPEN])
+        p.selectDeadlineDateMillis(JstDate(2026, 12, 24).toUtcMidnightMillis())
+        p.selectDeadlineTime(18, 0)
+        assertEquals("2026-12-24 18:00", p.state.value.deadlineText)
+        assertEquals("2026-12-24", p.state.value.deadlineDateText)
+        assertEquals("18:00", p.state.value.deadlineTimeText)
+
+        assertTrue(p.submit())
+        val req = assertNotNull(api.createRequest)
+        assertEquals("2026-12-25T00:05:00Z", req.startsAt)
+        assertEquals("2026-12-25T02:30:00Z", req.endsAt)
+        assertEquals("2026-12-24T23:45:00Z", req.doorsOpenAt)
+        assertEquals("2026-12-24T09:00:00Z", req.entryDeadline)
+
+        // クリアで開場時刻・申込締切を未設定に戻せる
+        p.clearDoorsOpen()
+        p.clearDeadline()
+        assertEquals("", p.state.value.doorsOpenText)
+        assertEquals("", p.state.value.deadlineText)
+        assertEquals("", p.state.value.deadlineDateText)
+        assertEquals("", p.state.value.deadlineTimeText)
+
+        // 申込締切の時刻だけ先に選んだ場合は開催日を補って組み立てる
+        p.selectDeadlineTime(7, 30)
+        assertEquals("2026-12-25 07:30", p.state.value.deadlineText)
+    }
+
+    @Test
+    fun sd08_sd09_イベントの説明と質問の上限は絵文字をコードポイント単位で数える() = runTest {
+        val emoji = "\uD83D\uDE00"
+        val api = FakeEventApi()
+        val detailPresenter = EventDetailPresenter(5, api, FakeEventTokenStorage())
+        detailPresenter.load()
+
+        detailPresenter.updateQuestionInput(emoji.repeat(EVENT_TEXT_MAX_LENGTH + 1))
+        assertFalse(detailPresenter.postQuestion())
+        detailPresenter.updateQuestionInput(emoji.repeat(EVENT_TEXT_MAX_LENGTH))
+        assertTrue(detailPresenter.postQuestion())
+
+        val editorPresenter = editor(api)
+        editorPresenter.loadInitial()
+        editorPresenter.updateTitle("絵文字テスト")
+        editorPresenter.selectStartTime(17, 0)
+        editorPresenter.selectEndTime(19, 0)
+        editorPresenter.selectFacility(12)
+        editorPresenter.updateDescription(emoji.repeat(801))
+        assertFalse(editorPresenter.submit())
+        assertEquals("説明は 800 文字以内で入力してください", editorPresenter.state.value.fieldErrors[EventField.DESCRIPTION])
+
+        editorPresenter.updateDescription(emoji.repeat(800))
+        assertTrue(editorPresenter.submit())
+        assertEquals(emoji.repeat(800), api.createRequest?.description)
     }
 }

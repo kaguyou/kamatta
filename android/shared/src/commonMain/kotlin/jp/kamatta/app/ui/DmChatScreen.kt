@@ -1,6 +1,6 @@
 package jp.kamatta.app.ui
 
-// sd18 DMトーク画面(1対1チャット・写真/動画添付・メッセージ通報・5秒ポーリング: ADR-0092)。
+// sd18 DMトーク画面(1対1チャット・写真/動画添付・メッセージ通報・5秒ポーリング: ADR-0092・過去ページング: ADR-0100)。
 // レイアウト参照: docs/references/android-layout/.../fragment_dm_chat.xml
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -50,8 +52,33 @@ import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.DmMessageItem
 import jp.kamatta.app.util.formatJstMonthDayTime
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/**
+ * ADR-0100: 過去取得の前に覚える、位置を戻す目印。
+ * [scrollOffset] は `LazyListState.scrollToItem` にそのまま渡す値(負なら、その分だけ前の行も見える位置)。
+ */
+internal data class DmScrollAnchor(val messageId: Long, val scrollOffset: Int)
+
+/**
+ * ADR-0100: 見えている行(`LazyListItemInfo` の key と offset の組)から、最初のメッセージ行を目印にする。
+ * 先頭の「古いメッセージを読み込む」行が見えているときはメッセージ行の offset が正になり、目印の
+ * scrollOffset は負になる。0 に丸めると、戻したときにメッセージが一番上へずれるので丸めない。
+ * メッセージ行が 1 つも見えていなければ null。
+ */
+internal fun captureDmScrollAnchor(visibleItems: List<Pair<Any, Int>>): DmScrollAnchor? {
+    val (key, offset) = visibleItems.firstOrNull { it.first is Long } ?: return null
+    return DmScrollAnchor(messageId = key as Long, scrollOffset = -offset)
+}
+
+/** ADR-0100: 過去メッセージを先頭へ足した後の、目印のメッセージ行の位置(先頭行を含む)。見つからなければ null。 */
+internal fun dmAnchorRestoreIndex(anchor: DmScrollAnchor, messages: List<DmMessageItem>, headerCount: Int): Int? {
+    val idx = messages.indexOfFirst { it.messageId == anchor.messageId }
+    return if (idx >= 0) headerCount + idx else null
+}
 
 @Composable
 fun DmChatScreen(
@@ -62,9 +89,67 @@ fun DmChatScreen(
 ) {
     val state by presenter.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    var initialScrolled by remember(presenter) { mutableStateOf(false) }
+    var pendingAnchor by remember(presenter) { mutableStateOf<DmScrollAnchor?>(null) }
+
+    // 目印を覚えてから過去取得する。位置を戻すのは、先頭へ足したメッセージが描かれた後(下の LaunchedEffect)
+    suspend fun loadOlderKeepingPosition() {
+        if (!state.hasMoreOlder || state.isLoadingOlder || state.isLoading || pendingAnchor != null) return
+        pendingAnchor = captureDmScrollAnchor(
+            listState.layoutInfo.visibleItemsInfo.map { it.key to it.offset },
+        )
+        val prepended = presenter.loadOlderMessages()
+        if (prepended <= 0) {
+            pendingAnchor = null
+        }
+    }
 
     LaunchedEffect(presenter) {
         presenter.loadInitial()
+    }
+
+    // 初期読み込み完了後に最新メッセージ(最下部)へスクロールする
+    LaunchedEffect(presenter, state.isLoading, state.messages.isNotEmpty()) {
+        if (!state.isLoading && !initialScrolled) {
+            if (state.messages.isNotEmpty()) {
+                val headerCount = if (state.hasMoreOlder || state.isLoadingOlder) 1 else 0
+                listState.scrollToItem(headerCount + state.messages.lastIndex)
+            }
+            initialScrolled = true
+        }
+    }
+
+    // 過去メッセージを先頭へ追加した後、取得前に表示していたメッセージへ位置を戻す(ADR-0100)。
+    // キーは先頭メッセージの ID だけにする(読み込み中の切り替わりでは動かず、足したメッセージが描かれた後に 1 回だけ目印を使う)
+    LaunchedEffect(state.messages.firstOrNull()?.messageId) {
+        val anchor = pendingAnchor ?: return@LaunchedEffect
+        if (state.isLoadingOlder) return@LaunchedEffect
+        val headerCount = if (state.hasMoreOlder) 1 else 0
+        dmAnchorRestoreIndex(anchor, state.messages, headerCount)?.let { index ->
+            listState.scrollToItem(index, anchor.scrollOffset)
+        }
+        pendingAnchor = null
+    }
+
+    // 先頭までスクロールしたら過去のメッセージを追加取得する(ADR-0100)。
+    // 読み込み中の印をこのエフェクトのキーにすると、読み込みを始めた時点でエフェクトが作り直されて取得が取り消されるので、
+    // 条件は snapshotFlow の中で見て、取得は画面のスコープで起動する。失敗の後は自動では繰り返さない(先頭行のボタンで再試行)
+    LaunchedEffect(presenter, listState) {
+        snapshotFlow {
+            initialScrolled &&
+                pendingAnchor == null &&
+                listState.firstVisibleItemIndex == 0 &&
+                state.hasMoreOlder &&
+                !state.isLoading &&
+                !state.isLoadingOlder &&
+                state.errorMessage == null
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect {
+                scope.launch { loadOlderKeepingPosition() }
+            }
     }
 
     // ADR-0092: トーク画面を開いている間は 5 秒間隔で新着メッセージをポーリングする
@@ -227,7 +312,17 @@ fun DmChatScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Button(
-                            onClick = { scope.launch { presenter.sendMessage() } },
+                            onClick = {
+                                scope.launch {
+                                    if (presenter.sendMessage()) {
+                                        val latest = presenter.state.value
+                                        if (latest.messages.isNotEmpty()) {
+                                            val headerCount = if (latest.hasMoreOlder || latest.isLoadingOlder) 1 else 0
+                                            listState.animateScrollToItem(headerCount + latest.messages.lastIndex)
+                                        }
+                                    }
+                                }
+                            },
                             enabled = !state.isSending,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = KamattaColors.Primary,
@@ -280,10 +375,34 @@ fun DmChatScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (state.hasMoreOlder || state.isLoadingOlder) {
+                        item(key = "load_older_header") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.isLoadingOlder) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    TextButton(onClick = { scope.launch { loadOlderKeepingPosition() } }) {
+                                        Text(
+                                            text = "古いメッセージを読み込む",
+                                            fontSize = 12.sp,
+                                            color = KamattaColors.TextSecondary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     items(state.messages, key = { it.messageId }) { msg ->
                         DmMessageBubble(
                             message = msg,

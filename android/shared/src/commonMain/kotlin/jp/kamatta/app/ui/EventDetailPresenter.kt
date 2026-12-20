@@ -4,6 +4,7 @@ import jp.kamatta.app.data.ApiException
 import jp.kamatta.app.data.EventApi
 import jp.kamatta.app.data.EventDetailDto
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -306,7 +307,7 @@ class EventDetailPresenter(
         val body = raw.trim()
         val error = when {
             body.isEmpty() -> "本文を入力してください"
-            body.length > EVENT_TEXT_MAX_LENGTH -> "本文は ${EVENT_TEXT_MAX_LENGTH} 文字以内で入力してください"
+            body.codePointLength() > EVENT_TEXT_MAX_LENGTH -> "本文は ${EVENT_TEXT_MAX_LENGTH} 文字以内で入力してください"
             else -> null
         }
         if (error != null) {

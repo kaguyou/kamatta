@@ -325,6 +325,7 @@ pub fn build_app_state_with_storage(
         admins: admins.clone(),
         permission_requests: permission_requests.clone(),
         admin_operation_logs: admin_operation_logs.clone(),
+        media_storage: media_storage.clone(),
         clock: clock.clone(),
         allowed_hd: allowed_hd.to_string(),
     };
@@ -339,6 +340,8 @@ pub fn build_app_state_with_storage(
         admins,
         auto_login_tokens,
         admin_operation_logs: admin_operation_logs.clone(),
+        media_storage: media_storage.clone(),
+        token_generator: token_generator.clone(),
         token_hasher,
         clock: clock.clone(),
     };

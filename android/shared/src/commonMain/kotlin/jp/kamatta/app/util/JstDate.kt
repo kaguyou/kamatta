@@ -6,6 +6,7 @@ import kotlin.time.Instant
 
 private const val JST_OFFSET_SECONDS = 9 * 3600L
 private const val SECONDS_PER_DAY = 86_400L
+private const val MILLIS_PER_DAY = 86_400_000L
 
 /** 日本時間(UTC+9)の今日を `yyyy-MM-dd` で返す。テストでは `epochSeconds` を渡す。 */
 @OptIn(ExperimentalTime::class)
@@ -306,3 +307,37 @@ fun isoToEpochSeconds(iso: String): Long? = runCatching { Instant.parse(iso) }.g
 @OptIn(ExperimentalTime::class)
 fun nowJstMinuteOfDay(epochSeconds: Long = Clock.System.now().epochSeconds): Int =
     ((epochSeconds + JST_OFFSET_SECONDS).mod(SECONDS_PER_DAY) / 60).toInt()
+
+/** Material3 `DatePicker` が扱う UTC 00:00 のエポックミリ秒へ変換する。 */
+fun JstDate.toUtcMidnightMillis(): Long = toEpochDay() * MILLIS_PER_DAY
+
+/** Material3 `DatePicker` の `selectedDateMillis`(UTC 00:00)を `JstDate` へ変換する。 */
+fun jstDateFromUtcMidnightMillis(utcMidnightMillis: Long): JstDate {
+    val (y, m, d) = civilFromDays(utcMidnightMillis.floorDiv(MILLIS_PER_DAY))
+    return JstDate(y.toInt(), m.toInt(), d.toInt())
+}
+
+/** Material3 `TimePicker` の時・分を `HH:mm` に整形する。 */
+fun formatHourMinute(hour: Int, minute: Int): String {
+    require(hour in 0..23 && minute in 0..59) { "不正な時刻: $hour:$minute" }
+    return "${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}"
+}
+
+/** `HH:mm` を `(hour, minute)` へ解釈する。不正なら null。 */
+fun parseHourMinute(text: String): Pair<Int, Int>? {
+    val parts = text.trim().split(":")
+    if (parts.size != 2) return null
+    val h = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    if (h !in 0..23 || m !in 0..59) return null
+    return h to m
+}
+
+/** `yyyy-MM-dd HH:mm` または `yyyy-MM-ddTHH:mm` を `(日付, 時刻)` に分ける。不正なら null。 */
+fun splitJstDateTime(raw: String): Pair<String, String>? {
+    val normalized = raw.trim().replace('T', ' ')
+    val parts = normalized.split(' ').filter { it.isNotEmpty() }
+    if (parts.size != 2) return null
+    if (JstDate.parse(parts[0]) == null || parseHourMinute(parts[1]) == null) return null
+    return parts[0] to parts[1]
+}

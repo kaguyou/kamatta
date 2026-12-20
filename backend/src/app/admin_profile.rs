@@ -1,13 +1,17 @@
 //! sd34 管理者プロフィール画面ctl と sd35 管理者プロフィール編集画面ctl のユースケース。
-//! 仕様: product-specs/管理者.md(権限区分なし: ADR-0049)、ADR-0051。
-//! 画像の実アップロード(sd35-14〜17)は別スライスとし、今回は image_url の保存・削除のみ扱う。
+//! 仕様: product-specs/管理者.md(権限区分なし: ADR-0049)、ADR-0051、ADR-0069。
 use std::sync::Arc;
 
-use crate::domain::admin::{AdminProfile, AdminRepo, validate_admin_image_url};
+use crate::domain::admin::{Admin, AdminProfile, AdminRepo};
 use crate::domain::admin_operation_log::{AdminOperation, AdminOperationLogRepo};
-use crate::domain::auto_login_token::{AdminId, AutoLoginTokenRepo, TokenHasher};
+use crate::domain::auto_login_token::{AdminId, AutoLoginTokenRepo, TokenGenerator, TokenHasher};
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::media::{
+    IssuedUploadUrl, MAX_ADMIN_PROFILE_IMAGE_BYTES, MediaStorage, UploadFileSpec,
+    is_admin_profile_storage_path, validate_admin_profile_image_ref,
+    validate_admin_profile_stored_object, validate_admin_profile_upload_request,
+};
 
 /// sd34・sd35 が使う外部依存。
 #[derive(Clone)]
@@ -15,16 +19,35 @@ pub struct AdminProfileDeps {
     pub admins: Arc<dyn AdminRepo>,
     pub auto_login_tokens: Arc<dyn AutoLoginTokenRepo>,
     pub admin_operation_logs: Arc<dyn AdminOperationLogRepo>,
+    pub media_storage: Arc<dyn MediaStorage>,
+    pub token_generator: Arc<dyn TokenGenerator>,
     pub token_hasher: Arc<dyn TokenHasher>,
     pub clock: Arc<dyn Clock>,
 }
 
-/// sd34-2〜5・sd35-2〜5: 自分のプロフィールを取得する。
+/// sd34-2〜5・sd35-2〜5: 自分のプロフィールを取得する(`admin-profiles/...` は署名付き閲覧 URL へ変換)。
 pub async fn get_profile(deps: &AdminProfileDeps, admin_id: AdminId) -> DomainResult<AdminProfile> {
     let Some(admin) = deps.admins.find_by_id(admin_id).await? else {
         return Err(DomainError::NotFound);
     };
-    Ok(AdminProfile::from(admin))
+    Ok(hydrate_admin_profile(deps, admin).await)
+}
+
+/// sd35-14〜16: 管理者プロフィール画像の一時アップロード URL を発行する(JPG・PNG、5 MB 以下)。
+pub async fn issue_profile_image_upload_url(
+    deps: &AdminProfileDeps,
+    admin_id: AdminId,
+    file: &UploadFileSpec,
+) -> DomainResult<IssuedUploadUrl> {
+    // sd35-15: 種類・件数・容量を確認する
+    let ext = validate_admin_profile_upload_request(file)?;
+    let rand = deps.token_generator.generate()?;
+    let key_token: String = rand.as_str().chars().take(32).collect();
+    let storage_path = format!("admin-profiles/{}/{}.{}", admin_id.0, key_token, ext);
+    // sd35-16: 一時アップロード URL を発行する
+    deps.media_storage
+        .issue_upload_url(&storage_path, file.content_type.trim(), MAX_ADMIN_PROFILE_IMAGE_BYTES)
+        .await
 }
 
 /// sd35-18〜25: プロフィール画像を更新する(空または None で初期画像へ戻す = NULL)。
@@ -33,8 +56,21 @@ pub async fn update_profile_image(
     admin_id: AdminId,
     image_url: Option<&str>,
 ) -> DomainResult<AdminProfile> {
-    // sd35-19: 画像を削除した場合は None(NULL) にする
-    let validated = validate_admin_image_url(image_url)?;
+    let Some(current) = deps.admins.find_by_id(admin_id).await? else {
+        return Err(DomainError::NotFound);
+    };
+    // sd35-18〜19: 本人の保存先パス(admin-profiles/{admin_id}/…)か空・None のみ許可
+    let validated = validate_admin_profile_image_ref(admin_id, image_url)?;
+    if let Some(ref path) = validated
+        && current.image_url.as_deref() != Some(path.as_str())
+    {
+        // ADR-0069: アップロード済みの実ファイルが存在し、JPG/PNG・5 MB 以下であることを確認する
+        let info = deps.media_storage.stat(path).await?.ok_or_else(|| {
+            DomainError::Invalid(format!("画像ファイルがアップロードされていない: {path}"))
+        })?;
+        validate_admin_profile_stored_object(path, &info)?;
+    }
+
     // sd35-20〜22: プロフィール画像を更新する(画像アドレス)
     let Some(updated) = deps.admins.update_image_url(admin_id, validated.as_deref()).await? else {
         return Err(DomainError::NotFound);
@@ -46,7 +82,7 @@ pub async fn update_profile_image(
         .record(admin_id, AdminOperation::EditProfile, admin_id.0, Some(detail), deps.clock.now())
         .await?;
 
-    Ok(AdminProfile::from(updated))
+    Ok(hydrate_admin_profile(deps, updated).await)
 }
 
 /// sd34-12〜17: ログアウトする(自動ログイントークンを削除し、ログアウトを記録する)。
@@ -67,25 +103,54 @@ pub async fn logout(
     Ok(())
 }
 
+/// `admin-profiles/...` の保存先パスを署名付き閲覧 URL に変換する。
+/// 署名に失敗してもプロフィール取得全体を 500 にせず、`image_url` のみ `None` にする(ADR-0069)。
+async fn hydrate_admin_profile(deps: &AdminProfileDeps, admin: Admin) -> AdminProfile {
+    let mut profile = AdminProfile::from(admin);
+    let Some(raw) = profile.image_url.as_deref() else {
+        return profile;
+    };
+    if !is_admin_profile_storage_path(raw) {
+        return profile;
+    }
+    let signed = deps
+        .media_storage
+        .issue_download_urls(&[raw.to_string()])
+        .await
+        .ok()
+        .and_then(|mut urls| urls.pop())
+        .flatten();
+    profile.image_url = signed;
+    profile
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::sync::Mutex;
 
     use async_trait::async_trait;
     use chrono::{DateTime, TimeZone, Utc};
 
     use super::*;
-    use crate::domain::admin::{Admin, AdminStatus};
+    use crate::domain::admin::AdminStatus;
     use crate::domain::admin_operation_log::AdminOperationLogEntry;
-    use crate::domain::auto_login_token::{AutoLoginToken, Principal, TokenHash};
+    use crate::domain::auto_login_token::{AutoLoginToken, Principal, RawToken, TokenHash};
     use crate::domain::google_account::GoogleAccountId;
+    use crate::domain::media::{StoredObjectInfo, UPLOAD_URL_TTL_SECS};
     use crate::domain::user::UserId;
 
     struct FixedClock(DateTime<Utc>);
     impl Clock for FixedClock {
         fn now(&self) -> DateTime<Utc> {
             self.0
+        }
+    }
+
+    struct FixedTokenGen;
+    impl TokenGenerator for FixedTokenGen {
+        fn generate(&self) -> DomainResult<RawToken> {
+            RawToken::new("a".repeat(64))
         }
     }
 
@@ -97,6 +162,51 @@ mod tests {
                 acc = acc.wrapping_mul(0x100000001b3) ^ u128::from(b);
             }
             TokenHash::new(format!("{acc:032x}{acc:032x}")).expect("hex")
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeMediaStorage {
+        objects: Mutex<HashMap<String, StoredObjectInfo>>,
+        missing_sign: Mutex<HashSet<String>>,
+    }
+
+    #[async_trait]
+    impl MediaStorage for FakeMediaStorage {
+        async fn issue_upload_url(
+            &self,
+            storage_path: &str,
+            content_type: &str,
+            _max_bytes: u64,
+        ) -> DomainResult<IssuedUploadUrl> {
+            Ok(IssuedUploadUrl {
+                upload_url: format!("https://upload.example/{storage_path}"),
+                storage_path: storage_path.into(),
+                method: "PUT".into(),
+                content_type: content_type.into(),
+                expires_in_secs: UPLOAD_URL_TTL_SECS,
+            })
+        }
+
+        async fn issue_download_urls(
+            &self,
+            storage_paths: &[String],
+        ) -> DomainResult<Vec<Option<String>>> {
+            let missing = self.missing_sign.lock().expect("lock");
+            Ok(storage_paths
+                .iter()
+                .map(|p| {
+                    if missing.contains(p) {
+                        None
+                    } else {
+                        Some(format!("https://signed.example/{p}"))
+                    }
+                })
+                .collect())
+        }
+
+        async fn stat(&self, storage_path: &str) -> DomainResult<Option<StoredObjectInfo>> {
+            Ok(self.objects.lock().expect("lock").get(storage_path).cloned())
         }
     }
 
@@ -202,7 +312,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn プロフィール取得と画像更新削除とログアウトが動作する() {
+    async fn プロフィール取得と画像アップロード更新削除とログアウトが動作する() {
         let now = Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).single().expect("time");
         let admins = Arc::new(FakeAdmins::default());
         admins.0.lock().expect("lock").insert(
@@ -226,10 +336,13 @@ mod tests {
             .await
             .expect("insert");
         let logs = Arc::new(FakeLogs::default());
+        let storage = Arc::new(FakeMediaStorage::default());
         let deps = AdminProfileDeps {
             admins,
             auto_login_tokens: tokens.clone(),
             admin_operation_logs: logs.clone(),
+            media_storage: storage.clone(),
+            token_generator: Arc::new(FixedTokenGen),
             token_hasher: Arc::new(FakeHasher),
             clock: Arc::new(FixedClock(now)),
         };
@@ -238,21 +351,92 @@ mod tests {
         assert_eq!(profile.admin_name, "管理者太郎");
         assert!(matches!(get_profile(&deps, AdminId(99)).await, Err(DomainError::NotFound)));
 
-        // 不正 URL は 400
+        // sd35-14〜16: JPG/PNG 以外・5MB 超は 400
         assert!(matches!(
-            update_profile_image(&deps, AdminId(1), Some("javascript:alert(1)")).await,
+            issue_profile_image_upload_url(
+                &deps,
+                AdminId(1),
+                &UploadFileSpec { content_type: "image/webp".into(), size_bytes: 1024 },
+            )
+            .await,
+            Err(DomainError::Invalid(_))
+        ));
+        assert!(matches!(
+            issue_profile_image_upload_url(
+                &deps,
+                AdminId(1),
+                &UploadFileSpec {
+                    content_type: "image/png".into(),
+                    size_bytes: MAX_ADMIN_PROFILE_IMAGE_BYTES + 1,
+                },
+            )
+            .await,
             Err(DomainError::Invalid(_))
         ));
 
-        // 画像更新
-        let updated = update_profile_image(&deps, AdminId(1), Some("https://example.com/icon.png"))
+        let issued = issue_profile_image_upload_url(
+            &deps,
+            AdminId(1),
+            &UploadFileSpec { content_type: "image/png".into(), size_bytes: 2048 },
+        )
+        .await
+        .expect("issue url");
+        assert!(issued.storage_path.starts_with("admin-profiles/1/"));
+        assert!(issued.storage_path.ends_with(".png"));
+
+        // 外部 URL・未アップロードの保存先・他人の保存先は 400
+        assert!(matches!(
+            update_profile_image(&deps, AdminId(1), Some("https://example.com/icon.png")).await,
+            Err(DomainError::Invalid(_))
+        ));
+        assert!(matches!(
+            update_profile_image(&deps, AdminId(1), Some(&issued.storage_path)).await,
+            Err(DomainError::Invalid(_))
+        ));
+        assert!(matches!(
+            update_profile_image(&deps, AdminId(1), Some("admin-profiles/2/other.png")).await,
+            Err(DomainError::Invalid(_))
+        ));
+
+        // 5 MB 超のファイルが置かれていたら 400
+        storage.objects.lock().expect("lock").insert(
+            issued.storage_path.clone(),
+            StoredObjectInfo {
+                size_bytes: MAX_ADMIN_PROFILE_IMAGE_BYTES + 1,
+                content_type: Some("image/png".into()),
+            },
+        );
+        assert!(matches!(
+            update_profile_image(&deps, AdminId(1), Some(&issued.storage_path)).await,
+            Err(DomainError::Invalid(_))
+        ));
+
+        // 正常な PNG が置かれていれば更新成功し、署名付き閲覧 URL が返る
+        storage.objects.lock().expect("lock").insert(
+            issued.storage_path.clone(),
+            StoredObjectInfo { size_bytes: 2048, content_type: Some("image/png".into()) },
+        );
+        let updated = update_profile_image(&deps, AdminId(1), Some(&issued.storage_path))
             .await
             .expect("update");
-        assert_eq!(updated.image_url.as_deref(), Some("https://example.com/icon.png"));
+        assert_eq!(
+            updated.image_url.as_deref(),
+            Some(format!("https://signed.example/{}", issued.storage_path).as_str())
+        );
+        assert_eq!(updated.image_storage_path.as_deref(), Some(issued.storage_path.as_str()));
+
+        // GET でも署名付き閲覧 URL が返り、署名失敗時でも 500 にせず image_url=None で返す
+        let fetched = get_profile(&deps, AdminId(1)).await.expect("get signed");
+        assert_eq!(fetched.image_url, updated.image_url);
+        storage.missing_sign.lock().expect("lock").insert(issued.storage_path.clone());
+        let fallback = get_profile(&deps, AdminId(1)).await.expect("fallback ok");
+        assert_eq!(fallback.image_url, None);
+        assert_eq!(fallback.image_storage_path.as_deref(), Some(issued.storage_path.as_str()));
 
         // 画像削除
         let cleared = update_profile_image(&deps, AdminId(1), None).await.expect("clear");
         assert_eq!(cleared.image_url, None);
+        assert_eq!(cleared.image_storage_path, None);
 
         // ログアウト
         logout(&deps, AdminId(1), &raw).await.expect("logout");
@@ -269,5 +453,57 @@ mod tests {
             (AdminId(1), AdminOperation::EditProfile, 1, Some("画像削除".into()))
         );
         assert_eq!(logged[2], (AdminId(1), AdminOperation::Logout, 1, None));
+    }
+
+    #[tokio::test]
+    async fn 保存済みと同じ保存先でのpatchは中身の確認を省き_ストレージに無くても更新できる() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).single().expect("time");
+        let stored_path = "admin-profiles/1/already-saved.png";
+        let admins = Arc::new(FakeAdmins::default());
+        admins.0.lock().expect("lock").insert(
+            AdminId(1),
+            Admin {
+                admin_id: AdminId(1),
+                google_account_id: Some(GoogleAccountId(101)),
+                admin_email: "dev-admin@g.neec.ac.jp".into(),
+                admin_name: "管理者太郎".into(),
+                image_url: Some(stored_path.into()),
+                admin_status: AdminStatus::Active,
+                created_at: now,
+                last_login_at: Some(now),
+            },
+        );
+        let logs = Arc::new(FakeLogs::default());
+        // objects は空: stat を呼べば None(未アップロード)になり 400 で断られる
+        let storage = Arc::new(FakeMediaStorage::default());
+        let deps = AdminProfileDeps {
+            admins,
+            auto_login_tokens: Arc::new(FakeTokens::default()),
+            admin_operation_logs: logs.clone(),
+            media_storage: storage.clone(),
+            token_generator: Arc::new(FixedTokenGen),
+            token_hasher: Arc::new(FakeHasher),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        // 名前など別の項目だけ直して保存し直すときと同じく、保存済みの保存先をそのまま送る
+        let updated = update_profile_image(&deps, AdminId(1), Some(stored_path))
+            .await
+            .expect("same stored path must succeed without stat");
+        assert_eq!(updated.image_storage_path.as_deref(), Some(stored_path));
+        assert_eq!(
+            updated.image_url.as_deref(),
+            Some(format!("https://signed.example/{stored_path}").as_str())
+        );
+        assert_eq!(
+            logs.0.lock().expect("lock").as_slice(),
+            &[(AdminId(1), AdminOperation::EditProfile, 1, Some("画像更新".into()))]
+        );
+
+        // 保存済みと違う保存先なら、同じ空のストレージでは 400(確認を省くのは同じ保存先のときだけ)
+        assert!(matches!(
+            update_profile_image(&deps, AdminId(1), Some("admin-profiles/1/new-upload.png")).await,
+            Err(DomainError::Invalid(_))
+        ));
     }
 }

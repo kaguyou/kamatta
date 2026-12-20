@@ -204,12 +204,32 @@ impl StoredDmMessage {
     }
 }
 
+/// DM メッセージ一覧の取得位置(最新 / 新着差分 / 過去ページ: ADR-0092・ADR-0100)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DmMessageCursor {
+    /// 最新から最大 `limit` 件。
+    Latest,
+    /// `after_id` より新しいメッセージ(ADR-0092 ポーリング用)。
+    After(DirectMessageId),
+    /// `before_id` より古いメッセージ(ADR-0100 過去メッセージさかのぼり用)。
+    Before(DirectMessageId),
+}
+
+/// DB から取得した DM メッセージ 1 ページ分(メディア署名変換前)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredDmMessagesPage {
+    pub messages: Vec<StoredDmMessage>,
+    pub has_more: bool,
+}
+
 /// sd18-2〜12: DM トークのメッセージ一覧応答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DmMessagesOutcome {
     pub room_id: DirectMessageRoomId,
     pub partner: DmPartner,
     pub messages: Vec<DmMessageItem>,
+    /// 初期取得・`before_id` ではさらに古いメッセージがあるか、`after_id` ではさらに新しいメッセージがあるか(ADR-0100)。
+    pub has_more: bool,
 }
 
 /// ダイレクトメッセージルームDM(`direct_message_rooms`)。
@@ -248,14 +268,16 @@ pub trait DirectMessageRoomRepo: Send + Sync {
 /// ダイレクトメッセージDM・写真・動画DM(`direct_messages`・`direct_message_media_files`)。
 #[async_trait]
 pub trait DirectMessageRepo: Send + Sync {
-    /// sd18-6〜8: ルーム内の未削除メッセージを古い順(チャット表示順)で取得する。
-    /// `after_id` が指定された場合はそれより新しいメッセージだけを返す(ADR-0092 ポーリング用)。
+    /// sd18-6〜8: ルーム内の未削除メッセージを古い順(チャット表示順)で 1 ページ分取得する。
+    /// - `Latest`: 最新から最大 `limit` 件(`has_more` はさらに古いメッセージの有無)
+    /// - `After(id)`: `id` より新しいメッセージ(ADR-0092 ポーリング用、`has_more` はさらに新しいメッセージの有無)
+    /// - `Before(id)`: `id` より古い最新 `limit` 件(ADR-0100 過去ページ用、`has_more` はさらに古いメッセージの有無)
     async fn list_messages(
         &self,
         room_id: DirectMessageRoomId,
-        after_id: Option<DirectMessageId>,
+        cursor: DmMessageCursor,
         limit: i64,
-    ) -> DomainResult<Vec<StoredDmMessage>>;
+    ) -> DomainResult<StoredDmMessagesPage>;
 
     /// sd18-9〜11: ルーム内の相手からの未読メッセージを既読に更新する。
     async fn mark_partner_messages_read(
