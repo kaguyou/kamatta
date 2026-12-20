@@ -1128,6 +1128,212 @@ async fn 復活は削除された投稿へのいいねを戻さずいいね数�
     assert_eq!(like_state(q).await, (false, 1));
 }
 
+/// Issue #152 台帳 23: アカウント復活時、削除済み投稿へのコメント・投票と削除済みユーザーとの DM は戻さず、
+/// 相手が未削除(または今回一緒に復活した自分の投稿)の行だけを戻す。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn 復活は削除済み投稿へのコメントと投票と削除済みユーザーとのdmを戻さず相手が生きている行だけ戻す()
+ {
+    use kamatta_backend::domain::account_lifecycle::AccountLifecycleRepo;
+    use kamatta_backend::infra::pg_account_lifecycle::PgAccountLifecycleRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let base = fixed_time();
+    let a = insert_user_with_profile(&pool, "restore-a", base - TimeDelta::days(10)).await;
+    let b = insert_user_with_profile(&pool, "restore-b", base - TimeDelta::days(10)).await;
+    let c = insert_user_with_profile(&pool, "restore-c", base - TimeDelta::days(10)).await;
+
+    // C の投稿 p_del(後で削除される)と p_alive(残る)、それぞれにアンケート選択肢を付ける
+    let mut c_posts = Vec::new();
+    for body in ["削除される投稿", "残る投稿"] {
+        let (pid,): (i64,) = sqlx::query_as(
+            "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+             VALUES ($1, $2, $3, 1, false, false) RETURNING post_id",
+        )
+        .bind(c)
+        .bind(body)
+        .bind(base - TimeDelta::days(3))
+        .fetch_one(&pool)
+        .await
+        .expect("c post");
+        sqlx::query(
+            "INSERT INTO poll_options (post_id, sort_order, option_text)
+             VALUES ($1, 1, 'はい'), ($1, 2, 'いいえ')",
+        )
+        .bind(pid)
+        .execute(&pool)
+        .await
+        .expect("poll opts");
+        sqlx::query(
+            "INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at)
+             VALUES ($1, $2, 1, $3)",
+        )
+        .bind(a)
+        .bind(pid)
+        .bind(base - TimeDelta::days(2))
+        .execute(&pool)
+        .await
+        .expect("vote");
+        c_posts.push(pid);
+    }
+    let (p_del, p_alive) = (c_posts[0], c_posts[1]);
+
+    // A 自身の投稿と、A のコメント 3 件(自分の投稿・削除される投稿・残る投稿)
+    let (a_own_post,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (author_id, post_body, posted_at, visibility, is_draft, is_pinned)
+         VALUES ($1, 'A自身の投稿', $2, 1, false, false) RETURNING post_id",
+    )
+    .bind(a)
+    .bind(base - TimeDelta::days(3))
+    .fetch_one(&pool)
+    .await
+    .expect("a own post");
+
+    let mut comments = Vec::new();
+    for (parent, body) in [
+        (a_own_post, "自分へのコメント"),
+        (p_del, "削除投稿へのコメント"),
+        (p_alive, "生存投稿へのコメント"),
+    ] {
+        let (cid,): (i64,) = sqlx::query_as(
+            "INSERT INTO posts (author_id, reply_to_id, post_body, posted_at, visibility, is_draft, is_pinned)
+             VALUES ($1, $2, $3, $4, 1, false, false) RETURNING post_id",
+        )
+        .bind(a)
+        .bind(parent)
+        .bind(body)
+        .bind(base - TimeDelta::days(2))
+        .fetch_one(&pool)
+        .await
+        .expect("comment");
+        comments.push(cid);
+    }
+    let (c_own, c_on_del, c_on_alive) = (comments[0], comments[1], comments[2]);
+
+    // DM ルーム 2 つ: (A, B[後で削除]) と (A, C[残る])
+    let (ab_m1, ab_m2) = if a < b { (a, b) } else { (b, a) };
+    let (room_ab,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_message_rooms (member1_id, member2_id, created_at)
+         VALUES ($1, $2, $3) RETURNING direct_message_room_id",
+    )
+    .bind(ab_m1)
+    .bind(ab_m2)
+    .bind(base - TimeDelta::days(5))
+    .fetch_one(&pool)
+    .await
+    .expect("room ab");
+    let (dm_a_to_b,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, 'AからBへ', $3) RETURNING direct_message_id",
+    )
+    .bind(room_ab)
+    .bind(a)
+    .bind(base - TimeDelta::days(2))
+    .fetch_one(&pool)
+    .await
+    .expect("dm a->b");
+    let (dm_b_to_a,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, 'BからAへ', $3) RETURNING direct_message_id",
+    )
+    .bind(room_ab)
+    .bind(b)
+    .bind(base - TimeDelta::days(2))
+    .fetch_one(&pool)
+    .await
+    .expect("dm b->a");
+
+    let (ac_m1, ac_m2) = if a < c { (a, c) } else { (c, a) };
+    let (room_ac,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_message_rooms (member1_id, member2_id, created_at)
+         VALUES ($1, $2, $3) RETURNING direct_message_room_id",
+    )
+    .bind(ac_m1)
+    .bind(ac_m2)
+    .bind(base - TimeDelta::days(5))
+    .fetch_one(&pool)
+    .await
+    .expect("room ac");
+    let (dm_a_to_c,): (i64,) = sqlx::query_as(
+        "INSERT INTO direct_messages (direct_message_room_id, sender_id, message_body, sent_at)
+         VALUES ($1, $2, 'AからCへ', $3) RETURNING direct_message_id",
+    )
+    .bind(room_ac)
+    .bind(a)
+    .bind(base - TimeDelta::days(2))
+    .fetch_one(&pool)
+    .await
+    .expect("dm a->c");
+
+    // A が退会 → C の p_del が削除・B が退会 → A が復活
+    let repo = PgAccountLifecycleRepo::new(pool.clone());
+    repo.soft_delete_user_data(UserId(a), base).await.expect("delete a");
+    sqlx::query("UPDATE posts SET is_deleted = true, deleted_at = $2 WHERE post_id = $1")
+        .bind(p_del)
+        .bind(base + TimeDelta::hours(1))
+        .execute(&pool)
+        .await
+        .expect("delete p_del");
+    repo.soft_delete_user_data(UserId(b), base + TimeDelta::hours(2)).await.expect("delete b");
+
+    let summary = repo.restore_user_data(UserId(a), base).await.expect("restore a");
+    assert_eq!(
+        summary.restored_posts, 3,
+        "自分の親投稿・自分へのコメント・生存投稿へのコメントの 3 件だけが戻る"
+    );
+
+    let post_deleted = |pid: i64| {
+        let pool = pool.clone();
+        async move {
+            let (d,): (bool,) = sqlx::query_as("SELECT is_deleted FROM posts WHERE post_id = $1")
+                .bind(pid)
+                .fetch_one(&pool)
+                .await
+                .expect("post");
+            d
+        }
+    };
+    assert!(!post_deleted(a_own_post).await, "自分の親投稿は戻る");
+    assert!(!post_deleted(c_own).await, "同時に戻った自分の親投稿へのコメントは戻る");
+    assert!(!post_deleted(c_on_alive).await, "未削除投稿へのコメントは戻る");
+    assert!(post_deleted(c_on_del).await, "削除済み投稿へのコメントは戻らない");
+
+    let vote_deleted = |pid: i64| {
+        let pool = pool.clone();
+        async move {
+            let (d,): (bool,) = sqlx::query_as(
+                "SELECT is_deleted FROM poll_votes WHERE user_id = $1 AND post_id = $2",
+            )
+            .bind(a)
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .expect("vote");
+            d
+        }
+    };
+    assert!(!vote_deleted(p_alive).await, "未削除投稿への投票は戻る");
+    assert!(vote_deleted(p_del).await, "削除済み投稿への投票は戻らない");
+
+    let dm_deleted = |mid: i64| {
+        let pool = pool.clone();
+        async move {
+            let (d,): (bool,) = sqlx::query_as(
+                "SELECT is_deleted FROM direct_messages WHERE direct_message_id = $1",
+            )
+            .bind(mid)
+            .fetch_one(&pool)
+            .await
+            .expect("dm");
+            d
+        }
+    };
+    assert!(!dm_deleted(dm_a_to_c).await, "未削除ユーザー C への DM は戻る");
+    assert!(dm_deleted(dm_a_to_b).await, "削除済みユーザー B への DM は戻らない");
+    assert!(dm_deleted(dm_b_to_a).await, "削除済みユーザー B からの DM も戻らない");
+}
+
 #[tokio::test]
 #[ignore = "要 PostgreSQL(make test-db で実行)"]
 async fn pg_users_停止済み一覧は人ごとに1行で最新世代を返し過去世代idでも停止解除できる() {
