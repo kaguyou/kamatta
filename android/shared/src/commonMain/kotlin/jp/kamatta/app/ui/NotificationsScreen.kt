@@ -1,31 +1,22 @@
 package jp.kamatta.app.ui
 
 // sd16 通知画面(自分あての通知一覧・すべて/投稿/イベントのタブ・押したら投稿詳細/ユーザープロフィール/イベント詳細へ)。
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,12 +25,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.NotificationItem
-import jp.kamatta.app.util.formatJstMonthDayTime
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_calendar_20
+import jp.kamatta.app.generated.resources.ic_cancel_20
+import jp.kamatta.app.util.formatRelativeTime
 import kotlinx.coroutines.launch
 
 /** 通知を押したときの行き先(sd16-11〜16)。 */
@@ -97,84 +94,36 @@ fun NotificationsScreen(
     Scaffold(
         containerColor = KamattaColors.Background,
         topBar = {
-            Column(modifier = Modifier.background(KamattaColors.Surface)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = onBack) {
-                        Text("戻る", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        text = "通知",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
-                    )
-                }
-                // すべて / 投稿 / イベント(fragment_notifications.xml)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(KamattaColors.SurfaceVariant)
-                        .padding(3.dp),
-                ) {
-                    NotificationTab.entries.forEach { tab ->
-                        val selected = ui.selectedTab == tab
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) KamattaColors.Surface else KamattaColors.SurfaceVariant)
-                                .clickable { scope.launch { presenter.selectTab(tab) } }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tab.label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) KamattaColors.TextPrimary else KamattaColors.TextSecondary,
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(color = KamattaColors.Border)
+            Column {
+                // fragment_notifications.xml: primary_container の四角に戻る+「通知」、ベルなし
+                BackTopBar(title = "通知", onBack = onBack)
+                // すべて / 投稿 / イベント(下線のタブ)
+                val tabs = NotificationTab.entries
+                UnderlineTabs(
+                    labels = tabs.map { it.label },
+                    selectedIndex = tabs.indexOf(ui.selectedTab),
+                    onSelect = { index -> scope.launch { presenter.selectTab(tabs[index]) } },
+                )
             }
         },
     ) { innerPadding ->
         if (ui.isLoading && ui.notifications.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
+            LoadingBox(Modifier.padding(innerPadding))
             return@Scaffold
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
         ) {
             ui.errorMessage?.let { msg ->
-                item { MessageBanner(msg, isError = true) }
+                item { Box(Modifier.padding(16.dp)) { MessageBanner(msg, isError = true) } }
             }
             ui.infoMessage?.let { msg ->
-                item { MessageBanner(msg, isError = false) }
+                item { Box(Modifier.padding(16.dp)) { MessageBanner(msg, isError = false) } }
             }
             if (ui.notifications.isEmpty()) {
                 item {
-                    Text(
-                        text = "通知はまだありません。",
-                        fontSize = 13.sp,
-                        color = KamattaColors.TextSecondary,
-                        modifier = Modifier.padding(24.dp),
-                    )
+                    EmptyStateBox(text = "通知はまだありません。")
                 }
             }
             items(ui.notifications, key = { it.notificationId }) { item ->
@@ -194,79 +143,115 @@ fun NotificationsScreen(
     }
 }
 
+/** イベントの中止・日時や場所の変更・削除(10〜12)は赤い枠で出す。 */
+private fun isEventAlert(kind: Int): Boolean = kind in 10..12
+
+/** 通知の 1 行(fragment_notifications.xml: 白・下線・アバター 40・本文 14sp・引用の箱・相対時刻)。 */
 @Composable
 private fun NotificationRow(item: NotificationItem, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        // 取得前に未読だったものは色を付けて目立たせる
-        color = if (item.wasRead) KamattaColors.Surface else KamattaColors.PrimaryContainer,
-        border = BorderStroke(1.dp, KamattaColors.Border),
+    val actorName = item.actor?.displayName
+    val alert = isEventAlert(item.notificationKind)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            // 取得前に未読だったものは色を付けて目立たせる
+            .background(if (item.wasRead) KamattaColors.White else KamattaColors.PrimaryContainerA80)
+            .bottomBorder(KamattaColors.Border)
+            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 13.dp),
     ) {
-        Row(modifier = Modifier.padding(12.dp)) {
-            val actorName = item.actor?.displayName
-            UserAvatar(
-                iconUrl = item.actor?.iconUrl,
+        when {
+            item.actor != null -> UserAvatar(
+                iconUrl = item.actor.iconUrl,
                 displayName = actorName.orEmpty(),
-                size = 36.dp,
-                fallbackInitial = actorName?.take(1)?.ifEmpty { null } ?: "!",
-                fontSize = 14.sp,
+                size = 40.dp,
             )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = notificationKindLabel(item.notificationKind),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.OnPrimaryContainer,
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = formatJstMonthDayTime(item.createdAt),
-                        fontSize = 11.sp,
-                        color = KamattaColors.TextSecondary,
-                    )
-                }
-                Text(
-                    text = if (actorName != null) "$actorName さん: ${item.detail}" else item.detail,
-                    fontSize = 14.sp,
-                    color = KamattaColors.TextPrimary,
+            // イベントの通知: 40dp の角丸 12 の四角にカレンダー(中止・変更・削除は赤い地に ✕)
+            else -> Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (alert) KamattaColors.ErrorContainer else KamattaColors.PrimaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                KamattaIcon(
+                    if (alert) Res.drawable.ic_cancel_20 else Res.drawable.ic_calendar_20,
+                    null,
+                    20.dp,
+                    if (alert) KamattaColors.ErrorDark else KamattaColors.OnPrimaryContainer,
                 )
-                // sd16-9: 返信の通知は自分の投稿を 1 行で出し、返信の内容を出す
-                item.targetPostPreview?.let { preview ->
+            }
+        }
+        Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(
+                text = buildAnnotatedString {
+                    if (actorName != null) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(actorName) }
+                        append(" さん: ")
+                    }
+                    append(item.detail)
+                    withStyle(SpanStyle(color = KamattaColors.TextSecondary, fontSize = KamattaTextSize.T12)) {
+                        append("  ")
+                        append(formatRelativeTime(item.createdAt))
+                    }
+                },
+                fontSize = KamattaTextSize.T14,
+                lineHeight = 22.sp,
+                color = KamattaColors.TextPrimary,
+            )
+            // sd16-9: 返信の通知は自分の投稿を引用の箱で出し、返信の内容を出す
+            item.targetPostPreview?.let { preview ->
+                NotificationQuoteBox(alert = false) {
                     Text(
                         text = preview,
-                        fontSize = 12.sp,
+                        fontSize = KamattaTextSize.T13,
                         color = KamattaColors.TextSecondary,
-                        maxLines = 1,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                item.replyBody?.let { reply ->
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(text = reply, fontSize = 13.sp, color = KamattaColors.TextPrimary)
-                }
-                item.eventTitle?.let { title ->
-                    Text(text = title, fontSize = 12.sp, color = KamattaColors.TextSecondary)
+            }
+            item.replyBody?.let { reply ->
+                Text(
+                    text = reply,
+                    fontSize = KamattaTextSize.T14,
+                    color = KamattaColors.TextPrimary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            item.eventTitle?.let { title ->
+                NotificationQuoteBox(alert = alert) {
+                    Text(
+                        text = title,
+                        fontSize = KamattaTextSize.T13,
+                        fontWeight = FontWeight.Bold,
+                        color = KamattaColors.TextPrimary,
+                    )
                 }
             }
         }
     }
 }
 
+/** 引用の箱(角丸 12・線 border。中止などは error_container の地と淡い赤の線)。 */
+@Composable
+private fun NotificationQuoteBox(alert: Boolean, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = Modifier
+            .padding(top = 6.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (alert) KamattaColors.ErrorContainer else KamattaColors.Background)
+            .border(1.dp, if (alert) KamattaColors.CF5C2BC else KamattaColors.Border, shape)
+            .padding(horizontal = 13.dp, vertical = 9.dp),
+    ) {
+        content()
+    }
+}
+
+/** 画面の上に出すお知らせ(誤りは ErrorBanner、それ以外は InfoBanner)。通報・ユーザープロフィールでも使う。 */
 @Composable
 internal fun MessageBanner(message: String, isError: Boolean) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = if (isError) KamattaColors.ErrorContainer else KamattaColors.PrimaryContainer,
-    ) {
-        Text(
-            text = message,
-            fontSize = 12.sp,
-            color = if (isError) KamattaColors.ErrorDark else KamattaColors.OnPrimaryContainer,
-            modifier = Modifier.padding(10.dp),
-        )
-    }
+    if (isError) ErrorBanner(message = message) else InfoBanner(message = message)
 }

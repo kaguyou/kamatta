@@ -1,8 +1,8 @@
 package jp.kamatta.app.ui
 
 // sd06 通報画面(通報する対象・理由 7 択・詳細・通報する。受け付けたら元の画面へ戻りトーストを出す)。
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,21 +12,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,12 +29,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.ReportReasonOption
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_shape_4bc41
+import jp.kamatta.app.generated.resources.ic_shape_a94ce
 import jp.kamatta.app.util.codePointLength
-import jp.kamatta.app.util.formatJstMonthDayTime
+import jp.kamatta.app.util.formatRelativeTime
 import kotlinx.coroutines.launch
 
 @Composable
@@ -66,49 +65,70 @@ fun ReportScreen(
     Scaffold(
         containerColor = KamattaColors.Background,
         topBar = {
-            Column(modifier = Modifier.background(KamattaColors.Surface)) {
-                Row(
+            // fragment_report_form.xml: primary_container の四角に ✕(ic_shape_4bc41)+「通報」、ベルなし
+            KamattaTopBarContainer {
+                TopBarIconButton(
+                    icon = Res.drawable.ic_shape_4bc41,
+                    contentDescription = "閉じる",
+                    onClick = onClose,
+                    tint = KamattaColors.OnPrimaryContainer,
+                )
+                Text(
+                    text = "通報",
+                    fontSize = KamattaTextSize.T18,
+                    fontWeight = FontWeight.Bold,
+                    color = KamattaColors.TextPrimary,
+                    modifier = Modifier.padding(start = 12.dp),
+                )
+            }
+        },
+        bottomBar = {
+            if (ui.preview != null) {
+                // 下の固定欄(bg_white_edge_t_2: 盾のアイコン+注記+「通報する」)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .background(KamattaColors.White)
+                        .topBorder(KamattaColors.Border)
+                        .padding(start = 16.dp, top = 13.dp, end = 16.dp, bottom = 28.dp),
                 ) {
-                    TextButton(onClick = onClose) {
-                        Text("閉じる", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        KamattaIcon(Res.drawable.ic_shape_a94ce, null, 14.dp, KamattaColors.TextSecondary)
+                        Text(
+                            text = "通報したことは相手に通知されません",
+                            fontSize = KamattaTextSize.T12,
+                            color = KamattaColors.TextSecondary,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
                     }
-                    Text(
-                        text = "通報",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
+                    KamattaButton(
+                        text = "通報する",
+                        onClick = { scope.launch { presenter.submit() } },
+                        style = KamattaButtonStyle.Danger,
+                        enabled = ui.canSubmit,
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                     )
                 }
-                HorizontalDivider(color = KamattaColors.Border)
             }
         },
     ) { innerPadding ->
         val preview = ui.preview
         when {
             ui.isLoading && preview == null -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
+                LoadingBox(Modifier.padding(innerPadding))
             }
             preview == null -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (ui.notFound) {
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp)) {
+                    ErrorBanner(
+                        message = if (ui.notFound) {
                             "通報する対象が見つかりません"
                         } else {
                             ui.errorMessage ?: "読み込めませんでした"
                         },
-                        color = KamattaColors.ErrorDark,
                     )
                 }
             }
@@ -116,44 +136,48 @@ fun ReportScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     // sd06-15: 通報する対象
                     item {
-                        Text(
-                            text = ui.targetKind.headingLabel,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.TextSecondary,
-                        )
+                        ReportSectionTitle(ui.targetKind.headingLabel)
                     }
                     item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = KamattaColors.Surface,
-                            border = BorderStroke(1.dp, KamattaColors.Border),
+                        val shape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(KamattaColors.White)
+                                .border(1.dp, KamattaColors.Border, shape)
+                                .padding(13.dp),
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
+                            UserAvatar(iconUrl = null, displayName = preview.displayName, size = 40.dp)
+                            Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = preview.displayName,
-                                        fontSize = 14.sp,
+                                        fontSize = KamattaTextSize.T14,
                                         fontWeight = FontWeight.Bold,
                                         color = KamattaColors.TextPrimary,
                                     )
                                     Spacer(modifier = Modifier.weight(1f))
                                     preview.occurredAt?.let {
                                         Text(
-                                            text = formatJstMonthDayTime(it),
-                                            fontSize = 11.sp,
+                                            text = formatRelativeTime(it),
+                                            fontSize = KamattaTextSize.T12,
                                             color = KamattaColors.TextSecondary,
                                         )
                                     }
                                 }
                                 if (preview.summary.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(text = preview.summary, fontSize = 13.sp, color = KamattaColors.TextPrimary)
+                                    Text(
+                                        text = preview.summary,
+                                        fontSize = KamattaTextSize.T14,
+                                        color = KamattaColors.TextPrimary,
+                                        maxLines = 2,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
                                 }
                             }
                         }
@@ -162,89 +186,110 @@ fun ReportScreen(
 
                     // sd06-16〜17: 通報する理由
                     item {
-                        Text(
-                            text = "通報する理由",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.TextSecondary,
-                        )
+                        ReportSectionTitle("通報する理由", Modifier.padding(top = 10.dp))
                     }
                     items(ReportReasonOption.entries.toList(), key = { it.code }) { reason ->
-                        val selected = ui.selectedReason == reason
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { presenter.selectReason(reason) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) KamattaColors.PrimaryContainer else KamattaColors.Surface,
-                            border = BorderStroke(1.dp, if (selected) KamattaColors.Primary else KamattaColors.Border),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(selected = selected, onClick = { presenter.selectReason(reason) })
-                                Column {
-                                    Text(
-                                        text = reason.title,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KamattaColors.TextPrimary,
-                                    )
-                                    Text(text = reason.description, fontSize = 12.sp, color = KamattaColors.TextSecondary)
-                                }
-                            }
-                        }
+                        ReportReasonRow(
+                            title = reason.title,
+                            description = reason.description,
+                            selected = ui.selectedReason == reason,
+                            onClick = { presenter.selectReason(reason) },
+                        )
                     }
 
                     item {
                         val detailRequired = ui.selectedReason?.requiresDetail == true
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
+                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 // sd06-17: その他なら詳細を必須にする
-                                text = if (detailRequired) "詳細（必須）" else "詳細（任意）",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = KamattaColors.TextSecondary,
-                            )
-                            OutlinedTextField(
+                                ReportSectionTitle(if (detailRequired) "詳細（必須）" else "詳細（任意）")
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    text = "${ui.detail.codePointLength()}/500",
+                                    fontSize = KamattaTextSize.T12,
+                                    color = KamattaColors.TextSecondary,
+                                )
+                            }
+                            KamattaTextField(
                                 value = ui.detail,
                                 onValueChange = { presenter.updateDetail(it) },
-                                modifier = Modifier.fillMaxWidth(),
-                                minLines = 3,
-                                placeholder = { Text("状況を具体的に書いてください") },
-                            )
-                            Text(
-                                text = "${ui.detail.codePointLength()}/500",
-                                fontSize = 11.sp,
-                                color = KamattaColors.TextSecondary,
+                                placeholder = "状況を具体的に書いてください",
+                                isError = ui.validationError != null,
+                                singleLine = false,
+                                minHeight = 122.dp,
+                                contentDescription = "詳細",
+                                modifier = Modifier.padding(top = 6.dp),
                             )
                             ui.validationError?.let {
-                                Text(text = it, fontSize = 12.sp, color = KamattaColors.Error)
+                                FieldError(it, Modifier.padding(top = 6.dp))
                             }
-                            Text(
-                                text = "通報したことは相手に通知されません",
-                                fontSize = 11.sp,
-                                color = KamattaColors.TextSecondary,
-                            )
-                        }
-                    }
-                    item {
-                        Button(
-                            onClick = { scope.launch { presenter.submit() } },
-                            enabled = ui.canSubmit,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = KamattaColors.Error,
-                                contentColor = KamattaColors.Surface,
-                            ),
-                        ) {
-                            Text("通報する", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/** 区切りの見出し(13sp 太字 text_primary)。 */
+@Composable
+private fun ReportSectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        fontSize = KamattaTextSize.T13,
+        fontWeight = FontWeight.Bold,
+        color = KamattaColors.TextPrimary,
+        modifier = modifier,
+    )
+}
+
+/**
+ * 理由の 1 行(fragment_report_form.xml btn2〜8: 白・border_strong・角丸 12・高さ 56 以上・左に 18dp の丸)。
+ * 選んだ行は primary_container の地と primary の線、丸の中に primary の点(activity_restore.xml の選択中と同じ形)。
+ */
+@Composable
+private fun ReportReasonRow(title: String, description: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(shape)
+            .background(if (selected) KamattaColors.PrimaryContainer else KamattaColors.White)
+            .border(1.dp, if (selected) KamattaColors.Primary else KamattaColors.BorderStrong, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .border(
+                    if (selected) 2.dp else 1.5.dp,
+                    if (selected) KamattaColors.Primary else KamattaColors.TextSecondary,
+                    CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(KamattaColors.Primary))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(
+                text = title,
+                fontSize = KamattaTextSize.T15,
+                fontWeight = FontWeight.Bold,
+                color = KamattaColors.TextPrimary,
+            )
+            Text(
+                text = description,
+                fontSize = KamattaTextSize.T12,
+                lineHeight = 18.sp,
+                color = KamattaColors.TextSecondary,
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
     }
 }
