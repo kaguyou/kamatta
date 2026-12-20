@@ -171,7 +171,8 @@ class SearchDmModelsTest {
                     {"sort_order": 1, "file_kind": "photo", "url": "https://example.com/1.jpg"}
                   ]
                 }
-              ]
+              ],
+              "has_more": true
             }
         """.trimIndent()
         val msgs = json.decodeFromString<DmMessagesResponse>(msgsRaw)
@@ -179,6 +180,7 @@ class SearchDmModelsTest {
         assertEquals("退会済み", msgs.partner.inactiveStatusLabel())
         assertEquals(1, msgs.messages.first().media.size)
         assertTrue(msgs.messages.first().isMine)
+        assertTrue(msgs.hasMore)
     }
 
     @Test

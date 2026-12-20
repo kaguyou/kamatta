@@ -22,6 +22,7 @@ interface DmApi {
         token: String,
         roomId: Long,
         afterId: Long? = null,
+        beforeId: Long? = null,
         limit: Int = 50,
     ): DmMessagesResponse
     suspend fun issueUploadUrls(token: String, request: UploadUrlsRequest): UploadUrlsResponse
@@ -55,11 +56,13 @@ class HttpDmApi(
         token: String,
         roomId: Long,
         afterId: Long?,
+        beforeId: Long?,
         limit: Int,
     ): DmMessagesResponse {
         val res = client.get("$root/dm/rooms/$roomId/messages") {
             header(HttpHeaders.Authorization, "Bearer $token")
             afterId?.let { parameter("after_id", it) }
+            beforeId?.let { parameter("before_id", it) }
             parameter("limit", limit)
         }
         return parseOrThrow(res)

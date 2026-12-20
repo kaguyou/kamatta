@@ -179,8 +179,12 @@ private class FakeDmApi : DmApi {
     )
     var uploadedCount = 0
     var fail401 = false
-    /** 受け取った after_id(本物と同じく、それより大きい ID だけを返す)。 */
+    var failNextListWith: Throwable? = null
+    /** ページ当たりの返却上限(テストで小さいページサイズを試すときに上書きする)。 */
+    var pageLimitOverride: Int? = null
+    /** 受け取った after_id と before_id の記録。 */
     val afterIds = mutableListOf<Long?>()
+    val beforeIds = mutableListOf<Long?>()
 
     override suspend fun listRooms(token: String): DmRoomListResponse {
         if (fail401) throw ApiException(401, "未認証")
@@ -196,12 +200,33 @@ private class FakeDmApi : DmApi {
         token: String,
         roomId: Long,
         afterId: Long?,
+        beforeId: Long?,
         limit: Int,
     ): DmMessagesResponse {
         if (fail401) throw ApiException(401, "未認証")
+        failNextListWith?.let { err ->
+            failNextListWith = null
+            throw err
+        }
         afterIds.add(afterId)
-        val filtered = if (afterId == null) messages.toList() else messages.filter { it.messageId > afterId }
-        return DmMessagesResponse(roomId = roomId, partner = partner, messages = filtered)
+        beforeIds.add(beforeId)
+        val effectiveLimit = pageLimitOverride ?: limit
+        val sorted = messages.sortedBy { it.messageId }
+        val (page, hasMore) = when {
+            afterId != null -> {
+                val newer = sorted.filter { it.messageId > afterId }
+                newer.take(effectiveLimit) to (newer.size > effectiveLimit)
+            }
+            beforeId != null -> {
+                val older = sorted.filter { it.messageId < beforeId }
+                older.takeLast(effectiveLimit) to (older.size > effectiveLimit)
+            }
+            else -> {
+                sorted.takeLast(effectiveLimit) to (sorted.size > effectiveLimit)
+            }
+        }
+        val responsePartner = if (afterId != null || beforeId != null) partner.copy(iconUrl = null) else partner
+        return DmMessagesResponse(roomId = roomId, partner = responsePartner, messages = page, hasMore = hasMore)
     }
 
     override suspend fun issueUploadUrls(token: String, request: UploadUrlsRequest): UploadUrlsResponse {
@@ -539,5 +564,91 @@ class SearchDmPresentersTest {
         presenter.pollNewMessages()
         assertNull(presenter.state.value.partner?.iconUrl)
         assertFalse(presenter.state.value.canSendToPartner)
+    }
+
+    @Test
+    fun sd18_過去メッセージをbefore_idでさかのぼりアイコン保持とポーリング非重複と終了判定を確認できる() = runTest {
+        val api = FakeDmApi()
+        api.partner = DmPartner(
+            userId = 2,
+            displayName = "山田 花子",
+            userType = "student",
+            iconUrl = "/dev/media/files/partner-icon",
+            isDeleted = false,
+            canSend = true,
+        )
+        api.messages.clear()
+        for (id in 1L..5L) {
+            api.messages.add(
+                DmMessageItem(
+                    messageId = id,
+                    roomId = 1,
+                    senderId = if (id % 2L == 1L) 2L else 1L,
+                    isMine = id % 2L == 0L,
+                    body = "メッセージ$id",
+                    sentAt = "2026-12-17T03:0$id:00Z",
+                    isRead = true,
+                ),
+            )
+        }
+        api.pageLimitOverride = 2
+
+        val presenter = DmChatPresenter(
+            initialRoomId = 1,
+            initialPartnerUserId = null,
+            api = api,
+            tokenStorage = SearchDmTokenStorage(),
+            mediaPicker = SearchDmMediaPicker(),
+        )
+
+        // 初期取得: 最新 2 件 [4, 5], hasMoreOlder=true, アイコンあり
+        presenter.loadInitial()
+        assertEquals(listOf(4L, 5L), presenter.state.value.messages.map { it.messageId })
+        assertTrue(presenter.state.value.hasMoreOlder)
+        assertEquals("/dev/media/files/partner-icon", presenter.state.value.partner?.iconUrl)
+
+        // 過去ページ 1 回目: before_id=4 で [2, 3] を先頭に追加、アイコン保持、hasMoreOlder=true
+        val prepended1 = presenter.loadOlderMessages()
+        assertEquals(2, prepended1)
+        assertEquals(4L, api.beforeIds.last())
+        assertEquals(listOf(2L, 3L, 4L, 5L), presenter.state.value.messages.map { it.messageId })
+        assertTrue(presenter.state.value.hasMoreOlder)
+        assertEquals("/dev/media/files/partner-icon", presenter.state.value.partner?.iconUrl)
+
+        // 新着 6 通目が届いた状態でポーリング: 重複せず末尾に追加され、hasMoreOlder は true のまま
+        api.messages.add(
+            DmMessageItem(
+                messageId = 6L,
+                roomId = 1,
+                senderId = 2L,
+                isMine = false,
+                body = "新着6",
+                sentAt = "2026-12-17T03:06:00Z",
+                isRead = true,
+            ),
+        )
+        presenter.pollNewMessages()
+        assertEquals(5L, api.afterIds.last())
+        assertEquals(listOf(2L, 3L, 4L, 5L, 6L), presenter.state.value.messages.map { it.messageId })
+        assertTrue(presenter.state.value.hasMoreOlder)
+
+        // 過去取得が失敗しても既存のメッセージは維持され isLoadingOlder が false に戻る
+        api.failNextListWith = ApiException(500, "一時エラー")
+        assertEquals(0, presenter.loadOlderMessages())
+        assertFalse(presenter.state.value.isLoadingOlder)
+        assertNotNull(presenter.state.value.errorMessage)
+        assertEquals(listOf(2L, 3L, 4L, 5L, 6L), presenter.state.value.messages.map { it.messageId })
+
+        // 過去ページ 2 回目: before_id=2 で [1] を追加し hasMoreOlder=false
+        val prepended2 = presenter.loadOlderMessages()
+        assertEquals(1, prepended2)
+        assertEquals(2L, api.beforeIds.last())
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 6L), presenter.state.value.messages.map { it.messageId })
+        assertFalse(presenter.state.value.hasMoreOlder)
+
+        // hasMoreOlder=false の後は API を呼ばない
+        val beforeCalls = api.beforeIds.size
+        assertEquals(0, presenter.loadOlderMessages())
+        assertEquals(beforeCalls, api.beforeIds.size)
     }
 }
