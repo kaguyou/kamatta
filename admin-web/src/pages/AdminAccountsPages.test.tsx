@@ -53,7 +53,8 @@ describe("AdminListPage (sd30) & AdminAddPage (sd31)", () => {
     fireEvent.click(screen.getByRole("button", { name: "申請する" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("申請理由を入力");
 
-    fireEvent.change(screen.getByLabelText("申請理由"), { target: { value: "異動のため" } });
+    // ラベルはデザインどおり「申請理由（必須）」
+    fireEvent.change(screen.getByLabelText(/申請理由/), { target: { value: "異動のため" } });
     fireEvent.click(screen.getByRole("button", { name: "申請する" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("2 名の承認後にすぐ停止されます");
@@ -84,7 +85,7 @@ describe("AdminListPage (sd30) & AdminAddPage (sd31)", () => {
     fireEvent.change(screen.getByLabelText(/メールアドレス/), {
       target: { value: "new@gmail.com" },
     });
-    fireEvent.change(screen.getByLabelText("申請理由"), { target: { value: "増員" } });
+    fireEvent.change(screen.getByLabelText(/申請理由/), { target: { value: "増員" } });
     fireEvent.click(screen.getByRole("button", { name: "追加を申請する" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("@g.neec.ac.jp");
 
@@ -119,7 +120,7 @@ describe("AdminListPage (sd30) & AdminAddPage (sd31)", () => {
     render(<AdminAddPage onSuccess={onSuccess} onCancel={vi.fn()} />);
 
     const nameInput = screen.getByLabelText("名前");
-    const reasonInput = screen.getByLabelText("申請理由");
+    const reasonInput = screen.getByLabelText(/申請理由/);
     // UTF-16 で切れる HTML maxLength 属性を使っていないこと
     expect(nameInput).not.toHaveAttribute("maxlength");
     expect(reasonInput).not.toHaveAttribute("maxlength");

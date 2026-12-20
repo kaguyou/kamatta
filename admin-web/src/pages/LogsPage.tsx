@@ -7,7 +7,8 @@ import {
   type AdminOperationLogEntry,
   type UserOperationLogEntry,
 } from "../api/logs";
-import { formatDateTime } from "../routes";
+import { ErrorBanner } from "../components/Banner";
+import { formatDateTime } from "../utils/dateFormat";
 
 type LogTab = "users" | "admins";
 
@@ -60,14 +61,14 @@ export function LogsPage({ onUnauthorized }: LogsPageProps) {
   }, [tab, onUnauthorized]);
 
   return (
-    <section>
-      <h2>ログ閲覧</h2>
-      <div className="tab-bar" role="tablist" aria-label="ログ種別">
+    <>
+      <h1>ログ閲覧</h1>
+      <div className="row" role="tablist" aria-label="ログの種類">
         <button
           type="button"
           role="tab"
           aria-selected={tab === "users"}
-          className={tab === "users" ? "tab-button active" : "tab-button"}
+          className={tab === "users" ? "btn m" : "btn s m"}
           onClick={() => selectTab("users")}
         >
           ユーザーログ
@@ -76,89 +77,91 @@ export function LogsPage({ onUnauthorized }: LogsPageProps) {
           type="button"
           role="tab"
           aria-selected={tab === "admins"}
-          className={tab === "admins" ? "tab-button active" : "tab-button"}
+          className={tab === "admins" ? "btn m" : "btn s m"}
           onClick={() => selectTab("admins")}
         >
           管理者ログ
         </button>
       </div>
 
-      {error && (
-        <p role="alert" className="alert-error">
-          {error}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
 
-      {!loading && !error && tab === "users" && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>日時</th>
-              <th>ユーザー</th>
-              <th>操作</th>
-              <th>詳細</th>
-            </tr>
-          </thead>
-          <tbody>
-            {userLogs.length === 0 ? (
+      {!loading && !error && (
+        <div className="card">
+          <table className="logs">
+            <thead>
               <tr>
-                <td colSpan={4} className="empty-cell">
-                  ユーザー操作ログはありません。
-                </td>
+                <th>日時</th>
+                <th>{tab === "users" ? "ユーザー" : "管理者"}</th>
+                <th>操作</th>
+                <th>対象</th>
               </tr>
-            ) : (
-              userLogs.map((log) => (
-                <tr key={log.log_id}>
-                  <td>{formatDateTime(log.logged_at)}</td>
-                  <td>
-                    {log.user_display_name ?? log.user_email} (ID: {log.user_id})
-                  </td>
-                  <td>{log.operation_label}</td>
-                  <td>{log.operation_detail ?? "—"}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {tab === "users" &&
+                (userLogs.length === 0 ? (
+                  <EmptyRow text="ユーザー操作ログはありません。" />
+                ) : (
+                  userLogs.map((log) => (
+                    <tr key={log.log_id}>
+                      <td>{formatDateTime(log.logged_at)}</td>
+                      <td>
+                        {log.user_display_name ?? log.user_email}（{log.user_email}）
+                      </td>
+                      <td>{log.operation_label}</td>
+                      <td>{log.operation_detail ?? "なし"}</td>
+                    </tr>
+                  ))
+                ))}
+              {tab === "admins" &&
+                (adminLogs.length === 0 ? (
+                  <EmptyRow text="管理者操作ログはありません。" />
+                ) : (
+                  adminLogs.map((log) => (
+                    <tr key={log.log_id}>
+                      <td>{formatDateTime(log.logged_at)}</td>
+                      <td>{log.admin_name}</td>
+                      <td>{log.operation_label}</td>
+                      <td>
+                        <div>{adminLogTarget(log)}</div>
+                        {log.operation_detail && <div className="mut">{log.operation_detail}</div>}
+                      </td>
+                    </tr>
+                  ))
+                ))}
+            </tbody>
+          </table>
+        </div>
       )}
-
-      {!loading && !error && tab === "admins" && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>日時</th>
-              <th>管理者</th>
-              <th>操作</th>
-              <th>対象</th>
-              <th>詳細</th>
-            </tr>
-          </thead>
-          <tbody>
-            {adminLogs.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="empty-cell">
-                  管理者操作ログはありません。
-                </td>
-              </tr>
-            ) : (
-              adminLogs.map((log) => (
-                <tr key={log.log_id}>
-                  <td>{formatDateTime(log.logged_at)}</td>
-                  <td>
-                    {log.admin_name} ({log.admin_email})
-                  </td>
-                  <td>{log.operation_label}</td>
-                  <td>
-                    {log.target_type} #{log.target_id}
-                  </td>
-                  <td>{log.operation_detail ?? "—"}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      )}
-    </section>
+    </>
   );
+}
+
+function EmptyRow({ text }: { text: string }) {
+  return (
+    <tr>
+      <td colSpan={4} className="empty">
+        {text}
+      </td>
+    </tr>
+  );
+}
+
+// 管理者操作ログの対象(docs/design-docs/admin-operation-log-targets.md)をデザインの「投稿 #1031」の形で書く。
+// 自分への操作(ログイン・ログアウト・プロフィールの編集)はデザインどおり「なし」
+const TARGET_LABELS: Record<string, string> = {
+  admin: "管理者",
+  permission_request: "権限申請",
+  user: "アカウント",
+  report: "通報",
+  post: "投稿",
+  event: "イベント",
+  facility_use_plan: "施設利用予定",
+};
+
+function adminLogTarget(log: AdminOperationLogEntry): string {
+  if (log.target_type === "admin" && log.target_id === log.admin_id) return "なし";
+  const label = TARGET_LABELS[log.target_type] ?? log.target_type;
+  return `${label} #${log.target_id}`;
 }

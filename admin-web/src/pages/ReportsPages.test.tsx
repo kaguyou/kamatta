@@ -233,17 +233,19 @@ describe("ReportDetailPage (sd26)", () => {
 
     render(<ReportDetailPage reportId={10} onBack={vi.fn()} />);
     expect(await screen.findByText("問題のある本文")).toBeInTheDocument();
+    // デザインに合わせ、停止理由は「アカウントを停止」で開くダイアログで書く
+    fireEvent.click(screen.getByRole("button", { name: "アカウントを停止" }));
     const textarea = screen.getByLabelText(/停止理由/);
 
     // 絵文字 501 個(UTF-16 では 1002)は送らない
     fireEvent.change(textarea, { target: { value: "😀".repeat(501) } });
-    fireEvent.click(screen.getByRole("button", { name: "アカウントを停止" }));
+    fireEvent.click(screen.getByRole("button", { name: "停止する" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("500 文字以内");
     expect(bodies).toEqual([]);
 
     // 絵文字 500 個(UTF-16 では 1000)は送る
     fireEvent.change(textarea, { target: { value: "😀".repeat(500) } });
-    fireEvent.click(screen.getByRole("button", { name: "アカウントを停止" }));
+    fireEvent.click(screen.getByRole("button", { name: "停止する" }));
     expect(await screen.findByRole("status")).toHaveTextContent("アカウントを利用停止にし");
     expect(bodies).toEqual([{ reason: "😀".repeat(500) }]);
   });
@@ -271,15 +273,16 @@ describe("ReportDetailPage (sd26)", () => {
     render(<ReportDetailPage reportId={10} onBack={vi.fn()} />);
     expect(await screen.findByText("問題のある本文")).toBeInTheDocument();
 
-    // 理由を空にするとクライアント検証で止める
+    // 理由を空にするとクライアント検証で止める(停止理由はダイアログで書く)
+    fireEvent.click(screen.getByRole("button", { name: "アカウントを停止" }));
     const textarea = screen.getByLabelText(/停止理由/);
     fireEvent.change(textarea, { target: { value: "   " } });
-    fireEvent.click(screen.getByRole("button", { name: "アカウントを停止" }));
+    fireEvent.click(screen.getByRole("button", { name: "停止する" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("停止理由を入力してください");
 
     // 理由を入れて送信し 409 → 詳細は消えずエラーを出して再取得する
     fireEvent.change(textarea, { target: { value: "繰り返しの違反" } });
-    fireEvent.click(screen.getByRole("button", { name: "アカウントを停止" }));
+    fireEvent.click(screen.getByRole("button", { name: "停止する" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "このアカウントはすでに利用停止中です",

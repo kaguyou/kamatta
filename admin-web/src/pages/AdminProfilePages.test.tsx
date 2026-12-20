@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getStoredToken, setStoredToken } from "../api/client";
+import { Layout } from "../components/Layout";
 import { AdminProfileEditPage } from "./AdminProfileEditPage";
 import { AdminProfilePage } from "./AdminProfilePage";
 
@@ -25,13 +26,19 @@ describe("AdminProfilePage (sd34) & AdminProfileEditPage (sd35)", () => {
         .mockResolvedValueOnce(new Response(JSON.stringify({ status: "logged_out" }))),
     );
 
-    render(<AdminProfilePage onNavigateEdit={vi.fn()} onLoggedOut={onLoggedOut} />);
+    // デザイン(P2-Admin-Logout-Confirm)ではログアウトはサイドナビの下端にある
+    render(
+      <Layout currentRoute="profile" onNavigate={vi.fn()} onLoggedOut={onLoggedOut}>
+        <AdminProfilePage onNavigateEdit={vi.fn()} onUnauthorized={vi.fn()} />
+      </Layout>,
+    );
 
     expect(await screen.findByText("管理者太郎")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
-    expect(screen.getByRole("dialog", { name: "ログアウトの確認" })).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "ログアウトしますか？" });
+    expect(dialog).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "ログアウトする" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "ログアウト" }));
     await waitFor(() => expect(onLoggedOut).toHaveBeenCalledTimes(1));
     expect(getStoredToken()).toBeNull();
   });
@@ -47,7 +54,8 @@ describe("AdminProfilePage (sd34) & AdminProfileEditPage (sd35)", () => {
 
     render(<AdminProfileEditPage onSaved={onSaved} onCancel={vi.fn()} />);
 
-    const nameInput = (await screen.findByLabelText("名前(変更不可)")) as HTMLInputElement;
+    // ラベルはデザインどおり「名前」(変更できないことは欄の下に書く)
+    const nameInput = (await screen.findByLabelText("名前")) as HTMLInputElement;
     expect(nameInput).toBeDisabled();
     expect(nameInput.value).toBe("管理者太郎");
 
@@ -122,7 +130,9 @@ describe("AdminProfilePage (sd34) & AdminProfileEditPage (sd35)", () => {
     const validPng = new File(["png-bytes"], "avatar.png", { type: "image/png" });
     fireEvent.change(fileInput, { target: { files: [validPng] } });
     await waitFor(() => expect(cropImage).toHaveBeenCalledWith(validPng));
-    const previewImg = (await screen.findByAltText("プレビュー")) as HTMLImageElement;
+    const previewImg = (await screen.findByAltText(
+      "選んだ新しいプロフィール画像",
+    )) as HTMLImageElement;
     expect(previewImg.src).toBe("data:image/png;base64,Y3JvcHBlZA==");
 
     // sd35-14〜26: 保存で一時 URL 発行 → PUT → PATCH
@@ -170,7 +180,7 @@ describe("AdminProfilePage (sd34) & AdminProfileEditPage (sd35)", () => {
       ),
     );
 
-    render(<AdminProfilePage onNavigateEdit={vi.fn()} onLoggedOut={vi.fn()} />);
+    render(<AdminProfilePage onNavigateEdit={vi.fn()} onUnauthorized={vi.fn()} />);
     const img = (await screen.findByAltText("管理者太郎")) as HTMLImageElement;
     expect(img.getAttribute("src")).toBe("/api/dev/media/files/admin-tok");
   });

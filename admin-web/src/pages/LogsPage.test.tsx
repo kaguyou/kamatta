@@ -50,7 +50,8 @@ describe("LogsPage (sd29)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "管理者ログ" }));
 
     expect(await screen.findByText("アカウントの停止解除")).toBeInTheDocument();
-    expect(screen.getByText("user #10")).toBeInTheDocument();
+    // 対象はデザインの「アカウント user_21」「投稿 #1031」に合わせて種類を日本語で書く
+    expect(screen.getByText("アカウント #10")).toBeInTheDocument();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 });
