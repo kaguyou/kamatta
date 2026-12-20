@@ -17,6 +17,7 @@ Android と iOS の両方で `commonMain` から同じアイコンとフォン�
 - タイポグラフィは Material3 の各スタイルのフォントを Noto Sans JP にし、行の高さ(Material の固定値)と字間を外して Android の TextView と同じくフォントなりにする。レイアウトが行の高さを指定している所だけ画面で `lineHeight` を付ける
 - アイコンは `KamattaIcon(Res.drawable.ic_..., ...)` で色を付けて描き、トップバー・下部ナビ・ボタン・入力欄・ダイアログなどの共通部品は `android/shared/src/commonMain/kotlin/jp/kamatta/app/ui/KamattaComponents.kt` に集める
 - 例外: `ic_shape_cd5d5.xml`(動画の再生の印)は線幅 0 で塗りも無く、そのままでは見えないので、`composeResources` の写しにだけ `fillColor` を足す(写し元の `docs/references/` は変えない)
+- 例外: 弧(`a`)の旗を詰めて書いた `pathData`(例 `a7 7 0 100 14 7 7 0 000-14z`)は Compose の読み取りで円の半分が欠ける(検索・人・時計などのアイコン 37 個)。`composeResources` の写しだけ、旗を空白で区切り弧ごとに `a` を書き直す。形は変わらない(書き直し前後を SVG で描いて画素が一致することを確かめた)
 
 ## 検討した選択肢
 | 選択肢 | 利点 | 欠点 |
