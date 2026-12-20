@@ -108,11 +108,16 @@ export function LogsPage({ onUnauthorized }: LogsPageProps) {
                     <tr key={log.log_id}>
                       <td>{formatDateTime(log.logged_at)}</td>
                       <td>
-                        {log.user_display_name ?? log.user_email}（{log.user_email}）
+                        {/* 名前が無いときはメールアドレスを 1 回だけ出す。2 行目に利用者の ID */}
+                        {log.user_display_name
+                          ? `${log.user_display_name}（${log.user_email}）`
+                          : log.user_email}
+                        <div className="mut">ID {log.user_id}</div>
                       </td>
                       <td>{log.operation_label}</td>
                       <td title={log.operation_detail ?? undefined}>
                         {formatLogTarget(log.target_type, log.target_id)}
+                        <LogDetail detail={log.operation_detail} />
                       </td>
                     </tr>
                   ))
@@ -126,7 +131,10 @@ export function LogsPage({ onUnauthorized }: LogsPageProps) {
                       <td>{formatDateTime(log.logged_at)}</td>
                       <td>{log.admin_name}</td>
                       <td>{log.operation_label}</td>
-                      <td title={log.operation_detail ?? undefined}>{adminLogTarget(log)}</td>
+                      <td title={log.operation_detail ?? undefined}>
+                        {adminLogTarget(log)}
+                        <LogDetail detail={log.operation_detail} />
+                      </td>
                     </tr>
                   ))
                 ))}
@@ -148,8 +156,14 @@ function EmptyRow({ text }: { text: string }) {
   );
 }
 
-// 管理者操作ログの対象。自分への操作(ログイン・ログアウト・プロフィールの編集)はデザインどおり「なし」。
-// 操作の詳しい内容(operation_detail)はデザインに無いので、セルに重ねたときの説明(title)で見せる
+// 操作の詳しい内容(operation_detail)はデザインに無い。title だけだとキーボード・タッチ・読み上げで
+// 読めないので、「対象」の下に薄い字で出す(セルの title にも残す)
+function LogDetail({ detail }: { detail: string | null }) {
+  if (!detail) return null;
+  return <div className="mut">{detail}</div>;
+}
+
+// 管理者操作ログの対象。自分への操作(ログイン・ログアウト・プロフィールの編集)はデザインどおり「なし」
 function adminLogTarget(log: AdminOperationLogEntry): string {
   if (log.target_type === "admin" && log.target_id === log.admin_id) return "なし";
   return formatLogTarget(log.target_type, log.target_id);

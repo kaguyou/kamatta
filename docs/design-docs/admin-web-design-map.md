@@ -13,8 +13,8 @@
 | P2-Admin-Report-Detail | sd26 `ReportDetailPage` `#/reports/{id}` | 未対応の投稿の通報 | 合わせた | 停止理由はデザインに無いので、「アカウントを停止」で停止申請と同じ形のダイアログを開く |
 | P2-Admin-Search | sd27 `AdminSearchPage` `#/search` | ユーザー検索の結果 | 一部 | 「アカウント」列はメールアドレス(デザインの「user_14」に当たる値が無い) |
 | P2-Admin-Timeline | sd28 `AdminTimelinePage` `#/timeline` | 一覧 | 合わせた | ページ送りの行は 2 ページ以上のときだけ出る(デザインは 1 ページ分) |
-| P2-Admin-Logs | sd29 `LogsPage` `#/logs` | ユーザーログ | 合わせた | 「対象」は backend が操作内容から読み取った種類と ID を「投稿 #1042」の形で出す(操作の詳しい内容はセルの title)。件数とページ送りは #149 |
-| P2-Admin-Logs-Admin | sd29 `LogsPage` `#/logs` | 管理者ログ | 合わせた | 「対象」は「権限申請 #1」の形。操作の詳しい内容はセルの title |
+| P2-Admin-Logs | sd29 `LogsPage` `#/logs` | ユーザーログ | 合わせた | 「対象」は backend が操作内容から読み取った種類と ID を「投稿 #1042」の形で出す。操作の詳しい内容はデザインに無いが、対象の下に薄い字で出す(title だけだとキーボード・タッチ・読み上げで読めない。セルの title にも残す)。「ユーザー」はデザインの「佐藤 健（user_14）」に当たる値が無いので「名前（メールアドレス）」、名前が無いときはメールアドレスだけ。2 行目に薄い字で「ID 21」。件数とページ送りは #149 |
+| P2-Admin-Logs-Admin | sd29 `LogsPage` `#/logs` | 管理者ログ | 合わせた | 「対象」は「権限申請 #1」の形。操作の詳しい内容は対象の下に薄い字で出す(セルの title にも残す) |
 | P2-Admin-List | sd30 `AdminListPage` `#/admins` | 一覧 | 一部 | 「権限」列は出さない(ADR-0049、#151) |
 | P2-Admin-List-Suspend | sd30 `AdminListPage` | 停止申請のダイアログ | 合わせた | — |
 | P2-Admin-Add | sd31 `AdminAddPage` `#/admins/new` | 入力 | 一部 | 「権限」の選択は出さない(ADR-0049、#151)。文字数の数え(「0 / 100 文字」)を残した |

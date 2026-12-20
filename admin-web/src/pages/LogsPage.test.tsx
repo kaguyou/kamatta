@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { LogsPage } from "./LogsPage";
 
 describe("LogsPage (sd29)", () => {
@@ -111,6 +111,87 @@ describe("LogsPage (sd29)", () => {
     expect(postCell).toHaveAttribute("title", "post_id=1042");
     expect(screen.getByText("イベント #212")).toBeInTheDocument();
     expect(screen.getByText("なし")).toBeInTheDocument();
-    expect(screen.queryByText("post_id=1042")).not.toBeInTheDocument();
+    // title だけだとキーボード・タッチ・読み上げで読めないので、対象の下に薄い字でも出す(レビュー対応)
+    expect(within(postCell).getByText("post_id=1042")).toHaveClass("mut");
+  });
+
+  it("ユーザーの列は名前(メールアドレス)と 2 行目に ID、名前が無いときはメールアドレスを 1 回だけ出す", async () => {
+    const base = {
+      logged_at: "2026-12-17T10:00:00Z",
+      operation: 1,
+      operation_label: "ログイン",
+      operation_detail: null,
+      target_type: null,
+      target_id: null,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              logs: [
+                {
+                  ...base,
+                  log_id: 2,
+                  user_id: 21,
+                  user_display_name: "学生太郎",
+                  user_email: "a024c0001@g.neec.ac.jp",
+                },
+                {
+                  ...base,
+                  log_id: 1,
+                  user_id: 22,
+                  user_display_name: null,
+                  user_email: "a024c0002@g.neec.ac.jp",
+                },
+              ],
+            }),
+          ),
+      ),
+    );
+
+    render(<LogsPage />);
+
+    const named = await screen.findByText("学生太郎（a024c0001@g.neec.ac.jp）");
+    expect(within(named).getByText("ID 21")).toHaveClass("mut");
+    const unnamed = screen.getByText("a024c0002@g.neec.ac.jp");
+    expect(unnamed.tagName).toBe("TD");
+    expect(within(unnamed).getByText("ID 22")).toHaveClass("mut");
+    expect(screen.getAllByText(/a024c0002@g\.neec\.ac\.jp/)).toHaveLength(1);
+  });
+
+  it("管理者ログでも操作の詳しい内容を対象の下に出す", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              logs: [
+                {
+                  log_id: 5,
+                  admin_id: 1,
+                  admin_name: "管理者太郎",
+                  admin_email: "dev-admin@g.neec.ac.jp",
+                  logged_at: "2026-12-17T11:00:00Z",
+                  operation: 8,
+                  operation_label: "アカウントの停止解除",
+                  target_type: "user",
+                  target_id: 10,
+                  operation_detail: "reason=誤って停止",
+                },
+              ],
+            }),
+          ),
+      ),
+    );
+
+    render(<LogsPage />);
+    fireEvent.click(screen.getByRole("tab", { name: "管理者ログ" }));
+
+    const cell = await screen.findByText("アカウント #10");
+    expect(cell).toHaveAttribute("title", "reason=誤って停止");
+    expect(within(cell).getByText("reason=誤って停止")).toHaveClass("mut");
   });
 });
