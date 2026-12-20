@@ -140,7 +140,7 @@ fun FollowListScreen(
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
             )
 
-            // 名前検索 + 絞り込みボタン(sd21-22〜29。検索はキーボードの検索キーで実行する)
+            // 名前検索 + 絞り込みボタン(sd21-22〜29。検索はキーボードの検索キーか、欄の右端の検索ボタンで実行する)
             KamattaSearchField(
                 value = ui.searchQuery,
                 onValueChange = { presenter.updateSearchQuery(it) },
@@ -149,11 +149,14 @@ fun FollowListScreen(
                 keyboardActions = KeyboardActions(onSearch = { scope.launch { presenter.submitSearch() } }),
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
                 trailing = {
-                    FilterIconButton(
-                        active = ui.filter.isActive,
-                        onClick = { showFilterDialog = true },
-                        contentDescription = "カレッジ・学科で絞り込む",
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SearchSubmitButton(onClick = { scope.launch { presenter.submitSearch() } })
+                        FilterIconButton(
+                            active = ui.filter.isActive,
+                            onClick = { showFilterDialog = true },
+                            contentDescription = "カレッジ・学科で絞り込む",
+                        )
+                    }
                 },
             )
 

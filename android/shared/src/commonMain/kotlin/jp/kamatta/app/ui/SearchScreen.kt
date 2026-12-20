@@ -101,11 +101,15 @@ fun SearchScreen(
                 keyboardActions = KeyboardActions(onSearch = { scope.launch { presenter.submitSearch() } }),
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
                 trailing = {
-                    FilterIconButton(
-                        active = state.filter.isActive,
-                        onClick = { onOpenFilter(state.filter) },
-                        contentDescription = "検索条件を絞り込む",
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // キーボードの検索キーと同じ検索(レビュー対応: 見える検索ボタン)
+                        SearchSubmitButton(onClick = { scope.launch { presenter.submitSearch() } })
+                        FilterIconButton(
+                            active = state.filter.isActive,
+                            onClick = { onOpenFilter(state.filter) },
+                            contentDescription = "検索条件を絞り込む",
+                        )
+                    }
                 },
             )
         } else {
@@ -482,6 +486,7 @@ private fun SearchResultsTopBar(
                 ) {
                     KamattaIcon(Res.drawable.ic_search_18, null, 18.dp, KamattaColors.TextSecondary)
                     Box(Modifier.weight(1f).padding(start = 10.dp)) { inner() }
+                    SearchSubmitButton(onClick = onSubmit)
                     FilterIconButton(
                         active = filterActive,
                         onClick = onOpenFilter,

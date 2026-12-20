@@ -686,6 +686,30 @@ fun StatusBadge(
     )
 }
 
+/**
+ * 検索欄の右端の検索ボタン(虫めがね 20dp・40dp・角丸 12・primary_container の地)。
+ * キーボードの検索キーと同じ検索を実行する(キーボードに検索キーが無い・閉じたときにも押せるように)。押せる範囲は 48dp 以上。
+ */
+@Composable
+fun SearchSubmitButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "検索",
+) {
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(KamattaColors.PrimaryContainer)
+            .kamattaClickable(onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        KamattaIcon(Res.drawable.ic_search, null, 20.dp, KamattaColors.OnPrimaryContainer)
+    }
+}
+
 /** 絞り込みボタン(fragment_events.xml btn6: 40dp・ic_shape_ea6f8 20dp。絞り込み中は右上に primary の丸 12dp + 白線 2dp)。 */
 @Composable
 fun FilterIconButton(
