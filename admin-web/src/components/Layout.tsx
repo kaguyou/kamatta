@@ -42,7 +42,7 @@ export function Layout({ currentRoute, onNavigate, onLoggedOut, children }: Layo
     <div className="ad">
       <aside className="sb">
         <h2>学内SNS 管理</h2>
-        <nav aria-label="管理者メニュー" style={{ display: "contents" }}>
+        <nav aria-label="管理者メニュー" className="sb-nav">
           {NAV_ITEMS.map((item) => {
             const active = isActive(item.route, currentRoute);
             return (

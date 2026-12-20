@@ -77,6 +77,13 @@ button:not(:disabled) {
   font-size: 16px;
 }
 
+/* サイドナビの項目の並び。.sb と同じ縦並び・間隔 4px(display: contents は読み上げで nav が消えるブラウザがあるので使わない) */
+.sb-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .nv {
   min-height: 44px;
   border: 0;
