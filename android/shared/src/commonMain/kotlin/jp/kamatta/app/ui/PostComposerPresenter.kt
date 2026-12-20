@@ -13,6 +13,7 @@ import jp.kamatta.app.platform.MediaPickResult
 import jp.kamatta.app.platform.MediaPicker
 import jp.kamatta.app.platform.PickedMedia
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -319,7 +320,7 @@ class PostComposerPresenter(
             _state.update { it.copy(validationError = "本文を入力してください") }
             return false
         }
-        if (trimmedBody.length > 300) {
+        if (trimmedBody.codePointLength() > 300) {
             _state.update { it.copy(validationError = "本文は 300 文字以内で入力してください") }
             return false
         }
@@ -333,7 +334,7 @@ class PostComposerPresenter(
                 _state.update { it.copy(validationError = "アンケートの選択肢は 2〜4 個入力してください") }
                 return false
             }
-            if (nonEmpty.any { it.length > 30 }) {
+            if (nonEmpty.any { it.codePointLength() > 30 }) {
                 _state.update { it.copy(validationError = "アンケートの選択肢は 30 文字以内にしてください") }
                 return false
             }

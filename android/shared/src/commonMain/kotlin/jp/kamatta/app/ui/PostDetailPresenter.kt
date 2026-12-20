@@ -4,6 +4,7 @@ import jp.kamatta.app.data.ApiException
 import jp.kamatta.app.data.PostApi
 import jp.kamatta.app.data.PostItem
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -77,7 +78,7 @@ class PostDetailPresenter(
             _state.update { it.copy(validationError = "コメントを入力してください") }
             return false
         }
-        if (text.length > 300) {
+        if (text.codePointLength() > 300) {
             _state.update { it.copy(validationError = "コメントは 300 文字以内で入力してください") }
             return false
         }

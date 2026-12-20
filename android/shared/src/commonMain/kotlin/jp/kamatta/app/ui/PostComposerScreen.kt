@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.launch
 
 @Composable
@@ -350,7 +351,7 @@ fun PostComposerScreen(
                 onValueChange = { presenter.updateBody(it) },
                 modifier = Modifier.fillMaxWidth().height(150.dp),
                 placeholder = { Text("いま何してる？学内の出来事を共有しよう") },
-                supportingText = { Text("${ui.body.length} / 300") },
+                supportingText = { Text("${ui.body.codePointLength()} / 300") },
             )
 
             // オプションチップ(公開範囲・場所・アンケート: fragment_post_new_d.xml)

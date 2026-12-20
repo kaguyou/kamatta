@@ -105,4 +105,50 @@ describe("AdminListPage (sd30) & AdminAddPage (sd31)", () => {
     await screen.findByRole("button", { name: "追加を申請する" });
     expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("2 名の承認後にすぐ追加"));
   });
+
+  it("sd31: 名前(100)と申請理由(500)の文字数上限は絵文字をコードポイント単位で数える", async () => {
+    const emoji = "😀";
+    const onSuccess = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ request_id: 12, request_status: "pending" }), {
+        status: 201,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<AdminAddPage onSuccess={onSuccess} onCancel={vi.fn()} />);
+
+    const nameInput = screen.getByLabelText("名前");
+    const reasonInput = screen.getByLabelText("申請理由");
+    // UTF-16 で切れる HTML maxLength 属性を使っていないこと
+    expect(nameInput).not.toHaveAttribute("maxlength");
+    expect(reasonInput).not.toHaveAttribute("maxlength");
+
+    fireEvent.change(screen.getByLabelText(/メールアドレス/), {
+      target: { value: "emoji-admin@g.neec.ac.jp" },
+    });
+
+    // 名前 101 絵文字は弾く
+    fireEvent.change(nameInput, { target: { value: emoji.repeat(101) } });
+    fireEvent.change(reasonInput, { target: { value: "理由" } });
+    fireEvent.click(screen.getByRole("button", { name: "追加を申請する" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("100 文字以内");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 名前 100 絵文字(UTF-16 では 200 単位) + 申請理由 501 絵文字は理由で弾く
+    fireEvent.change(nameInput, { target: { value: emoji.repeat(100) } });
+    fireEvent.change(reasonInput, { target: { value: emoji.repeat(501) } });
+    fireEvent.click(screen.getByRole("button", { name: "追加を申請する" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 文字以内");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 名前 100 絵文字 + 申請理由 500 絵文字(UTF-16 では 1000 単位)は送信できる
+    fireEvent.change(reasonInput, { target: { value: emoji.repeat(500) } });
+    expect(screen.getByText("100 / 100 文字")).toBeInTheDocument();
+    expect(screen.getByText("500 / 500 文字")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "追加を申請する" }));
+    await screen.findByRole("button", { name: "追加を申請する" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 });

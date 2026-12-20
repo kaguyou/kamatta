@@ -821,4 +821,31 @@ class EventPresentersTest {
         p.selectDeadlineTime(7, 30)
         assertEquals("2026-12-25 07:30", p.state.value.deadlineText)
     }
+
+    @Test
+    fun sd08_sd09_イベントの説明と質問の上限は絵文字をコードポイント単位で数える() = runTest {
+        val emoji = "\uD83D\uDE00"
+        val api = FakeEventApi()
+        val detailPresenter = EventDetailPresenter(5, api, FakeEventTokenStorage())
+        detailPresenter.load()
+
+        detailPresenter.updateQuestionInput(emoji.repeat(EVENT_TEXT_MAX_LENGTH + 1))
+        assertFalse(detailPresenter.postQuestion())
+        detailPresenter.updateQuestionInput(emoji.repeat(EVENT_TEXT_MAX_LENGTH))
+        assertTrue(detailPresenter.postQuestion())
+
+        val editorPresenter = editor(api)
+        editorPresenter.loadInitial()
+        editorPresenter.updateTitle("絵文字テスト")
+        editorPresenter.selectStartTime(17, 0)
+        editorPresenter.selectEndTime(19, 0)
+        editorPresenter.selectFacility(12)
+        editorPresenter.updateDescription(emoji.repeat(801))
+        assertFalse(editorPresenter.submit())
+        assertEquals("説明は 800 文字以内で入力してください", editorPresenter.state.value.fieldErrors[EventField.DESCRIPTION])
+
+        editorPresenter.updateDescription(emoji.repeat(800))
+        assertTrue(editorPresenter.submit())
+        assertEquals(emoji.repeat(800), api.createRequest?.description)
+    }
 }
