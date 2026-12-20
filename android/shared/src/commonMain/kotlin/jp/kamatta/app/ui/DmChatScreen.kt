@@ -26,6 +26,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -369,6 +370,8 @@ private fun DmBarButton(
 ) {
     Box(
         modifier = Modifier
+            // 見た目は 44dp のまま、押せる範囲は 48dp 以上にする
+            .minimumInteractiveComponentSize()
             .size(44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (enabled) KamattaColors.PrimaryContainer else KamattaColors.Border)

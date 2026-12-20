@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -33,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -152,6 +155,8 @@ fun TopBarIconButton(
 ) {
     Box(
         modifier = modifier
+            // 見た目は 44dp のまま、押せる範囲は 48dp 以上にする
+            .minimumInteractiveComponentSize()
             .size(44.dp)
             .clip(RoundedCornerShape(12.dp))
             .then(
@@ -170,6 +175,7 @@ fun TopBarIconButton(
 fun ProfileCircleButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(44.dp)
             .clip(CircleShape)
             .background(KamattaColors.Avatar)
@@ -297,7 +303,8 @@ fun KamattaBottomNav(
             .fillMaxWidth()
             .height(80.dp)
             .background(KamattaColors.Surface)
-            .topBorder(KamattaColors.Border),
+            .topBorder(KamattaColors.Border)
+            .selectableGroup(),
     ) {
         bottomNavItems(selected, hasUnreadDm).forEach { item ->
             val color = if (item.selected) KamattaColors.OnPrimaryContainer else KamattaColors.TextSecondary
@@ -305,7 +312,8 @@ fun KamattaBottomNav(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxSize()
-                    .clickable(role = Role.Tab) { onSelect(item.tab) }
+                    // 選択中を TalkBack に伝える(「選択済み」と読む)
+                    .selectable(selected = item.selected, role = Role.Tab) { onSelect(item.tab) }
                     .semantics {
                         contentDescription = if (item.showBadge) "${item.tab.label}(未読あり)" else item.tab.label
                     }
@@ -409,7 +417,8 @@ fun SegmentedTabs(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(KamattaColors.CE9ECF3),
+            .background(KamattaColors.CE9ECF3)
+            .selectableGroup(),
     ) {
         labels.forEachIndexed { index, label ->
             val selected = index == selectedIndex
@@ -419,7 +428,7 @@ fun SegmentedTabs(
                     .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .then(if (selected) Modifier.background(KamattaColors.White) else Modifier)
-                    .clickable(role = Role.Tab) { onSelect(index) }
+                    .selectable(selected = selected, role = Role.Tab) { onSelect(index) }
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -450,7 +459,8 @@ fun InsetSegmentedTabs(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(KamattaColors.SegmentBackground)
-            .padding(3.dp),
+            .padding(3.dp)
+            .selectableGroup(),
     ) {
         labels.forEachIndexed { index, label ->
             val selected = index == selectedIndex
@@ -466,7 +476,7 @@ fun InsetSegmentedTabs(
                         },
                     )
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(role = Role.Tab) { onSelect(index) }
+                    .selectable(selected = selected, role = Role.Tab) { onSelect(index) }
                     .padding(horizontal = 6.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -497,7 +507,8 @@ fun UnderlineTabs(
             .fillMaxWidth()
             .background(KamattaColors.Surface)
             .bottomBorder(KamattaColors.Border)
-            .padding(start = 8.dp, end = 8.dp, bottom = 1.dp),
+            .padding(start = 8.dp, end = 8.dp, bottom = 1.dp)
+            .selectableGroup(),
     ) {
         labels.forEachIndexed { index, label ->
             val selected = index == selectedIndex
@@ -506,7 +517,7 @@ fun UnderlineTabs(
                     .weight(1f)
                     .heightIn(min = 46.dp)
                     .then(if (selected) Modifier.bottomBorder(KamattaColors.Primary, 3.dp) else Modifier)
-                    .clickable(role = Role.Tab) { onSelect(index) }
+                    .selectable(selected = selected, role = Role.Tab) { onSelect(index) }
                     .padding(bottom = 3.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -531,6 +542,7 @@ fun UnderlineTabs(
 fun RemovableChip(label: String, onRemove: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 30.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(KamattaColors.PrimaryContainer)
@@ -684,6 +696,7 @@ fun FilterIconButton(
 ) {
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(40.dp)
             .clip(RoundedCornerShape(12.dp))
             .kamattaClickable(onClick = onClick)
@@ -842,6 +855,7 @@ fun IconCountButton(
 ) {
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = minHeight)
             .clip(RoundedCornerShape(8.dp))
             .kamattaClickable(onClick = onClick)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -255,6 +256,8 @@ fun PostCard(
                 onReport != null && !post.canDelete -> {
                     Box(
                         modifier = Modifier
+                            // 見た目は 44dp のまま、押せる範囲は 48dp 以上にする
+                            .minimumInteractiveComponentSize()
                             .width(44.dp)
                             .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
@@ -284,6 +287,7 @@ private fun RowScope.PostActionButton(
     Row(
         modifier = Modifier
             .weight(1f)
+            .minimumInteractiveComponentSize()
             .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
@@ -311,6 +315,7 @@ private fun PostMenuButton(items: List<PostMenuItem>) {
     Box {
         Box(
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .width(44.dp)
                 .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(8.dp))
