@@ -92,4 +92,27 @@ class JstDateTest {
         assertEquals(null, JstDate.parse("2026-02-30"))
         assertEquals(null, jstDateAndTimeToUtcIso("2026-12-17", "25:00"))
     }
+
+    @Test
+    fun DatePickerとTimePicker用の日時変換がうるう日や0埋めを正しく扱う() {
+        val dec24 = JstDate(2026, 12, 24)
+        assertEquals(dec24, jstDateFromUtcMidnightMillis(dec24.toUtcMidnightMillis()))
+
+        val leapDay = JstDate(2028, 2, 29)
+        assertEquals(leapDay, jstDateFromUtcMidnightMillis(leapDay.toUtcMidnightMillis()))
+
+        val epoch = JstDate(1970, 1, 1)
+        assertEquals(0L, epoch.toUtcMidnightMillis())
+        assertEquals(epoch, jstDateFromUtcMidnightMillis(0L))
+
+        assertEquals("09:05", formatHourMinute(9, 5))
+        assertEquals("00:00", formatHourMinute(0, 0))
+        assertEquals("23:59", formatHourMinute(23, 59))
+        assertEquals(9 to 5, parseHourMinute("09:05"))
+        assertEquals(null, parseHourMinute("24:00"))
+        assertEquals(null, parseHourMinute("invalid"))
+        assertEquals("2026-12-23" to "23:59", splitJstDateTime("2026-12-23 23:59"))
+        assertEquals("2026-12-23" to "23:59", splitJstDateTime("2026-12-23T23:59"))
+        assertEquals(null, splitJstDateTime("2026-12-23"))
+    }
 }

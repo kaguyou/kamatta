@@ -15,11 +15,16 @@ import jp.kamatta.app.platform.MediaPickResult
 import jp.kamatta.app.platform.MediaPicker
 import jp.kamatta.app.platform.PickedMedia
 import jp.kamatta.app.platform.TokenStorage
+import jp.kamatta.app.util.JstDate
+import jp.kamatta.app.util.codePointLength
+import jp.kamatta.app.util.formatHourMinute
 import jp.kamatta.app.util.formatJstDate
 import jp.kamatta.app.util.formatJstDateTime
 import jp.kamatta.app.util.formatJstTime
+import jp.kamatta.app.util.jstDateFromUtcMidnightMillis
 import jp.kamatta.app.util.parseJstDateTimeStringToUtcIso
 import jp.kamatta.app.util.parseJstDateTimeToUtcIso
+import jp.kamatta.app.util.splitJstDateTime
 import jp.kamatta.app.util.todayJst
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +82,12 @@ data class EventEditorUiState(
     val submitLabel: String get() = if (isEdit) "更新する" else "投稿する"
 
     val showsCover: Boolean get() = newCover != null || (hasExistingCover && !clearCover)
+
+    /** 申込締切の日付部分(`YYYY-MM-DD`)。未設定・形式不正なら空文字。 */
+    val deadlineDateText: String get() = splitJstDateTime(deadlineText)?.first.orEmpty()
+
+    /** 申込締切の時刻部分(`HH:MM`)。未設定・形式不正なら空文字。 */
+    val deadlineTimeText: String get() = splitJstDateTime(deadlineText)?.second.orEmpty()
 }
 
 /** sd09 イベント投稿・編集画面の Presenter。eventId が null なら新規。 */
@@ -88,7 +99,7 @@ class EventEditorPresenter(
     private val tokenStorage: TokenStorage,
     private val mediaPicker: MediaPicker,
     /** 日付の初期値(日本時間の今日)。テストでは固定の日付を渡す。 */
-    today: String = todayJst(),
+    private val today: String = todayJst(),
 ) {
     private val _state = MutableStateFlow(EventEditorUiState(eventId = eventId, dateText = today))
     val state: StateFlow<EventEditorUiState> = _state.asStateFlow()
@@ -180,6 +191,52 @@ class EventEditorPresenter(
     fun updateCapacity(value: String) = edit(EventField.CAPACITY) { it.copy(capacityText = value) }
     fun updateDeadline(value: String) = edit(EventField.DEADLINE) { it.copy(deadlineText = value) }
     fun updateDescription(value: String) = edit(EventField.DESCRIPTION) { it.copy(description = value) }
+
+    /** sd09: Material3 `DatePicker` で選んだ開催日(UTC 00:00 ミリ秒)を反映する。 */
+    fun selectDateMillis(utcMidnightMillis: Long) {
+        updateDate(jstDateFromUtcMidnightMillis(utcMidnightMillis).toIsoDate())
+    }
+
+    /** sd09: Material3 `TimePicker` で選んだ開始時刻を反映する。 */
+    fun selectStartTime(hour: Int, minute: Int) {
+        updateStartTime(formatHourMinute(hour, minute))
+    }
+
+    /** sd09: Material3 `TimePicker` で選んだ終了時刻を反映する。 */
+    fun selectEndTime(hour: Int, minute: Int) {
+        updateEndTime(formatHourMinute(hour, minute))
+    }
+
+    /** sd09: Material3 `TimePicker` で選んだ開場時刻を反映する。 */
+    fun selectDoorsOpenTime(hour: Int, minute: Int) {
+        updateDoorsOpen(formatHourMinute(hour, minute))
+    }
+
+    /** sd09: 開場時刻を未設定に戻す。 */
+    fun clearDoorsOpen() {
+        updateDoorsOpen("")
+    }
+
+    /** sd09: Material3 `DatePicker` で選んだ申込締切の日付を反映する(時刻未設定なら 23:59)。 */
+    fun selectDeadlineDateMillis(utcMidnightMillis: Long) {
+        val dateYmd = jstDateFromUtcMidnightMillis(utcMidnightMillis).toIsoDate()
+        val timeHm = splitJstDateTime(_state.value.deadlineText)?.second ?: "23:59"
+        updateDeadline("$dateYmd $timeHm")
+    }
+
+    /** sd09: Material3 `TimePicker` で選んだ申込締切の時刻を反映する(日付未設定なら開催日または今日)。 */
+    fun selectDeadlineTime(hour: Int, minute: Int) {
+        val timeHm = formatHourMinute(hour, minute)
+        val dateYmd = splitJstDateTime(_state.value.deadlineText)?.first
+            ?: JstDate.parse(_state.value.dateText)?.toIsoDate()
+            ?: today
+        updateDeadline("$dateYmd $timeHm")
+    }
+
+    /** sd09: 申込締切を未設定に戻す。 */
+    fun clearDeadline() {
+        updateDeadline("")
+    }
 
     /** 開催形式(学内・学外・オンライン)をラジオボタンで選ぶ(product-specs/イベント.md)。 */
     fun selectVenueType(type: EventVenueTypeOption) {
@@ -464,7 +521,7 @@ class EventEditorPresenter(
                 place = s.place.trim()
                 if (place.isEmpty()) {
                     errors[EventField.PLACE] = "開催場所または URL を入力してください"
-                } else if (place.length > 500) {
+                } else if (place.codePointLength() > 500) {
                     errors[EventField.PLACE] = "場所は 500 文字以内で入力してください"
                 }
             }
@@ -490,7 +547,7 @@ class EventEditorPresenter(
         }
 
         val description = s.description.trim()
-        if (description.length > 800) errors[EventField.DESCRIPTION] = "説明は 800 文字以内で入力してください"
+        if (description.codePointLength() > 800) errors[EventField.DESCRIPTION] = "説明は 800 文字以内で入力してください"
 
         _state.update { it.copy(fieldErrors = errors) }
         if (errors.isNotEmpty() || startsAt == null || endsAt == null) return null

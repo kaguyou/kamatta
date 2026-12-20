@@ -1,7 +1,9 @@
 package jp.kamatta.app.ui
 
 // sd09 イベント投稿・編集画面(fragment_event_new.xml / fragment_event_edit.xml。部屋の欄は product-specs/施設.md により置かず、施設から選ぶ)。
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,21 +16,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +48,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.EventVenueTypeOption
+import jp.kamatta.app.util.JstDate
+import jp.kamatta.app.util.parseHourMinute
+import jp.kamatta.app.util.toUtcMidnightMillis
 import kotlinx.coroutines.launch
+
+private enum class ActiveEventPicker {
+    DATE,
+    START_TIME,
+    END_TIME,
+    DOORS_OPEN_TIME,
+    DEADLINE_DATE,
+    DEADLINE_TIME,
+}
 
 @Composable
 fun EventEditorScreen(
@@ -47,9 +71,90 @@ fun EventEditorScreen(
 ) {
     val ui by presenter.state.collectAsState()
     val scope = rememberCoroutineScope()
+    var activePicker by remember { mutableStateOf<ActiveEventPicker?>(null) }
 
     LaunchedEffect(presenter) { presenter.loadInitial() }
     LaunchedEffect(ui.sessionExpired) { if (ui.sessionExpired) onSessionExpired() }
+
+    when (activePicker) {
+        ActiveEventPicker.DATE -> {
+            EventDatePickerDialog(
+                initialSelectedDateMillis = JstDate.parse(ui.dateText)?.toUtcMidnightMillis(),
+                onDismiss = { activePicker = null },
+                onConfirm = { millis ->
+                    presenter.selectDateMillis(millis)
+                    activePicker = null
+                },
+            )
+        }
+        ActiveEventPicker.START_TIME -> {
+            val (h, m) = parseHourMinute(ui.startTimeText) ?: (17 to 0)
+            EventTimePickerDialog(
+                title = "開始時刻を選択",
+                initialHour = h,
+                initialMinute = m,
+                onDismiss = { activePicker = null },
+                onConfirm = { hour, minute ->
+                    presenter.selectStartTime(hour, minute)
+                    activePicker = null
+                },
+            )
+        }
+        ActiveEventPicker.END_TIME -> {
+            val (h, m) = parseHourMinute(ui.endTimeText) ?: (19 to 0)
+            EventTimePickerDialog(
+                title = "終了時刻を選択",
+                initialHour = h,
+                initialMinute = m,
+                onDismiss = { activePicker = null },
+                onConfirm = { hour, minute ->
+                    presenter.selectEndTime(hour, minute)
+                    activePicker = null
+                },
+            )
+        }
+        ActiveEventPicker.DOORS_OPEN_TIME -> {
+            val (h, m) = parseHourMinute(ui.doorsOpenText)
+                ?: parseHourMinute(ui.startTimeText)
+                ?: (16 to 30)
+            EventTimePickerDialog(
+                title = "開場時刻を選択",
+                initialHour = h,
+                initialMinute = m,
+                onDismiss = { activePicker = null },
+                onConfirm = { hour, minute ->
+                    presenter.selectDoorsOpenTime(hour, minute)
+                    activePicker = null
+                },
+            )
+        }
+        ActiveEventPicker.DEADLINE_DATE -> {
+            val initialMillis = JstDate.parse(ui.deadlineDateText)?.toUtcMidnightMillis()
+                ?: JstDate.parse(ui.dateText)?.toUtcMidnightMillis()
+            EventDatePickerDialog(
+                initialSelectedDateMillis = initialMillis,
+                onDismiss = { activePicker = null },
+                onConfirm = { millis ->
+                    presenter.selectDeadlineDateMillis(millis)
+                    activePicker = null
+                },
+            )
+        }
+        ActiveEventPicker.DEADLINE_TIME -> {
+            val (h, m) = parseHourMinute(ui.deadlineTimeText) ?: (23 to 59)
+            EventTimePickerDialog(
+                title = "申込締切時刻を選択",
+                initialHour = h,
+                initialMinute = m,
+                onDismiss = { activePicker = null },
+                onConfirm = { hour, minute ->
+                    presenter.selectDeadlineTime(hour, minute)
+                    activePicker = null
+                },
+            )
+        }
+        null -> Unit
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(KamattaColors.Background)) {
         Surface(color = KamattaColors.Surface) {
@@ -140,22 +245,54 @@ fun EventEditorScreen(
                 help = "空欄の場合はあなたの名前で表示されます",
             )
 
-            Label("日付（YYYY-MM-DD）", required = true)
-            Field(ui.dateText, presenter::updateDate, "2026-12-24", ui.fieldErrors[EventField.DATE])
+            Label("日付", required = true)
+            PickerField(
+                value = ui.dateText,
+                placeholder = "日付を選択",
+                error = ui.fieldErrors[EventField.DATE],
+                onClick = { activePicker = ActiveEventPicker.DATE },
+            )
 
-            Label("開催時間（HH:MM）", required = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label("開催時間", required = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 Box(modifier = Modifier.weight(1f)) {
-                    Field(ui.startTimeText, presenter::updateStartTime, "開始 17:00", ui.fieldErrors[EventField.START])
+                    PickerField(
+                        value = ui.startTimeText,
+                        placeholder = "開始時刻を選択",
+                        error = ui.fieldErrors[EventField.START],
+                        onClick = { activePicker = ActiveEventPicker.START_TIME },
+                    )
                 }
-                Text("〜")
+                Text("〜", modifier = Modifier.padding(top = 14.dp))
                 Box(modifier = Modifier.weight(1f)) {
-                    Field(ui.endTimeText, presenter::updateEndTime, "終了 19:00", ui.fieldErrors[EventField.END])
+                    PickerField(
+                        value = ui.endTimeText,
+                        placeholder = "終了時刻を選択",
+                        error = ui.fieldErrors[EventField.END],
+                        onClick = { activePicker = ActiveEventPicker.END_TIME },
+                    )
                 }
             }
 
             Label("開場時刻", required = false)
-            Field(ui.doorsOpenText, presenter::updateDoorsOpen, "例：16:30", ui.fieldErrors[EventField.DOORS_OPEN])
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    PickerField(
+                        value = ui.doorsOpenText,
+                        placeholder = "未設定（タップして選択）",
+                        error = ui.fieldErrors[EventField.DOORS_OPEN],
+                        onClick = { activePicker = ActiveEventPicker.DOORS_OPEN_TIME },
+                    )
+                }
+                if (ui.doorsOpenText.isNotBlank()) {
+                    TextButton(onClick = presenter::clearDoorsOpen) {
+                        Text("クリア", fontSize = 13.sp, color = KamattaColors.TextSecondary)
+                    }
+                }
+            }
 
             // 開催形式(product-specs/イベント.md。初期値は学内)
             Label("場所", required = true)
@@ -219,12 +356,39 @@ fun EventEditorScreen(
                 )
             }
 
-            Label("申込締切（YYYY-MM-DD HH:MM）", required = false)
-            Field(
-                ui.deadlineText,
-                presenter::updateDeadline,
-                "未設定（開始日時まで受け付けます）",
-                ui.fieldErrors[EventField.DEADLINE],
+            Label("申込締切", required = false)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    PickerField(
+                        value = ui.deadlineDateText,
+                        placeholder = "日付を選択",
+                        error = null,
+                        isErrorBorder = ui.fieldErrors[EventField.DEADLINE] != null,
+                        onClick = { activePicker = ActiveEventPicker.DEADLINE_DATE },
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    PickerField(
+                        value = ui.deadlineTimeText,
+                        placeholder = "時刻を選択",
+                        error = null,
+                        isErrorBorder = ui.fieldErrors[EventField.DEADLINE] != null,
+                        onClick = { activePicker = ActiveEventPicker.DEADLINE_TIME },
+                    )
+                }
+                if (ui.deadlineText.isNotBlank()) {
+                    TextButton(onClick = presenter::clearDeadline) {
+                        Text("クリア", fontSize = 13.sp, color = KamattaColors.TextSecondary)
+                    }
+                }
+            }
+            ui.fieldErrors[EventField.DEADLINE]?.let { ErrorText(it) } ?: Text(
+                text = "未設定の場合は開始日時まで受け付けます",
+                fontSize = 12.sp,
+                color = KamattaColors.TextSecondary,
             )
 
             Label("説明", required = false)
@@ -318,4 +482,96 @@ private fun Field(
 @Composable
 private fun ErrorText(text: String) {
     Text(text, fontSize = 12.sp, color = KamattaColors.Error)
+}
+
+/** sd09: タップで Material3 ピッカーを開く日時欄(問題があれば赤枠と理由を表示: sd09-67・69)。 */
+@Composable
+private fun PickerField(
+    value: String,
+    placeholder: String,
+    error: String?,
+    onClick: () -> Unit,
+    isErrorBorder: Boolean = error != null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick),
+            shape = RoundedCornerShape(8.dp),
+            color = KamattaColors.Surface,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isErrorBorder) KamattaColors.Error else KamattaColors.Border,
+            ),
+        ) {
+            Text(
+                text = value.ifBlank { placeholder },
+                fontSize = 14.sp,
+                color = if (value.isNotBlank()) KamattaColors.TextPrimary else KamattaColors.TextSecondary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            )
+        }
+        error?.let { ErrorText(it) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EventDatePickerDialog(
+    initialSelectedDateMillis: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit,
+) {
+    val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialSelectedDateMillis)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = { pickerState.selectedDateMillis?.let(onConfirm) },
+                enabled = pickerState.selectedDateMillis != null,
+            ) {
+                Text("決定", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("キャンセル") }
+        },
+    ) {
+        DatePicker(state = pickerState)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EventTimePickerDialog(
+    title: String,
+    initialHour: Int,
+    initialMinute: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    val pickerState = rememberTimePickerState(
+        initialHour = initialHour,
+        initialMinute = initialMinute,
+        is24Hour = true,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TimePicker(state = pickerState)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(pickerState.hour, pickerState.minute) }) {
+                Text("決定", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("キャンセル") }
+        },
+    )
 }
