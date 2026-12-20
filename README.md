@@ -20,6 +20,7 @@
 | 基本設計 | シーケンス図(画面ごとの挙動、42 枚) | [docs/references/seqdiag/](docs/references/seqdiag/index.md) | **正**(挙動)。2026-12-08 に凍結(ADR-0035) | `make gen-seqdiag SEQDIAG_PDF=<PDF>` |
 | 詳細設計 | クラス図(エンティティ・DM・ctl・画面、6 枚) | [docs/design-docs/classdiag/](docs/design-docs/classdiag/README.md)(PlantUML)、図は [docs/generated/classdiag/](docs/generated/classdiag/) | **正**(データと API) | `.puml` を直して `make gen-classdiag` |
 | 詳細設計 | ER 図と表の定義 | [docs/design-docs/er-diagram.md](docs/design-docs/er-diagram.md)(Mermaid) | **正**(表) | 手で書き換える。表を変えるときは先にここ |
+| 詳細設計 | テーブル一覧・テーブルレイアウト(44 表の列の型・必須・キー・初期値・参照先) | [docs/generated/table-layout/table-list.md](docs/generated/table-layout/table-list.md)(一覧)、[table-layout.md](docs/generated/table-layout/table-layout.md)(表ごとの詳細) | ER 図から作る生成物(手で直さない) | ER 図を直して `make gen-docs`(分類・説明・初期値は `scripts/gen-table-layout.py`) |
 | 詳細設計 | テーブル定義(実装) | [backend/migrations/](backend/migrations/)、一覧は [docs/generated/db-schema.md](docs/generated/db-schema.md) | ER 図から写したもの | 次の番号のマイグレーションを足し、`make gen-docs` |
 | 全工程 | 設計判断の記録(ADR) | [docs/design-docs/index.md](docs/design-docs/index.md) | 追記のみ(過去は書き換えない) | `/adr` で新しい番号を足す |
 | 全工程 | 設計レビューの記録 | [docs/design-docs/reviews/](docs/design-docs/reviews/) | 日付つき | レビューのたびに足す |

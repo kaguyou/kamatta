@@ -724,6 +724,7 @@ impl TestEnv {
             admins: noop_admin.clone(),
             permission_requests: noop_admin.clone(),
             admin_operation_logs: noop_admin.clone(),
+            media_storage: common::noop_media_storage(),
             clock: self.clock.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
         };

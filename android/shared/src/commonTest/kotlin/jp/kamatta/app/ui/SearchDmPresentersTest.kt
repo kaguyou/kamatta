@@ -185,6 +185,8 @@ private class FakeDmApi : DmApi {
     /** 受け取った after_id と before_id の記録。 */
     val afterIds = mutableListOf<Long?>()
     val beforeIds = mutableListOf<Long?>()
+    /** 過去取得(before_id 付き)の応答をテストが開けるまで止めておく門(通信中の取り消しを試すため)。 */
+    var beforeGate: CompletableDeferred<Unit>? = null
 
     override suspend fun listRooms(token: String): DmRoomListResponse {
         if (fail401) throw ApiException(401, "未認証")
@@ -204,6 +206,7 @@ private class FakeDmApi : DmApi {
         limit: Int,
     ): DmMessagesResponse {
         if (fail401) throw ApiException(401, "未認証")
+        if (beforeId != null) beforeGate?.await()
         failNextListWith?.let { err ->
             failNextListWith = null
             throw err
@@ -650,6 +653,122 @@ class SearchDmPresentersTest {
         val beforeCalls = api.beforeIds.size
         assertEquals(0, presenter.loadOlderMessages())
         assertEquals(beforeCalls, api.beforeIds.size)
+    }
+
+    private fun dmMessagesApi(ids: LongRange, pageLimit: Int): FakeDmApi {
+        val api = FakeDmApi()
+        api.messages.clear()
+        for (id in ids) {
+            api.messages.add(
+                DmMessageItem(
+                    messageId = id,
+                    roomId = 1,
+                    senderId = 2L,
+                    isMine = false,
+                    body = "メッセージ$id",
+                    sentAt = "2026-12-17T03:00:00Z",
+                    isRead = true,
+                ),
+            )
+        }
+        api.pageLimitOverride = pageLimit
+        return api
+    }
+
+    @Test
+    fun sd18_過去取得の通信中に取り消されたらエラーにせず読み込み中だけ戻す() = runTest {
+        val api = dmMessagesApi(1L..5L, pageLimit = 2)
+        val presenter = DmChatPresenter(
+            initialRoomId = 1,
+            initialPartnerUserId = null,
+            api = api,
+            tokenStorage = SearchDmTokenStorage(),
+            mediaPicker = SearchDmMediaPicker(),
+        )
+        presenter.loadInitial()
+        assertEquals(listOf(4L, 5L), presenter.state.value.messages.map { it.messageId })
+
+        val gate = CompletableDeferred<Unit>()
+        api.beforeGate = gate
+        val job = launch { presenter.loadOlderMessages() }
+        runCurrent()
+        assertTrue(presenter.state.value.isLoadingOlder)
+
+        job.cancel()
+        advanceUntilIdle()
+
+        assertTrue(job.isCancelled)
+        assertFalse(presenter.state.value.isLoadingOlder)
+        assertNull(presenter.state.value.errorMessage)
+        assertEquals(listOf(4L, 5L), presenter.state.value.messages.map { it.messageId })
+        assertTrue(presenter.state.value.hasMoreOlder)
+
+        // 取り消しの後も、もう一度読み込める
+        api.beforeGate = null
+        assertEquals(2, presenter.loadOlderMessages())
+        assertEquals(listOf(2L, 3L, 4L, 5L), presenter.state.value.messages.map { it.messageId })
+    }
+
+    @Test
+    fun sd18_過去取得は通信が終わってから先頭へ足し件数を返す() = runTest {
+        val api = dmMessagesApi(1L..5L, pageLimit = 2)
+        val presenter = DmChatPresenter(
+            initialRoomId = 1,
+            initialPartnerUserId = null,
+            api = api,
+            tokenStorage = SearchDmTokenStorage(),
+            mediaPicker = SearchDmMediaPicker(),
+        )
+        presenter.loadInitial()
+
+        val gate = CompletableDeferred<Unit>()
+        api.beforeGate = gate
+        val result = CompletableDeferred<Int>()
+        launch { result.complete(presenter.loadOlderMessages()) }
+        runCurrent()
+        assertTrue(presenter.state.value.isLoadingOlder)
+        assertEquals(listOf(4L, 5L), presenter.state.value.messages.map { it.messageId })
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, result.await())
+        assertFalse(presenter.state.value.isLoadingOlder)
+        assertNull(presenter.state.value.errorMessage)
+        assertEquals(listOf(2L, 3L, 4L, 5L), presenter.state.value.messages.map { it.messageId })
+    }
+
+    @Test
+    fun sd18_位置の目印は先頭行が見えていても0に丸めず負のoffsetで覚える() {
+        // 先頭の「古いメッセージを読み込む」行が見えていて、メッセージ 4 は画面の上から 48px の所にある
+        val withHeader = captureDmScrollAnchor(listOf("load_older_header" to 0, 4L to 48, 5L to 120))
+        assertEquals(DmScrollAnchor(messageId = 4L, scrollOffset = -48), withHeader)
+
+        // 先頭行が隠れ、メッセージ 4 の上端が 20px 画面外にある
+        val scrolled = captureDmScrollAnchor(listOf(4L to -20, 5L to 60))
+        assertEquals(DmScrollAnchor(messageId = 4L, scrollOffset = 20), scrolled)
+
+        // メッセージ行が見えていなければ目印は無い
+        assertNull(captureDmScrollAnchor(listOf("load_older_header" to 0)))
+    }
+
+    @Test
+    fun sd18_位置を戻す行は先頭へ足した後のメッセージの位置に先頭行の数を足す() {
+        val messages = (2L..5L).map {
+            DmMessageItem(
+                messageId = it,
+                roomId = 1,
+                senderId = 2L,
+                isMine = false,
+                body = "メッセージ$it",
+                sentAt = "2026-12-17T03:00:00Z",
+                isRead = true,
+            )
+        }
+        val anchor = DmScrollAnchor(messageId = 4L, scrollOffset = -48)
+        assertEquals(3, dmAnchorRestoreIndex(anchor, messages, headerCount = 1))
+        assertEquals(2, dmAnchorRestoreIndex(anchor, messages, headerCount = 0))
+        assertNull(dmAnchorRestoreIndex(DmScrollAnchor(99L, 0), messages, headerCount = 1))
     }
 
     @Test

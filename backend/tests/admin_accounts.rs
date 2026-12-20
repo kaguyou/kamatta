@@ -966,6 +966,7 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             admins: repos.clone(),
             permission_requests: repos.clone(),
             admin_operation_logs: repos.clone(),
+            media_storage: local_media.clone(),
             clock: clock.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
         },
@@ -1194,10 +1195,27 @@ async fn 管理者系エンドポイント全14本を入口から通して確認
     assert_eq!(st, StatusCode::OK);
     assert_eq!(list["admins"].as_array().expect("arr").len(), 3);
     assert_eq!(list["admins"][0]["is_self"], true);
+    // 一覧の画像も保存先パスのままではなく、署名付き閲覧 URL で返る(sd34 のプロフィールと同じ)
+    let listed_url = list["admins"][0]["image_url"].as_str().expect("signed list image_url");
+    assert!(listed_url.starts_with("/dev/media/files/"), "{listed_url}");
+    assert_ne!(listed_url, storage_path);
+    let listed_dl = app
+        .clone()
+        .oneshot(
+            Request::builder().method(Method::GET).uri(listed_url).body(Body::empty()).expect("dl"),
+        )
+        .await
+        .expect("list dl res");
+    assert_eq!(listed_dl.status(), StatusCode::OK);
 
     let (st, detail) = send(app.clone(), Method::GET, "/admin/admins/2", Some(t1), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(detail["admin_email"], "dev-admin2@g.neec.ac.jp");
+
+    let (st, self_detail) = send(app.clone(), Method::GET, "/admin/admins/1", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let detail_url = self_detail["image_url"].as_str().expect("signed detail image_url");
+    assert!(detail_url.starts_with("/dev/media/files/"), "{detail_url}");
 
     // sd31: 管理者追加申請 → sd33 で 2 名承認し自動登録
     let (st, created) = send(
