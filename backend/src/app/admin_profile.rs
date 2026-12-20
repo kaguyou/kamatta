@@ -454,4 +454,56 @@ mod tests {
         );
         assert_eq!(logged[2], (AdminId(1), AdminOperation::Logout, 1, None));
     }
+
+    #[tokio::test]
+    async fn 保存済みと同じ保存先でのpatchは中身の確認を省き_ストレージに無くても更新できる() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).single().expect("time");
+        let stored_path = "admin-profiles/1/already-saved.png";
+        let admins = Arc::new(FakeAdmins::default());
+        admins.0.lock().expect("lock").insert(
+            AdminId(1),
+            Admin {
+                admin_id: AdminId(1),
+                google_account_id: Some(GoogleAccountId(101)),
+                admin_email: "dev-admin@g.neec.ac.jp".into(),
+                admin_name: "管理者太郎".into(),
+                image_url: Some(stored_path.into()),
+                admin_status: AdminStatus::Active,
+                created_at: now,
+                last_login_at: Some(now),
+            },
+        );
+        let logs = Arc::new(FakeLogs::default());
+        // objects は空: stat を呼べば None(未アップロード)になり 400 で断られる
+        let storage = Arc::new(FakeMediaStorage::default());
+        let deps = AdminProfileDeps {
+            admins,
+            auto_login_tokens: Arc::new(FakeTokens::default()),
+            admin_operation_logs: logs.clone(),
+            media_storage: storage.clone(),
+            token_generator: Arc::new(FixedTokenGen),
+            token_hasher: Arc::new(FakeHasher),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        // 名前など別の項目だけ直して保存し直すときと同じく、保存済みの保存先をそのまま送る
+        let updated = update_profile_image(&deps, AdminId(1), Some(stored_path))
+            .await
+            .expect("same stored path must succeed without stat");
+        assert_eq!(updated.image_storage_path.as_deref(), Some(stored_path));
+        assert_eq!(
+            updated.image_url.as_deref(),
+            Some(format!("https://signed.example/{stored_path}").as_str())
+        );
+        assert_eq!(
+            logs.0.lock().expect("lock").as_slice(),
+            &[(AdminId(1), AdminOperation::EditProfile, 1, Some("画像更新".into()))]
+        );
+
+        // 保存済みと違う保存先なら、同じ空のストレージでは 400(確認を省くのは同じ保存先のときだけ)
+        assert!(matches!(
+            update_profile_image(&deps, AdminId(1), Some("admin-profiles/1/new-upload.png")).await,
+            Err(DomainError::Invalid(_))
+        ));
+    }
 }

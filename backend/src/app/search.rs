@@ -5,16 +5,18 @@ use std::sync::Arc;
 
 use chrono::Duration;
 
+use crate::domain::calendar::UserScheduleRepo;
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::event::EventQueryRepo;
 use crate::domain::facility::{CONGESTION_WINDOW_MINUTES, FacilityId};
 use crate::domain::media::{MediaStorage, is_event_cover_storage_path, is_profile_storage_path};
 use crate::domain::post::{PostFilter, PostItem, PostMediaItem, StoredPostItem};
 use crate::domain::search::{
-    DEFAULT_SEARCH_LIMIT, FACILITY_SEARCH_LIMIT, MAX_SEARCH_LIMIT, RECENT_SEARCH_LIMIT,
-    SearchDiscoverOutcome, SearchEventQueryRepo, SearchFacilityQueryRepo, SearchHistoryRepo,
-    SearchOutcome, SearchPostQueryRepo, SearchPostSort, SearchTab, SearchUserQueryRepo,
-    TRENDING_KEYWORD_LIMIT, TRENDING_POST_SCAN_LIMIT, TRENDING_WINDOW_DAYS,
+    DEFAULT_SEARCH_LIMIT, FACILITY_SEARCH_LIMIT, MAX_SEARCH_LIMIT, NextScheduleCandidate,
+    NextScheduleKind, RECENT_SEARCH_LIMIT, SearchDiscoverOutcome, SearchFacilityQueryRepo,
+    SearchHistoryRepo, SearchOutcome, SearchPostQueryRepo, SearchPostSort, SearchTab,
+    SearchUserQueryRepo, TRENDING_KEYWORD_LIMIT, TRENDING_POST_SCAN_LIMIT, TRENDING_WINDOW_DAYS,
     aggregate_trending_keywords, jst_day_bounds_utc, normalize_search_keyword, pick_next_schedule,
 };
 use crate::domain::user::UserId;
@@ -26,7 +28,8 @@ pub struct SearchDeps {
     pub posts: Arc<dyn SearchPostQueryRepo>,
     pub facilities: Arc<dyn SearchFacilityQueryRepo>,
     pub users: Arc<dyn SearchUserQueryRepo>,
-    pub events: Arc<dyn SearchEventQueryRepo>,
+    pub schedules: Arc<dyn UserScheduleRepo>,
+    pub events: Arc<dyn EventQueryRepo>,
     pub media_storage: Arc<dyn MediaStorage>,
     pub clock: Arc<dyn Clock>,
 }
@@ -64,8 +67,22 @@ pub async fn get_discover(
     // product-specs/検索.md(sd15-9〜14 の新しい仕様):
     // ユーザー予定の全カテゴリ + 参加・主催イベント(中止・削除除外)から次の予定を 1 件選ぶ
     let (jst_today_start, _) = jst_day_bounds_utc(now);
-    let mut candidates =
-        deps.events.list_upcoming_user_schedules(viewer_id, jst_today_start).await?;
+    let mut candidates: Vec<NextScheduleCandidate> = deps
+        .schedules
+        .list_upcoming(viewer_id, jst_today_start)
+        .await?
+        .into_iter()
+        .map(|s| NextScheduleCandidate {
+            kind: NextScheduleKind::UserSchedule,
+            id: s.schedule_id.0,
+            title: s.title,
+            starts_at: s.starts_at,
+            ends_at: s.ends_at,
+            all_day: s.all_day,
+            category: Some(s.category),
+            place: s.place,
+        })
+        .collect();
     let event_candidates = deps.events.list_upcoming_user_events(&viewer, now).await?;
     candidates.extend(event_candidates);
     let next_schedule = pick_next_schedule(candidates, now);
@@ -492,13 +509,142 @@ mod tests {
     }
 
     #[async_trait]
-    impl SearchEventQueryRepo for FakeEventQueryRepo {
-        async fn list_upcoming_user_schedules(
+    impl UserScheduleRepo for FakeEventQueryRepo {
+        async fn list_by_period(
             &self,
             _user_id: UserId,
+            _period: crate::domain::calendar::CalendarPeriod,
+        ) -> DomainResult<Vec<crate::domain::calendar::UserScheduleItem>> {
+            Ok(vec![])
+        }
+
+        async fn list_upcoming(
+            &self,
+            user_id: UserId,
             _jst_today_start_utc: DateTime<Utc>,
-        ) -> DomainResult<Vec<NextScheduleCandidate>> {
-            Ok(self.schedules.clone())
+        ) -> DomainResult<Vec<crate::domain::calendar::UserScheduleItem>> {
+            Ok(self
+                .schedules
+                .iter()
+                .map(|c| crate::domain::calendar::UserScheduleItem {
+                    schedule_id: crate::domain::calendar::ScheduleId(c.id),
+                    user_id,
+                    title: c.title.clone(),
+                    category: c.category.unwrap_or(1),
+                    category_label: String::new(),
+                    starts_at: c.starts_at,
+                    ends_at: c.ends_at,
+                    all_day: c.all_day,
+                    place: c.place.clone(),
+                    memo: None,
+                })
+                .collect())
+        }
+
+        async fn find_owned(
+            &self,
+            _user_id: UserId,
+            _schedule_id: crate::domain::calendar::ScheduleId,
+        ) -> DomainResult<Option<crate::domain::calendar::UserScheduleItem>> {
+            Ok(None)
+        }
+
+        async fn create(
+            &self,
+            _user_id: UserId,
+            _input: &crate::domain::calendar::ValidatedScheduleInput,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<crate::domain::calendar::UserScheduleItem> {
+            Err(DomainError::Internal("unused".into()))
+        }
+
+        async fn update(
+            &self,
+            _user_id: UserId,
+            _schedule_id: crate::domain::calendar::ScheduleId,
+            _input: &crate::domain::calendar::ValidatedScheduleInput,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Option<crate::domain::calendar::UserScheduleItem>> {
+            Ok(None)
+        }
+
+        async fn delete(
+            &self,
+            _user_id: UserId,
+            _schedule_id: crate::domain::calendar::ScheduleId,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<bool> {
+            Ok(false)
+        }
+    }
+
+    #[async_trait]
+    impl EventQueryRepo for FakeEventQueryRepo {
+        async fn list_visible_by_floor(
+            &self,
+            _building_id: BuildingId,
+            _floor_number: i32,
+            _viewer_id: UserId,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::facility::FloorEventItem>> {
+            Ok(vec![])
+        }
+
+        async fn list_visible_outdoor(
+            &self,
+            _viewer_id: UserId,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::facility::FloorEventItem>> {
+            Ok(vec![])
+        }
+
+        async fn list_admin_events(
+            &self,
+            _keyword: Option<&str>,
+            _status: crate::domain::admin_event::AdminEventStatusFilter,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::admin_event::AdminEventListItem>> {
+            Ok(vec![])
+        }
+
+        async fn find_admin_event_detail(
+            &self,
+            _event_id: crate::domain::admin_event::AdminEventId,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Option<crate::domain::admin_event::AdminEventDetail>> {
+            Ok(None)
+        }
+
+        async fn list_admin_calendar_events(
+            &self,
+            _range_start: DateTime<Utc>,
+            _range_end: DateTime<Utc>,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::admin_event::AdminEventCalendarItem>> {
+            Ok(vec![])
+        }
+
+        async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+            Ok(vec![])
+        }
+
+        async fn list_calendar_visible_by_ids_in_period(
+            &self,
+            _event_ids: &[i64],
+            _viewer_id: UserId,
+            _period: crate::domain::calendar::CalendarPeriod,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::calendar::CalendarEventItem>> {
+            Ok(vec![])
+        }
+
+        async fn list_calendar_visible_in_period(
+            &self,
+            _viewer_id: UserId,
+            _period: crate::domain::calendar::CalendarPeriod,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::calendar::CalendarEventItem>> {
+            Ok(vec![])
         }
 
         async fn list_upcoming_user_events(
@@ -644,6 +790,43 @@ mod tests {
                 department_id: Some(DepartmentId(10)),
             },
         );
+        let ev_repo = Arc::new(FakeEventQueryRepo {
+            schedules: vec![NextScheduleCandidate {
+                kind: NextScheduleKind::UserSchedule,
+                id: 100,
+                title: "今日の終日予定".into(),
+                starts_at: utc(2026, 12, 16, 15, 0),
+                ends_at: utc(2026, 12, 16, 15, 0),
+                all_day: true,
+                category: Some(2),
+                place: None,
+            }],
+            upcoming_events: vec![NextScheduleCandidate {
+                kind: NextScheduleKind::Event,
+                id: 200,
+                title: "放課後LT会".into(),
+                starts_at: utc(2026, 12, 17, 7, 0), // 16:00 JST
+                ends_at: utc(2026, 12, 17, 9, 0),
+                all_day: false,
+                category: None,
+                place: Some("1号館".into()),
+            }],
+            events: vec![SearchEventItem {
+                event_id: 200,
+                event_title: "図書館オリエンテーション".into(),
+                organizer_id: UserId(2),
+                organizer_display_name: "山田 花子".into(),
+                cover_image_url: None,
+                starts_at: utc(2026, 12, 17, 7, 0),
+                ends_at: utc(2026, 12, 17, 9, 0),
+                venue_type: 1,
+                facility_name: Some("中央図書館".into()),
+                event_place: None,
+                event_status: 1,
+                visibility: PostVisibility::WholeCampus,
+            }],
+            today_counts: HashMap::from([(FacilityId(5), 2)]),
+        });
         SearchDeps {
             search_histories: Arc::new(FakeHistoryRepo::new(vec![(
                 UserId(1),
@@ -681,43 +864,8 @@ mod tests {
                     icon_url: None,
                 }],
             }),
-            events: Arc::new(FakeEventQueryRepo {
-                schedules: vec![NextScheduleCandidate {
-                    kind: NextScheduleKind::UserSchedule,
-                    id: 100,
-                    title: "今日の終日予定".into(),
-                    starts_at: utc(2026, 12, 16, 15, 0),
-                    ends_at: utc(2026, 12, 16, 15, 0),
-                    all_day: true,
-                    category: Some(2),
-                    place: None,
-                }],
-                upcoming_events: vec![NextScheduleCandidate {
-                    kind: NextScheduleKind::Event,
-                    id: 200,
-                    title: "放課後LT会".into(),
-                    starts_at: utc(2026, 12, 17, 7, 0), // 16:00 JST
-                    ends_at: utc(2026, 12, 17, 9, 0),
-                    all_day: false,
-                    category: None,
-                    place: Some("1号館".into()),
-                }],
-                events: vec![SearchEventItem {
-                    event_id: 200,
-                    event_title: "図書館オリエンテーション".into(),
-                    organizer_id: UserId(2),
-                    organizer_display_name: "山田 花子".into(),
-                    cover_image_url: None,
-                    starts_at: utc(2026, 12, 17, 7, 0),
-                    ends_at: utc(2026, 12, 17, 9, 0),
-                    venue_type: 1,
-                    facility_name: Some("中央図書館".into()),
-                    event_place: None,
-                    event_status: 1,
-                    visibility: PostVisibility::WholeCampus,
-                }],
-                today_counts: HashMap::from([(FacilityId(5), 2)]),
-            }),
+            schedules: ev_repo.clone(),
+            events: ev_repo,
             media_storage: Arc::new(FakeMediaStorage {
                 missing_paths: missing_media,
                 fail_download: false,
@@ -993,6 +1141,12 @@ mod tests {
                     },
                 ],
             }),
+            schedules: Arc::new(FakeEventQueryRepo {
+                schedules: vec![],
+                upcoming_events: vec![],
+                events: vec![],
+                today_counts: HashMap::new(),
+            }),
             events: Arc::new(FakeEventQueryRepo {
                 schedules: vec![],
                 upcoming_events: vec![],
@@ -1137,6 +1291,12 @@ mod tests {
                     icon_url: Some("profiles/2/icon.png".into()),
                 }],
             }),
+            schedules: Arc::new(FakeEventQueryRepo {
+                schedules: vec![],
+                upcoming_events: vec![],
+                events: vec![],
+                today_counts: HashMap::new(),
+            }),
             events: Arc::new(FakeEventQueryRepo {
                 schedules: vec![],
                 upcoming_events: vec![],
@@ -1255,6 +1415,12 @@ mod tests {
                     bio: None,
                     icon_url: Some("https://example.com/user.png".into()),
                 }],
+            }),
+            schedules: Arc::new(FakeEventQueryRepo {
+                schedules: vec![],
+                upcoming_events: vec![],
+                events: vec![],
+                today_counts: HashMap::new(),
             }),
             events: Arc::new(FakeEventQueryRepo {
                 schedules: vec![],

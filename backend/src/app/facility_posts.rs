@@ -10,13 +10,12 @@ use crate::domain::facility::{
     FacilityUsePlanRepo, NewFacilityUsePlan,
 };
 use crate::domain::user::UserId;
-use crate::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
 
 #[derive(Clone)]
 pub struct FacilityPostsDeps {
     pub facilities: Arc<dyn FacilityRepo>,
+    /// 施設利用予定DM。登録は操作ログの記録と 1 つのトランザクションで行う(ADR-0086 の形 1)
     pub use_plans: Arc<dyn FacilityUsePlanRepo>,
-    pub user_operation_logs: Arc<dyn UserOperationLogRepo>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -68,16 +67,8 @@ pub async fn create_use_plan(
     }
 
     let now = deps.clock.now();
-    // sd14-19〜21: 施設利用予定を登録する
-    let created = deps.use_plans.create(&new_plan, now).await?;
-
-    // sd14-22〜24: 施設利用予定の投稿を記録する
-    let detail = format!("use_plan_id={},facility_id={}", created.use_plan_id.0, facility_id.0);
-    deps.user_operation_logs
-        .record(author_id, UserOperation::CreateFacilityUsePlan, Some(&detail), now)
-        .await?;
-
-    Ok(created)
+    // sd14-19〜24: 施設利用予定の登録と操作ログ(種別 8)を 1 つのトランザクションで行う(ADR-0086 の形 1)
+    deps.use_plans.create(&new_plan, now).await
 }
 
 #[cfg(test)]
@@ -88,8 +79,8 @@ mod tests {
     use async_trait::async_trait;
     use chrono::{TimeDelta, TimeZone};
 
-    use crate::domain::facility::{Building, FacilityUsePlanId};
-    use crate::domain::user_operation_log::UserOperationLogEntry;
+    use crate::domain::facility::{Building, FacilityUsePlanId, facility_use_plan_log_detail};
+    use crate::domain::user_operation_log::UserOperation;
 
     struct FixedClock(DateTime<Utc>);
     impl Clock for FixedClock {
@@ -232,6 +223,12 @@ mod tests {
                 is_mine: true,
             };
             s.created.push(item.clone());
+            // 本物と同じく、同じ書き込みで操作ログ 8 を残す
+            s.logs.push((
+                plan.author_id,
+                UserOperation::CreateFacilityUsePlan,
+                Some(facility_use_plan_log_detail(id, plan.facility_id)),
+            ));
             Ok(item)
         }
         async fn list_by_building(
@@ -265,27 +262,6 @@ mod tests {
             _deleted_at: DateTime<Utc>,
         ) -> DomainResult<bool> {
             Ok(false)
-        }
-    }
-
-    #[async_trait]
-    impl UserOperationLogRepo for FakeRepos {
-        async fn record(
-            &self,
-            user_id: UserId,
-            operation: UserOperation,
-            detail: Option<&str>,
-            _logged_at: DateTime<Utc>,
-        ) -> DomainResult<()> {
-            self.0.lock().expect("lock").logs.push((user_id, operation, detail.map(String::from)));
-            Ok(())
-        }
-        async fn list_recent(
-            &self,
-            _limit: i64,
-            _offset: i64,
-        ) -> DomainResult<Vec<UserOperationLogEntry>> {
-            Ok(vec![])
         }
     }
 
@@ -326,8 +302,7 @@ mod tests {
         let repos = FakeRepos(store.clone());
         let deps = FacilityPostsDeps {
             facilities: Arc::new(repos.clone()),
-            use_plans: Arc::new(repos.clone()),
-            user_operation_logs: Arc::new(repos),
+            use_plans: Arc::new(repos),
             clock: Arc::new(FixedClock(now)),
         };
         (deps, store, now)

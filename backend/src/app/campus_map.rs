@@ -6,10 +6,11 @@ use chrono::TimeDelta;
 
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::event::EventQueryRepo;
 use crate::domain::facility::{
     Building, BuildingId, BuildingInfo, CONGESTION_WINDOW_MINUTES, CongestionLevel,
-    CongestionStatusRepo, CongestionSummary, FacilityEventRepo, FacilityId, FacilityKind,
-    FacilityRepo, FacilityUsePlanRepo, FloorScheduleResponse, SharedFacilityWithCongestion,
+    CongestionStatusRepo, CongestionSummary, FacilityId, FacilityKind, FacilityRepo,
+    FacilityUsePlanRepo, FloorScheduleResponse, SharedFacilityWithCongestion,
 };
 use crate::domain::user::UserId;
 use crate::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
@@ -19,7 +20,7 @@ pub struct CampusMapDeps {
     pub facilities: Arc<dyn FacilityRepo>,
     pub congestion: Arc<dyn CongestionStatusRepo>,
     pub use_plans: Arc<dyn FacilityUsePlanRepo>,
-    pub events: Arc<dyn FacilityEventRepo>,
+    pub events: Arc<dyn EventQueryRepo>,
     pub user_operation_logs: Arc<dyn UserOperationLogRepo>,
     pub clock: Arc<dyn Clock>,
 }
@@ -396,7 +397,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl FacilityEventRepo for FakeRepos {
+    impl EventQueryRepo for FakeRepos {
         async fn list_visible_by_floor(
             &self,
             _building_id: BuildingId,
@@ -412,6 +413,74 @@ mod tests {
             _now: DateTime<Utc>,
         ) -> DomainResult<Vec<FloorEventItem>> {
             Ok(self.0.lock().expect("lock").events.clone())
+        }
+        async fn list_admin_events(
+            &self,
+            _keyword: Option<&str>,
+            _status: crate::domain::admin_event::AdminEventStatusFilter,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::admin_event::AdminEventListItem>> {
+            Ok(vec![])
+        }
+        async fn find_admin_event_detail(
+            &self,
+            _event_id: crate::domain::admin_event::AdminEventId,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Option<crate::domain::admin_event::AdminEventDetail>> {
+            Ok(None)
+        }
+        async fn list_admin_calendar_events(
+            &self,
+            _range_start: DateTime<Utc>,
+            _range_end: DateTime<Utc>,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::admin_event::AdminEventCalendarItem>> {
+            Ok(vec![])
+        }
+        async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+            Ok(vec![])
+        }
+        async fn list_calendar_visible_by_ids_in_period(
+            &self,
+            _event_ids: &[i64],
+            _viewer_id: UserId,
+            _period: crate::domain::calendar::CalendarPeriod,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::calendar::CalendarEventItem>> {
+            Ok(vec![])
+        }
+        async fn list_calendar_visible_in_period(
+            &self,
+            _viewer_id: UserId,
+            _period: crate::domain::calendar::CalendarPeriod,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::calendar::CalendarEventItem>> {
+            Ok(vec![])
+        }
+        async fn list_upcoming_user_events(
+            &self,
+            _viewer: &crate::domain::post::PostViewer,
+            _now: DateTime<Utc>,
+        ) -> DomainResult<Vec<crate::domain::search::NextScheduleCandidate>> {
+            Ok(vec![])
+        }
+        async fn search_visible_events(
+            &self,
+            _viewer: &crate::domain::post::PostViewer,
+            _keyword: &str,
+            _limit: i64,
+            _offset: i64,
+        ) -> DomainResult<Vec<crate::domain::search::SearchEventItem>> {
+            Ok(vec![])
+        }
+        async fn count_today_visible_events_by_facility(
+            &self,
+            _viewer: &crate::domain::post::PostViewer,
+            _facility_ids: &[FacilityId],
+            _day_start_utc: DateTime<Utc>,
+            _day_end_utc: DateTime<Utc>,
+        ) -> DomainResult<HashMap<FacilityId, i64>> {
+            Ok(HashMap::new())
         }
     }
 

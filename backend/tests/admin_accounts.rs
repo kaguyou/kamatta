@@ -37,10 +37,11 @@ use kamatta_backend::domain::auto_login_token::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::event::EventQueryRepo;
 use kamatta_backend::domain::facility::{
     AdminCongestionPostItem, Building, BuildingId, CongestionLevel, CongestionStatusRepo,
-    CongestionSummary, Facility, FacilityEventRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
-    FacilityUsePlanItem, FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
+    CongestionSummary, Facility, FacilityId, FacilityRepo, FacilityUsePlanId, FacilityUsePlanItem,
+    FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
 };
 use kamatta_backend::domain::google_account::{
     GoogleAccount, GoogleAccountId, GoogleAccountRepo, UserStatus,
@@ -816,7 +817,7 @@ impl FacilityUsePlanRepo for MemRepos {
 }
 
 #[async_trait]
-impl FacilityEventRepo for MemRepos {
+impl EventQueryRepo for MemRepos {
     async fn list_visible_by_floor(
         &self,
         _building_id: BuildingId,
@@ -832,6 +833,74 @@ impl FacilityEventRepo for MemRepos {
         _now: DateTime<Utc>,
     ) -> DomainResult<Vec<FloorEventItem>> {
         Ok(vec![])
+    }
+    async fn list_admin_events(
+        &self,
+        _keyword: Option<&str>,
+        _status: kamatta_backend::domain::admin_event::AdminEventStatusFilter,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::admin_event::AdminEventListItem>> {
+        Ok(vec![])
+    }
+    async fn find_admin_event_detail(
+        &self,
+        _event_id: kamatta_backend::domain::admin_event::AdminEventId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<kamatta_backend::domain::admin_event::AdminEventDetail>> {
+        Ok(None)
+    }
+    async fn list_admin_calendar_events(
+        &self,
+        _range_start: DateTime<Utc>,
+        _range_end: DateTime<Utc>,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::admin_event::AdminEventCalendarItem>> {
+        Ok(vec![])
+    }
+    async fn list_participating_event_ids(&self, _user_id: UserId) -> DomainResult<Vec<i64>> {
+        Ok(vec![])
+    }
+    async fn list_calendar_visible_by_ids_in_period(
+        &self,
+        _event_ids: &[i64],
+        _viewer_id: UserId,
+        _period: kamatta_backend::domain::calendar::CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::calendar::CalendarEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_calendar_visible_in_period(
+        &self,
+        _viewer_id: UserId,
+        _period: kamatta_backend::domain::calendar::CalendarPeriod,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::calendar::CalendarEventItem>> {
+        Ok(vec![])
+    }
+    async fn list_upcoming_user_events(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::search::NextScheduleCandidate>> {
+        Ok(vec![])
+    }
+    async fn search_visible_events(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<kamatta_backend::domain::search::SearchEventItem>> {
+        Ok(vec![])
+    }
+    async fn count_today_visible_events_by_facility(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _facility_ids: &[FacilityId],
+        _day_start_utc: DateTime<Utc>,
+        _day_end_utc: DateTime<Utc>,
+    ) -> DomainResult<HashMap<FacilityId, i64>> {
+        Ok(HashMap::new())
     }
 }
 
@@ -966,6 +1035,7 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
             admins: repos.clone(),
             permission_requests: repos.clone(),
             admin_operation_logs: repos.clone(),
+            media_storage: local_media.clone(),
             clock: clock.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
         },
@@ -998,7 +1068,6 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
         facility_posts: FacilityPostsDeps {
             facilities: repos.clone(),
             use_plans: repos.clone(),
-            user_operation_logs: repos.clone(),
             clock: clock.clone(),
         },
         admin_facilities: AdminFacilitiesDeps {
@@ -1011,7 +1080,6 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
         posts: common::noop_posts_deps(
             repos.clone(),
             token_generator.clone(),
-            repos.clone(),
             repos.clone(),
             clock.clone(),
         ),
@@ -1194,10 +1262,27 @@ async fn 管理者系エンドポイント全14本を入口から通して確認
     assert_eq!(st, StatusCode::OK);
     assert_eq!(list["admins"].as_array().expect("arr").len(), 3);
     assert_eq!(list["admins"][0]["is_self"], true);
+    // 一覧の画像も保存先パスのままではなく、署名付き閲覧 URL で返る(sd34 のプロフィールと同じ)
+    let listed_url = list["admins"][0]["image_url"].as_str().expect("signed list image_url");
+    assert!(listed_url.starts_with("/dev/media/files/"), "{listed_url}");
+    assert_ne!(listed_url, storage_path);
+    let listed_dl = app
+        .clone()
+        .oneshot(
+            Request::builder().method(Method::GET).uri(listed_url).body(Body::empty()).expect("dl"),
+        )
+        .await
+        .expect("list dl res");
+    assert_eq!(listed_dl.status(), StatusCode::OK);
 
     let (st, detail) = send(app.clone(), Method::GET, "/admin/admins/2", Some(t1), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(detail["admin_email"], "dev-admin2@g.neec.ac.jp");
+
+    let (st, self_detail) = send(app.clone(), Method::GET, "/admin/admins/1", Some(t1), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let detail_url = self_detail["image_url"].as_str().expect("signed detail image_url");
+    assert!(detail_url.starts_with("/dev/media/files/"), "{detail_url}");
 
     // sd31: 管理者追加申請 → sd33 で 2 名承認し自動登録
     let (st, created) = send(

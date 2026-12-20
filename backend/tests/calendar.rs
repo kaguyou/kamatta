@@ -17,11 +17,12 @@ use kamatta_backend::domain::auto_login_token::{
     AdminId, AutoLoginToken, AutoLoginTokenRepo, Principal, TokenHash, TokenHasher,
 };
 use kamatta_backend::domain::calendar::{
-    CalendarEventItem, CalendarEventRepo, CalendarPeriod, ScheduleId, UserScheduleItem,
-    UserScheduleRepo, ValidatedScheduleInput, schedule_log_detail,
+    CalendarEventItem, CalendarPeriod, ScheduleId, UserScheduleItem, UserScheduleRepo,
+    ValidatedScheduleInput, schedule_log_detail,
 };
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::error::{DomainError, DomainResult};
+use kamatta_backend::domain::event::EventQueryRepo;
 use kamatta_backend::domain::google_account::{GoogleAccount, GoogleAccountId, GoogleAccountRepo};
 use kamatta_backend::domain::user::{
     NewUser, SuspendedUserAccount, UserAccount, UserAccountState, UserId, UserRecord, UserRepo,
@@ -201,6 +202,19 @@ impl UserScheduleRepo for MemRepos {
             .collect())
     }
 
+    async fn list_upcoming(
+        &self,
+        user_id: UserId,
+        jst_today_start_utc: DateTime<Utc>,
+    ) -> DomainResult<Vec<UserScheduleItem>> {
+        let s = self.0.lock().expect("lock");
+        Ok(s.schedules
+            .iter()
+            .filter(|item| item.user_id == user_id && item.starts_at >= jst_today_start_utc)
+            .cloned()
+            .collect())
+    }
+
     async fn find_owned(
         &self,
         user_id: UserId,
@@ -299,13 +313,57 @@ impl UserScheduleRepo for MemRepos {
 }
 
 #[async_trait]
-impl CalendarEventRepo for MemRepos {
+impl EventQueryRepo for MemRepos {
+    async fn list_visible_by_floor(
+        &self,
+        _building_id: kamatta_backend::domain::facility::BuildingId,
+        _floor_number: i32,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::facility::FloorEventItem>> {
+        Ok(vec![])
+    }
+
+    async fn list_visible_outdoor(
+        &self,
+        _viewer_id: UserId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::facility::FloorEventItem>> {
+        Ok(vec![])
+    }
+
+    async fn list_admin_events(
+        &self,
+        _keyword: Option<&str>,
+        _status: kamatta_backend::domain::admin_event::AdminEventStatusFilter,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::admin_event::AdminEventListItem>> {
+        Ok(vec![])
+    }
+
+    async fn find_admin_event_detail(
+        &self,
+        _event_id: kamatta_backend::domain::admin_event::AdminEventId,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Option<kamatta_backend::domain::admin_event::AdminEventDetail>> {
+        Ok(None)
+    }
+
+    async fn list_admin_calendar_events(
+        &self,
+        _range_start: DateTime<Utc>,
+        _range_end: DateTime<Utc>,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::admin_event::AdminEventCalendarItem>> {
+        Ok(vec![])
+    }
+
     async fn list_participating_event_ids(&self, user_id: UserId) -> DomainResult<Vec<i64>> {
         let s = self.0.lock().expect("lock");
         Ok(s.participating_ids.iter().filter(|(u, _)| *u == user_id).map(|(_, eid)| *eid).collect())
     }
 
-    async fn list_visible_by_ids_in_period(
+    async fn list_calendar_visible_by_ids_in_period(
         &self,
         event_ids: &[i64],
         _viewer_id: UserId,
@@ -324,7 +382,7 @@ impl CalendarEventRepo for MemRepos {
             .collect())
     }
 
-    async fn list_visible_in_period(
+    async fn list_calendar_visible_in_period(
         &self,
         _viewer_id: UserId,
         period: CalendarPeriod,
@@ -336,6 +394,34 @@ impl CalendarEventRepo for MemRepos {
             .filter(|e| e.starts_at < period.to && e.ends_at > period.from)
             .cloned()
             .collect())
+    }
+
+    async fn list_upcoming_user_events(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<Vec<kamatta_backend::domain::search::NextScheduleCandidate>> {
+        Ok(vec![])
+    }
+
+    async fn search_visible_events(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _keyword: &str,
+        _limit: i64,
+        _offset: i64,
+    ) -> DomainResult<Vec<kamatta_backend::domain::search::SearchEventItem>> {
+        Ok(vec![])
+    }
+
+    async fn count_today_visible_events_by_facility(
+        &self,
+        _viewer: &kamatta_backend::domain::post::PostViewer,
+        _facility_ids: &[kamatta_backend::domain::facility::FacilityId],
+        _day_start_utc: DateTime<Utc>,
+        _day_end_utc: DateTime<Utc>,
+    ) -> DomainResult<HashMap<kamatta_backend::domain::facility::FacilityId, i64>> {
+        Ok(HashMap::new())
     }
 }
 

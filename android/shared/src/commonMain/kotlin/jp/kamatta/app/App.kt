@@ -131,7 +131,10 @@ private sealed interface AppScreen {
     /** sd09 イベント投稿・編集。eventId が null なら新規。 */
     data class EventEditor(val eventId: Long?, val returnTo: AppScreen) : AppScreen
     /** sd10 絞り込み(イベント一覧から: sd07-29〜30)。 */
-    data class EventFilter(val initialFilter: PostFilter) : AppScreen
+    data class EventFilter(
+        val initialFilter: PostFilter,
+        val participatingOnly: Boolean = false,
+    ) : AppScreen
     /** sd11 カレンダー画面(イベント一覧の上部または検索の「次の予定」から開く)。 */
     data class Calendar(val returnTo: AppScreen = AppScreen.Home(HomeTab.EVENTS)) : AppScreen
     data class FacilityPost(
@@ -350,7 +353,12 @@ fun App(
                                 EventListScreen(
                                     presenter = eventListPresenter,
                                     refreshSignal = eventListRefreshSignal,
-                                    onOpenFilter = { filter -> screen = AppScreen.EventFilter(filter) },
+                                    onOpenFilter = { filter ->
+                                        screen = AppScreen.EventFilter(
+                                            initialFilter = filter,
+                                            participatingOnly = eventListPresenter.state.value.participatingOnly,
+                                        )
+                                    },
                                     onOpenDetail = { id ->
                                         screen = AppScreen.EventDetail(id, AppScreen.Home(HomeTab.EVENTS))
                                     },
@@ -589,7 +597,14 @@ fun App(
                     }
                     is AppScreen.EventFilter -> {
                         val presenter = remember(current) {
-                            FilterPresenter(postApi, tokenStorage, null, current.initialFilter)
+                            FilterPresenter(
+                                api = postApi,
+                                tokenStorage = tokenStorage,
+                                tab = null,
+                                initialFilter = current.initialFilter,
+                                eventApi = eventApi,
+                                participatingOnly = current.participatingOnly,
+                            )
                         }
                         FilterScreen(
                             presenter = presenter,

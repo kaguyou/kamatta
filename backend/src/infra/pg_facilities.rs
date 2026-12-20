@@ -1,4 +1,4 @@
-//! 施設DM・混雑度状況DM・施設利用予定DM・(sd13用)イベントDM の PostgreSQL 実装。
+//! 施設DM・混雑度状況DM・施設利用予定DM の PostgreSQL 実装。
 use std::collections::HashMap;
 
 use async_trait::async_trait;
@@ -8,10 +8,11 @@ use sqlx::PgPool;
 use crate::domain::error::DomainResult;
 use crate::domain::facility::{
     AdminCongestionPostItem, Building, BuildingId, CongestionLevel, CongestionStatusRepo,
-    CongestionSummary, Facility, FacilityEventRepo, FacilityId, FacilityRepo, FacilityUsePlanId,
-    FacilityUsePlanItem, FacilityUsePlanRepo, FloorEventItem, NewFacilityUsePlan,
+    CongestionSummary, Facility, FacilityId, FacilityRepo, FacilityUsePlanId, FacilityUsePlanItem,
+    FacilityUsePlanRepo, NewFacilityUsePlan, facility_use_plan_log_detail,
 };
 use crate::domain::user::UserId;
+use crate::domain::user_operation_log::UserOperation;
 use crate::infra::db_err;
 
 // === 施設DM =========================================================================
@@ -473,6 +474,8 @@ impl FacilityUsePlanRepo for PgFacilityUsePlanRepo {
         plan: &NewFacilityUsePlan,
         posted_at: DateTime<Utc>,
     ) -> DomainResult<FacilityUsePlanItem> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        // sd14-19〜21: 施設利用予定を登録する
         let row = sqlx::query_as::<_, UsePlanRow>(
             "WITH inserted AS (
                  INSERT INTO facility_use_plans (author_id, facility_id, starts_at, ends_at, comment, posted_at)
@@ -500,10 +503,26 @@ impl FacilityUsePlanRepo for PgFacilityUsePlanRepo {
         .bind(plan.ends_at)
         .bind(&plan.comment)
         .bind(posted_at)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(db_err)?;
-        Ok(row.into_item(Some(plan.author_id)))
+        let item = row.into_item(Some(plan.author_id));
+
+        // sd14-22〜24: 施設利用予定の投稿を同じトランザクションで記録する(ADR-0086 の形 1)
+        sqlx::query(
+            "INSERT INTO user_operation_logs (user_id, logged_at, operation, operation_detail)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(plan.author_id.0)
+        .bind(posted_at)
+        .bind(UserOperation::CreateFacilityUsePlan.code())
+        .bind(facility_use_plan_log_detail(item.use_plan_id, plan.facility_id))
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        tx.commit().await.map_err(db_err)?;
+        Ok(item)
     }
 
     async fn list_by_building(
@@ -644,158 +663,5 @@ impl FacilityUsePlanRepo for PgFacilityUsePlanRepo {
         .await
         .map_err(db_err)?;
         Ok(res.rows_affected() > 0)
-    }
-}
-
-// === sd13 用イベントDM(読み取り専用) =================================================
-
-pub struct PgFacilityEventRepo {
-    pool: PgPool,
-}
-
-impl PgFacilityEventRepo {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
-    }
-}
-
-#[derive(sqlx::FromRow)]
-struct FloorEventRow {
-    event_id: i64,
-    facility_id: i64,
-    facility_name: String,
-    event_title: String,
-    organizer_id: i64,
-    organizer_display_name: String,
-    starts_at: DateTime<Utc>,
-    ends_at: DateTime<Utc>,
-    event_status: i32,
-}
-
-impl FloorEventRow {
-    fn into_item(self, viewer_id: UserId) -> FloorEventItem {
-        let organizer_id = UserId(self.organizer_id);
-        FloorEventItem {
-            event_id: self.event_id,
-            facility_id: FacilityId(self.facility_id),
-            facility_name: self.facility_name,
-            event_title: self.event_title,
-            organizer_id,
-            organizer_display_name: self.organizer_display_name,
-            starts_at: self.starts_at,
-            ends_at: self.ends_at,
-            event_status: self.event_status,
-            is_mine: organizer_id == viewer_id,
-        }
-    }
-}
-
-#[async_trait]
-impl FacilityEventRepo for PgFacilityEventRepo {
-    async fn list_visible_by_floor(
-        &self,
-        building_id: BuildingId,
-        floor_number: i32,
-        viewer_id: UserId,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<FloorEventItem>> {
-        let rows = sqlx::query_as::<_, FloorEventRow>(
-            "SELECT e.event_id,
-                    e.facility_id,
-                    f.facility_name,
-                    e.event_title,
-                    e.organizer_id,
-                    e.organizer_display_name,
-                    e.starts_at,
-                    e.ends_at,
-                    e.event_status
-               FROM events e
-               JOIN facilities f ON f.facility_id = e.facility_id
-              WHERE e.is_deleted = false
-                AND e.venue_type = 1
-                AND f.building_id = $1
-                AND f.floor_number = $2
-                AND (
-                    e.event_status = 1
-                    OR (
-                        e.event_status = 2
-                        AND (e.starts_at AT TIME ZONE 'Asia/Tokyo')::date >= ($4 AT TIME ZONE 'Asia/Tokyo')::date
-                    )
-                )
-                AND (
-                    e.visibility = 1
-                    OR e.organizer_id = $3
-                    OR (
-                        e.visibility = 2
-                        AND EXISTS (
-                            SELECT 1
-                              FROM event_visibility_targets evt
-                              JOIN profiles p ON p.department_id = evt.department_id
-                             WHERE evt.event_id = e.event_id
-                               AND p.user_id = $3
-                        )
-                    )
-                )
-              ORDER BY e.starts_at ASC, e.event_id ASC",
-        )
-        .bind(building_id.0)
-        .bind(floor_number)
-        .bind(viewer_id.0)
-        .bind(now)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)?;
-        Ok(rows.into_iter().map(|r| r.into_item(viewer_id)).collect())
-    }
-
-    async fn list_visible_outdoor(
-        &self,
-        viewer_id: UserId,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<FloorEventItem>> {
-        let rows = sqlx::query_as::<_, FloorEventRow>(
-            "SELECT e.event_id,
-                    e.facility_id,
-                    f.facility_name,
-                    e.event_title,
-                    e.organizer_id,
-                    e.organizer_display_name,
-                    e.starts_at,
-                    e.ends_at,
-                    e.event_status
-               FROM events e
-               JOIN facilities f ON f.facility_id = e.facility_id
-              WHERE e.is_deleted = false
-                AND e.venue_type = 1
-                AND f.building_id IS NULL
-                AND (
-                    e.event_status = 1
-                    OR (
-                        e.event_status = 2
-                        AND (e.starts_at AT TIME ZONE 'Asia/Tokyo')::date >= ($2 AT TIME ZONE 'Asia/Tokyo')::date
-                    )
-                )
-                AND (
-                    e.visibility = 1
-                    OR e.organizer_id = $1
-                    OR (
-                        e.visibility = 2
-                        AND EXISTS (
-                            SELECT 1
-                              FROM event_visibility_targets evt
-                              JOIN profiles p ON p.department_id = evt.department_id
-                             WHERE evt.event_id = e.event_id
-                               AND p.user_id = $1
-                        )
-                    )
-                )
-              ORDER BY e.starts_at ASC, e.event_id ASC",
-        )
-        .bind(viewer_id.0)
-        .bind(now)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)?;
-        Ok(rows.into_iter().map(|r| r.into_item(viewer_id)).collect())
     }
 }

@@ -10,6 +10,7 @@ use crate::domain::admin_operation_log::{AdminOperation, AdminOperationLogRepo};
 use crate::domain::auto_login_token::AdminId;
 use crate::domain::clock::Clock;
 use crate::domain::error::{DomainError, DomainResult};
+use crate::domain::media::{MediaStorage, is_admin_profile_storage_path};
 use crate::domain::permission_request::{
     AddAdminTarget, NewPermissionRequest, PermissionRequestId, PermissionRequestRepo,
     PermissionRequestTarget, validate_request_reason,
@@ -21,6 +22,8 @@ pub struct AdminAccountsDeps {
     pub admins: Arc<dyn AdminRepo>,
     pub permission_requests: Arc<dyn PermissionRequestRepo>,
     pub admin_operation_logs: Arc<dyn AdminOperationLogRepo>,
+    /// 一覧・詳細の `admin-profiles/...` 画像を署名付き閲覧 URL にする(ADR-0069)。
+    pub media_storage: Arc<dyn MediaStorage>,
     pub clock: Arc<dyn Clock>,
     pub allowed_hd: String,
 }
@@ -36,13 +39,14 @@ pub async fn list_admins(
     let pending: HashSet<AdminId> =
         deps.permission_requests.list_pending_suspend_target_ids().await?.into_iter().collect();
 
-    Ok(admins
+    let items: Vec<AdminListItem> = admins
         .into_iter()
         .map(|a| {
             let has_pending = pending.contains(&a.admin_id);
             AdminListItem::from_admin(a, viewer_id, has_pending)
         })
-        .collect())
+        .collect();
+    Ok(sign_admin_list_images(deps, items).await)
 }
 
 /// sd30-25〜26: 指定した管理者の詳細を取得する。
@@ -56,7 +60,36 @@ pub async fn get_admin_detail(
     };
     let pending = deps.permission_requests.list_pending_suspend_target_ids().await?;
     let has_pending = pending.contains(&admin.admin_id);
-    Ok(AdminListItem::from_admin(admin, viewer_id, has_pending))
+    let item = AdminListItem::from_admin(admin, viewer_id, has_pending);
+    sign_admin_list_images(deps, vec![item]).await.pop().ok_or(DomainError::NotFound)
+}
+
+/// 一覧・詳細の `image_url` のうち `admin-profiles/...` の保存先パスを、まとめて署名付き閲覧 URL に変える
+/// (プロフィール取得 sd34 と同じ扱い: ADR-0069)。
+/// 署名に失敗した保存先(1 件ごとの `None`、またはストレージに届かない `Err`)は `image_url` を `None` にし、
+/// 一覧全体は落とさない。`admin-profiles/` 以外の値は署名に回さず、プロフィール取得と同じくそのまま返す。
+async fn sign_admin_list_images(
+    deps: &AdminAccountsDeps,
+    mut items: Vec<AdminListItem>,
+) -> Vec<AdminListItem> {
+    let targets: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| it.image_url.as_deref().is_some_and(is_admin_profile_storage_path))
+        .map(|(i, _)| i)
+        .collect();
+    if targets.is_empty() {
+        return items;
+    }
+    let paths: Vec<String> = targets.iter().filter_map(|&i| items[i].image_url.clone()).collect();
+    let signed = match deps.media_storage.issue_download_urls(&paths).await {
+        Ok(urls) if urls.len() == paths.len() => urls,
+        _ => vec![None; paths.len()],
+    };
+    for (i, url) in targets.into_iter().zip(signed) {
+        items[i].image_url = url;
+    }
+    items
 }
 
 /// sd30-14〜20: 管理者の停止を申請する(管理者ID・申請理由)。
@@ -160,6 +193,7 @@ mod tests {
     use crate::domain::admin::Admin;
     use crate::domain::admin_operation_log::AdminOperationLogEntry;
     use crate::domain::google_account::GoogleAccountId;
+    use crate::domain::media::{IssuedUploadUrl, StoredObjectInfo};
     use crate::domain::permission_request::{ApprovalTx, PermissionRequestItem};
 
     struct FixedClock(DateTime<Utc>);
@@ -273,6 +307,43 @@ mod tests {
         }
     }
 
+    /// 署名の代わり。`missing_sign` の保存先は 1 件ごとに `None`、`unreachable` なら全体を `Err` にする
+    /// (本物のストレージと同じ失敗の仕方)。受け取った保存先を記録する。
+    #[derive(Default)]
+    struct FakeMediaStorage {
+        missing_sign: Mutex<Vec<String>>,
+        unreachable: Mutex<bool>,
+        signed_requests: Mutex<Vec<Vec<String>>>,
+    }
+    #[async_trait]
+    impl MediaStorage for FakeMediaStorage {
+        async fn issue_upload_url(
+            &self,
+            _storage_path: &str,
+            _content_type: &str,
+            _max_bytes: u64,
+        ) -> DomainResult<IssuedUploadUrl> {
+            unreachable!("not used here")
+        }
+        async fn issue_download_urls(
+            &self,
+            storage_paths: &[String],
+        ) -> DomainResult<Vec<Option<String>>> {
+            self.signed_requests.lock().expect("lock").push(storage_paths.to_vec());
+            if *self.unreachable.lock().expect("lock") {
+                return Err(DomainError::Internal("storage unreachable".into()));
+            }
+            let missing = self.missing_sign.lock().expect("lock");
+            Ok(storage_paths
+                .iter()
+                .map(|p| (!missing.contains(p)).then(|| format!("https://signed.example/{p}")))
+                .collect())
+        }
+        async fn stat(&self, _storage_path: &str) -> DomainResult<Option<StoredObjectInfo>> {
+            unreachable!("not used here")
+        }
+    }
+
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).single().expect("time")
     }
@@ -324,10 +395,71 @@ mod tests {
             admins: admins.clone(),
             permission_requests: reqs.clone(),
             admin_operation_logs: logs.clone(),
+            media_storage: Arc::new(FakeMediaStorage::default()),
             clock: Arc::new(FixedClock(now())),
             allowed_hd: "g.neec.ac.jp".into(),
         };
         (deps, admins, reqs, logs)
+    }
+
+    fn set_image(admins: &FakeAdmins, id: AdminId, url: &str) {
+        admins.0.lock().expect("lock").get_mut(&id).expect("admin").image_url = Some(url.into());
+    }
+
+    #[tokio::test]
+    async fn 管理者一覧と詳細の画像はadmin_profilesだけまとめて署名し失敗した1件だけnoneにする() {
+        let (mut deps, admins, _, _) = seed_deps();
+        let storage = Arc::new(FakeMediaStorage::default());
+        deps.media_storage = storage.clone();
+        set_image(&admins, AdminId(1), "admin-profiles/1/a.png");
+        set_image(&admins, AdminId(2), "admin-profiles/2/b.jpg");
+        set_image(&admins, AdminId(3), "https://example.com/legacy.png");
+        storage.missing_sign.lock().expect("lock").push("admin-profiles/2/b.jpg".into());
+
+        let list = list_admins(&deps, AdminId(1)).await.expect("list");
+        assert_eq!(list.len(), 3);
+        assert_eq!(
+            list[0].image_url.as_deref(),
+            Some("https://signed.example/admin-profiles/1/a.png")
+        );
+        assert_eq!(list[1].image_url, None);
+        // admin-profiles/ 以外は署名に回さない(プロフィール取得 sd34 と同じくそのまま)
+        assert_eq!(list[2].image_url.as_deref(), Some("https://example.com/legacy.png"));
+        // 1 回にまとめて、admin-profiles/ の保存先だけを渡す
+        assert_eq!(
+            storage.signed_requests.lock().expect("lock").as_slice(),
+            &[vec!["admin-profiles/1/a.png".to_string(), "admin-profiles/2/b.jpg".to_string()]]
+        );
+
+        let detail = get_admin_detail(&deps, AdminId(1), AdminId(1)).await.expect("detail");
+        assert_eq!(
+            detail.image_url.as_deref(),
+            Some("https://signed.example/admin-profiles/1/a.png")
+        );
+        let detail2 = get_admin_detail(&deps, AdminId(1), AdminId(2)).await.expect("detail2");
+        assert_eq!(detail2.image_url, None);
+    }
+
+    #[tokio::test]
+    async fn 管理者一覧はストレージに届かなくても落ちず保存先パスを返さない() {
+        let (mut deps, admins, _, _) = seed_deps();
+        let storage = Arc::new(FakeMediaStorage::default());
+        *storage.unreachable.lock().expect("lock") = true;
+        deps.media_storage = storage.clone();
+        set_image(&admins, AdminId(1), "admin-profiles/1/a.png");
+
+        let list = list_admins(&deps, AdminId(1)).await.expect("list must not fail");
+        assert_eq!(list.len(), 3);
+        assert!(list.iter().all(|a| a.image_url.is_none()));
+        let detail = get_admin_detail(&deps, AdminId(1), AdminId(1)).await.expect("detail");
+        assert_eq!(detail.image_url, None);
+
+        // 画像が 1 件も無ければストレージを呼ばない
+        let (mut deps, _, _, _) = seed_deps();
+        let storage = Arc::new(FakeMediaStorage::default());
+        deps.media_storage = storage.clone();
+        list_admins(&deps, AdminId(1)).await.expect("list");
+        assert!(storage.signed_requests.lock().expect("lock").is_empty());
     }
 
     #[tokio::test]

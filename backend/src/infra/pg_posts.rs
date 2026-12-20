@@ -5,6 +5,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
+use crate::domain::admin_operation_log::AdminOperation;
+use crate::domain::auto_login_token::Principal;
 use crate::domain::department::DepartmentId;
 use crate::domain::error::DomainResult;
 use crate::domain::media::MediaKind;
@@ -12,9 +14,10 @@ use crate::domain::post::{
     CreatePostInput, DirectMessageUnreadRepo, DraftItem, FollowQueryRepo, LikeToggleOutcome,
     PollOptionItem, PostAuthor, PostDeleteTarget, PostFilter, PostId, PostNotificationRepo,
     PostPoll, PostRepo, PostViewer, PostVisibility, SaveDraftInput, ShareToggleOutcome,
-    StoredPostItem, StoredPostMedia, VisiblePostMeta,
+    StoredPostItem, StoredPostMedia, VisiblePostMeta, post_log_detail,
 };
 use crate::domain::user::{UserId, UserType};
+use crate::domain::user_operation_log::UserOperation;
 use crate::infra::db_err;
 
 pub struct PgPostRepo {
@@ -845,6 +848,19 @@ impl PostRepo for PgPostRepo {
             .map_err(db_err)?;
         }
 
+        // sd04-47〜49: 投稿の作成を同じトランザクションでユーザー操作ログに記録する(ADR-0086 の形 1)
+        sqlx::query(
+            "INSERT INTO user_operation_logs (user_id, logged_at, operation, operation_detail)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(author_id.0)
+        .bind(now)
+        .bind(UserOperation::CreatePost.code())
+        .bind(post_log_detail(PostId(post_id)))
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
         tx.commit().await.map_err(db_err)?;
         Ok(PostId(post_id))
     }
@@ -938,6 +954,19 @@ impl PostRepo for PgPostRepo {
             .await
             .map_err(db_err)?;
         }
+
+        // sd04-47〜49: 下書き公開の作成を同じトランザクションでユーザー操作ログに記録する(ADR-0086 の形 1)
+        sqlx::query(
+            "INSERT INTO user_operation_logs (user_id, logged_at, operation, operation_detail)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(author_id.0)
+        .bind(now)
+        .bind(UserOperation::CreatePost.code())
+        .bind(post_log_detail(draft_id))
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
 
         tx.commit().await.map_err(db_err)?;
         Ok(Some(draft_id))
@@ -1429,6 +1458,7 @@ impl PostRepo for PgPostRepo {
     async fn soft_delete_post(
         &self,
         post_id: PostId,
+        caller: Principal,
         deleted_at: DateTime<Utc>,
     ) -> DomainResult<bool> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
@@ -1519,6 +1549,37 @@ impl PostRepo for PgPostRepo {
         .execute(&mut *tx)
         .await
         .map_err(db_err)?;
+
+        // sd41-20〜25: 操作ログを同じトランザクションで記録する(ADR-0086 の形 1)
+        match caller {
+            Principal::User(uid) => {
+                sqlx::query(
+                    "INSERT INTO user_operation_logs (user_id, logged_at, operation, operation_detail)
+                     VALUES ($1, $2, $3, $4)",
+                )
+                .bind(uid.0)
+                .bind(deleted_at)
+                .bind(UserOperation::DeletePost.code())
+                .bind(post_log_detail(post_id))
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            }
+            Principal::Admin(admin_id) => {
+                sqlx::query(
+                    "INSERT INTO admin_operation_logs (admin_id, logged_at, operation, target_id, operation_detail)
+                     VALUES ($1, $2, $3, $4, $5)",
+                )
+                .bind(admin_id.0)
+                .bind(deleted_at)
+                .bind(AdminOperation::DeletePost.code())
+                .bind(post_id.0)
+                .bind(None::<&str>)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            }
+        }
 
         tx.commit().await.map_err(db_err)?;
         Ok(true)

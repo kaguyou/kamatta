@@ -58,7 +58,28 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private data class DmScrollAnchor(val messageId: Long, val scrollOffset: Int)
+/**
+ * ADR-0100: 過去取得の前に覚える、位置を戻す目印。
+ * [scrollOffset] は `LazyListState.scrollToItem` にそのまま渡す値(負なら、その分だけ前の行も見える位置)。
+ */
+internal data class DmScrollAnchor(val messageId: Long, val scrollOffset: Int)
+
+/**
+ * ADR-0100: 見えている行(`LazyListItemInfo` の key と offset の組)から、最初のメッセージ行を目印にする。
+ * 先頭の「古いメッセージを読み込む」行が見えているときはメッセージ行の offset が正になり、目印の
+ * scrollOffset は負になる。0 に丸めると、戻したときにメッセージが一番上へずれるので丸めない。
+ * メッセージ行が 1 つも見えていなければ null。
+ */
+internal fun captureDmScrollAnchor(visibleItems: List<Pair<Any, Int>>): DmScrollAnchor? {
+    val (key, offset) = visibleItems.firstOrNull { it.first is Long } ?: return null
+    return DmScrollAnchor(messageId = key as Long, scrollOffset = -offset)
+}
+
+/** ADR-0100: 過去メッセージを先頭へ足した後の、目印のメッセージ行の位置(先頭行を含む)。見つからなければ null。 */
+internal fun dmAnchorRestoreIndex(anchor: DmScrollAnchor, messages: List<DmMessageItem>, headerCount: Int): Int? {
+    val idx = messages.indexOfFirst { it.messageId == anchor.messageId }
+    return if (idx >= 0) headerCount + idx else null
+}
 
 @Composable
 fun DmChatScreen(
@@ -73,16 +94,12 @@ fun DmChatScreen(
     var initialScrolled by remember(presenter) { mutableStateOf(false) }
     var pendingAnchor by remember(presenter) { mutableStateOf<DmScrollAnchor?>(null) }
 
+    // 目印を覚えてから過去取得する。位置を戻すのは、先頭へ足したメッセージが描かれた後(下の LaunchedEffect)
     suspend fun loadOlderKeepingPosition() {
-        if (!state.hasMoreOlder || state.isLoadingOlder || state.isLoading) return
-        val anchorItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is Long }
-        val anchorId = anchorItem?.key as? Long
-        val anchorOffset = if (anchorItem != null) {
-            (-anchorItem.offset).coerceAtLeast(0)
-        } else {
-            listState.firstVisibleItemScrollOffset
-        }
-        pendingAnchor = anchorId?.let { DmScrollAnchor(it, anchorOffset) }
+        if (!state.hasMoreOlder || state.isLoadingOlder || state.isLoading || pendingAnchor != null) return
+        pendingAnchor = captureDmScrollAnchor(
+            listState.layoutInfo.visibleItemsInfo.map { it.key to it.offset },
+        )
         val prepended = presenter.loadOlderMessages()
         if (prepended <= 0) {
             pendingAnchor = null
@@ -104,27 +121,35 @@ fun DmChatScreen(
         }
     }
 
-    // 過去メッセージを先頭へ追加した後、取得前に表示していたメッセージへ位置を戻す(ADR-0100)
-    LaunchedEffect(state.messages.firstOrNull()?.messageId, state.hasMoreOlder, state.isLoadingOlder) {
+    // 過去メッセージを先頭へ追加した後、取得前に表示していたメッセージへ位置を戻す(ADR-0100)。
+    // キーは先頭メッセージの ID だけにする(読み込み中の切り替わりでは動かず、足したメッセージが描かれた後に 1 回だけ目印を使う)
+    LaunchedEffect(state.messages.firstOrNull()?.messageId) {
         val anchor = pendingAnchor ?: return@LaunchedEffect
-        val msgIdx = state.messages.indexOfFirst { it.messageId == anchor.messageId }
-        if (msgIdx >= 0) {
-            val headerCount = if (state.hasMoreOlder || state.isLoadingOlder) 1 else 0
-            listState.scrollToItem(headerCount + msgIdx, anchor.scrollOffset)
+        if (state.isLoadingOlder) return@LaunchedEffect
+        val headerCount = if (state.hasMoreOlder) 1 else 0
+        dmAnchorRestoreIndex(anchor, state.messages, headerCount)?.let { index ->
+            listState.scrollToItem(index, anchor.scrollOffset)
         }
         pendingAnchor = null
     }
 
-    // 先頭までスクロールしたら過去のメッセージを追加取得する(ADR-0100)
-    LaunchedEffect(listState, initialScrolled, state.hasMoreOlder, state.isLoading, state.isLoadingOlder) {
-        if (!initialScrolled || state.isLoading || !state.hasMoreOlder || state.isLoadingOlder) {
-            return@LaunchedEffect
+    // 先頭までスクロールしたら過去のメッセージを追加取得する(ADR-0100)。
+    // 読み込み中の印をこのエフェクトのキーにすると、読み込みを始めた時点でエフェクトが作り直されて取得が取り消されるので、
+    // 条件は snapshotFlow の中で見て、取得は画面のスコープで起動する。失敗の後は自動では繰り返さない(先頭行のボタンで再試行)
+    LaunchedEffect(presenter, listState) {
+        snapshotFlow {
+            initialScrolled &&
+                pendingAnchor == null &&
+                listState.firstVisibleItemIndex == 0 &&
+                state.hasMoreOlder &&
+                !state.isLoading &&
+                !state.isLoadingOlder &&
+                state.errorMessage == null
         }
-        snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
-            .filter { it == 0 }
+            .filter { it }
             .collect {
-                loadOlderKeepingPosition()
+                scope.launch { loadOlderKeepingPosition() }
             }
     }
 
