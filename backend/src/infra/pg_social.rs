@@ -5,13 +5,13 @@ use sqlx::PgPool;
 
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::post::{PostId, PostViewer, StoredPostItem};
+use crate::domain::report::{ReportId, ReportTargetType};
 use crate::domain::social::{
     CreateReportInput, FOLLOW_NOTIFICATION_DETAIL, FollowFilter, FollowRepo, FollowTab,
     FollowToggleOutcome, NOTIFICATION_KIND_FOLLOW, NotificationActor, NotificationFilter,
-    NotificationId, NotificationRepo, PostAuthorActionTarget, ReportId, ReportRepo,
-    ReportTargetPreview, ReportTargetType, SocialProfileRepo, StoredFollowUser,
-    StoredNotificationItem, StoredUserProfile, UpdateProfileInput, UserNotificationSettingRepo,
-    follow_log_detail, report_log_detail,
+    NotificationId, NotificationRepo, PostAuthorActionTarget, ReportRepo, ReportTargetPreview,
+    SocialProfileRepo, StoredFollowUser, StoredNotificationItem, StoredUserProfile,
+    UpdateProfileInput, UserNotificationSettingRepo, follow_log_detail, report_log_detail,
 };
 use crate::domain::user::{UserId, UserType};
 use crate::domain::user_operation_log::UserOperation;

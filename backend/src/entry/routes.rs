@@ -58,9 +58,10 @@ use crate::domain::dm::{
 use crate::domain::error::DomainError;
 use crate::domain::event::{
     DayBeforeRemindersOutcome, DeleteEventOutcome, DeleteEventQuestionOutcome,
-    EventAnnouncementItem, EventCancelParticipationOutcome, EventDetail, EventFilter, EventId,
-    EventJoinOutcome, EventLikeToggleOutcome, EventListOutcome, EventQuestionId, EventQuestionItem,
-    EventQuestionReplyItem, EventShareToggleOutcome, EventSort, EventVenueType, EventVisibility,
+    EventAnnouncementItem, EventCancelParticipationOutcome, EventCountOutcome, EventDetail,
+    EventFilter, EventId, EventJoinOutcome, EventLikeToggleOutcome, EventListOutcome,
+    EventQuestionId, EventQuestionItem, EventQuestionReplyItem, EventShareToggleOutcome, EventSort,
+    EventVenueType, EventVisibility,
 };
 use crate::domain::facility::{
     AdminBuildingFacilityStatus, AdminDeleteFacilityPostOutcome, AdminOutdoorFacilityStatus,
@@ -79,7 +80,7 @@ use crate::domain::post::{
 };
 use crate::domain::report::{
     ReportActionOutcome, ReportDetail, ReportId, ReportListOutcome, ReportStatusFilter,
-    ResolveReportAction, SuspendUserFromReportOutcome,
+    ReportTargetType, ResolveReportAction, SuspendUserFromReportOutcome,
 };
 use crate::domain::search::{SearchDiscoverOutcome, SearchOutcome, SearchTab};
 use crate::domain::settings::{
@@ -88,7 +89,7 @@ use crate::domain::settings::{
 use crate::domain::social::{
     CreateReportOutcome, EditableProfile, FollowFilter, FollowListOutcome, FollowTab,
     FollowToggleOutcome, NotificationFilter, NotificationListOutcome, OtherUserProfileOutcome,
-    OwnProfileOutcome, PinPostOutcome, ReportTargetPreview, ReportTargetType, SharedPostsOutcome,
+    OwnProfileOutcome, PinPostOutcome, ReportTargetPreview, SharedPostsOutcome,
     UserNotificationToggleOutcome, UserProfileDetail,
 };
 use crate::domain::user::{SuspendedUserAccount, UserId};
@@ -203,6 +204,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/profile/me/events", get(list_own_events))
         .route("/users/{user_id}/events", get(list_user_events))
         .route("/events", get(list_events).post(create_event))
+        .route("/events/count", get(count_events))
         .route("/events/cover/upload-url", post(issue_event_cover_upload_url))
         .route("/events/{event_id}", get(get_event_detail).put(update_event).delete(delete_event))
         .route("/events/{event_id}/cancel", post(cancel_event))
@@ -273,6 +275,7 @@ pub fn events_router(
         .route("/profile/me/events", get(list_own_events))
         .route("/users/{user_id}/events", get(list_user_events))
         .route("/events", get(list_events).post(create_event))
+        .route("/events/count", get(count_events))
         .route("/events/cover/upload-url", post(issue_event_cover_upload_url))
         .route("/events/{event_id}", get(get_event_detail).put(update_event).delete(delete_event))
         .route("/events/{event_id}/cancel", post(cancel_event))
@@ -1781,6 +1784,29 @@ async fn list_events(
         query.offset,
     )
     .await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize)]
+struct EventCountQuery {
+    participating: Option<bool>,
+    college: Option<String>,
+    department_id: Option<i64>,
+    grade: Option<i32>,
+}
+
+/// sd10-8・12〜14: 絞り込み条件に該当する公開範囲内のイベント件数を取得する。
+async fn count_events(
+    auth: Authenticated,
+    State(deps): State<EventsDeps>,
+    Query(query): Query<EventCountQuery>,
+) -> ApiResult<Json<EventCountOutcome>> {
+    let user_id = require_user(auth)?;
+    let filter =
+        EventFilter::normalized(query.college.as_deref(), query.department_id, query.grade)?;
+    let outcome =
+        app::events::count_events(&deps, user_id, filter, query.participating.unwrap_or(false))
+            .await?;
     Ok(Json(outcome))
 }
 

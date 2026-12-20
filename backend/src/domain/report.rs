@@ -66,6 +66,26 @@ impl ReportReason {
         self as i32
     }
 
+    pub fn requires_detail(self) -> bool {
+        matches!(self, Self::Other)
+    }
+
+    /// 利用者の入力値(1〜7)を検証して `ReportReason` に変換する(範囲外は 400 Invalid)。
+    pub fn from_input(value: i32) -> DomainResult<Self> {
+        match value {
+            1 => Ok(Self::Harassment),
+            2 => Ok(Self::PersonalInfo),
+            3 => Ok(Self::Inappropriate),
+            4 => Ok(Self::SexualContent),
+            5 => Ok(Self::Impersonation),
+            6 => Ok(Self::Spam),
+            7 => Ok(Self::Other),
+            other => Err(DomainError::Invalid(format!(
+                "通報理由は 1〜7 で選択してください(指定値: {other})"
+            ))),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Harassment => "嫌がらせ・誹謗中傷",
@@ -108,6 +128,27 @@ pub enum ReportTargetType {
 }
 
 impl ReportTargetType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Post => "post",
+            Self::Event => "event",
+            Self::User => "user",
+            Self::Question => "question",
+            Self::DirectMessage => "direct_message",
+        }
+    }
+
+    pub fn parse(raw: &str) -> DomainResult<Self> {
+        match raw.trim() {
+            "post" => Ok(Self::Post),
+            "user" => Ok(Self::User),
+            "event" => Ok(Self::Event),
+            "question" => Ok(Self::Question),
+            "direct_message" => Ok(Self::DirectMessage),
+            other => Err(DomainError::Invalid(format!("target_type が不正です: {other}"))),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Post => "投稿",
@@ -475,13 +516,30 @@ mod tests {
             let reason = ReportReason::try_from(code).expect("valid reason");
             assert_eq!(reason.code(), code);
             assert!(!reason.label().is_empty());
+            assert_eq!(ReportReason::from_input(code).expect("from_input"), reason);
+            assert_eq!(reason.requires_detail(), code == 7);
         }
-        assert!(ReportReason::try_from(0).is_err());
-        assert!(ReportReason::try_from(8).is_err());
+        assert!(matches!(ReportReason::try_from(0), Err(DomainError::Internal(_))));
+        assert!(matches!(ReportReason::try_from(8), Err(DomainError::Internal(_))));
+        assert!(matches!(ReportReason::from_input(0), Err(DomainError::Invalid(_))));
+        assert!(matches!(ReportReason::from_input(8), Err(DomainError::Invalid(_))));
 
         assert_eq!(ReportStatus::try_from(1).expect("pending"), ReportStatus::Pending);
         assert_eq!(ReportStatus::try_from(2).expect("resolved"), ReportStatus::Resolved);
         assert!(ReportStatus::try_from(3).is_err());
+
+        for (raw, expected) in [
+            ("post", ReportTargetType::Post),
+            ("user", ReportTargetType::User),
+            ("event", ReportTargetType::Event),
+            ("question", ReportTargetType::Question),
+            ("direct_message", ReportTargetType::DirectMessage),
+        ] {
+            let parsed = ReportTargetType::parse(raw).expect("parse");
+            assert_eq!(parsed, expected);
+            assert_eq!(parsed.as_str(), raw);
+        }
+        assert!(matches!(ReportTargetType::parse("unknown"), Err(DomainError::Invalid(_))));
     }
 
     #[test]

@@ -394,7 +394,9 @@ pub trait FacilityUsePlanRepo: Send + Sync {
     /// C13(sd13): 屋外の施設利用予定(未削除)を取得する。
     async fn list_outdoor(&self, viewer_id: UserId) -> DomainResult<Vec<FacilityUsePlanItem>>;
 
-    /// sd14-19〜21: 施設利用予定を登録し、作成された 1 件を返す。
+    /// sd14-19〜24: 施設利用予定を登録し、施設利用予定投稿(種別 8)のユーザー操作ログも書く。
+    /// 図では施設利用予定DM(19〜21)とユーザー操作ログDM(22〜24)に分かれるが、
+    /// 1 つのトランザクションで行う(ADR-0086 の形 1)。ログが書けなければ利用予定も残さない。
     async fn create(
         &self,
         plan: &NewFacilityUsePlan,
@@ -434,24 +436,12 @@ pub trait FacilityUsePlanRepo: Send + Sync {
     ) -> DomainResult<bool>;
 }
 
-/// sd13 が参照するイベントDM の読み取り口(`events` 表)。
-#[async_trait]
-pub trait FacilityEventRepo: Send + Sync {
-    /// sd13-30〜32: その階のイベントを取得する(公開範囲内、学内のみ、中止は開催日当日まで)。
-    async fn list_visible_by_floor(
-        &self,
-        building_id: BuildingId,
-        floor_number: i32,
-        viewer_id: UserId,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<FloorEventItem>>;
-
-    /// C13(sd13・施設.md): 屋外のイベントを取得する(公開範囲内、学内のみ、中止は開催日当日まで)。
-    async fn list_visible_outdoor(
-        &self,
-        viewer_id: UserId,
-        now: DateTime<Utc>,
-    ) -> DomainResult<Vec<FloorEventItem>>;
+/// sd14 のユーザー操作ログ(種別 8)の `operation_detail`(`docs/design-docs/user-operation-types.md`)。
+pub fn facility_use_plan_log_detail(
+    use_plan_id: FacilityUsePlanId,
+    facility_id: FacilityId,
+) -> String {
+    format!("use_plan_id={},facility_id={}", use_plan_id.0, facility_id.0)
 }
 
 #[cfg(test)]
