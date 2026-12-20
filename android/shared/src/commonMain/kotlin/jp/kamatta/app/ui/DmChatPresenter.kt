@@ -21,6 +21,16 @@ import kotlinx.coroutines.flow.update
 /** ADR-0092: DM トーク画面を開いている間の新着メッセージ取得間隔(5 秒)。 */
 const val DM_POLL_INTERVAL_MS: Long = 5_000L
 
+/** 添付のみの DM で署名失敗により添付が空になったときの吹き出し代替文言。 */
+internal const val DM_MEDIA_UNAVAILABLE_TEXT: String = "画像を読み込めませんでした"
+
+/**
+ * 吹き出し内に本文も表示可能な添付も残っていない場合(署名失敗で添付が外れた場合)に
+ * 代替文言を返す。本文または添付が 1 件以上あれば null。
+ */
+internal fun dmEmptyBubbleFallbackText(message: DmMessageItem): String? =
+    if (message.body.isNullOrBlank() && message.media.isEmpty()) DM_MEDIA_UNAVAILABLE_TEXT else null
+
 private const val MAX_DM_BODY_CODE_POINTS = 300
 private const val MAX_DM_PHOTOS = 4
 
@@ -64,6 +74,9 @@ class DmChatPresenter(
      * 自分の送信の応答は表示に足すだけで、ここは動かさない(動かすと、送信より前に届いた相手の新着を飛ばしてしまう)。
      */
     private var pollCursor: Long? = null
+
+    /** 初回のメッセージ一覧取得が完了したか。完了後は空ルームでも after_id=0 で差分取得し相手アイコンを再署名させない。 */
+    private var initialLoaded: Boolean = false
 
     private fun advanceCursor(messages: List<DmMessageItem>) {
         val maxId = messages.maxOfOrNull { it.messageId } ?: return
@@ -117,6 +130,7 @@ class DmChatPresenter(
 
         runCatching { api.listMessages(token, resolvedRoomId) }.fold(
             onSuccess = { res ->
+                initialLoaded = true
                 advanceCursor(res.messages)
                 _state.update {
                     it.copy(
@@ -137,10 +151,12 @@ class DmChatPresenter(
         val roomId = _state.value.roomId ?: return
         if (_state.value.isLoading || _state.value.sessionExpired) return
         val token = tokenStorage.load() ?: return expireSession()
-        val cursor = pollCursor
+        // 初回取得済みなら空ルームでも after_id=0 で差分取得し、相手アイコンを 5 秒ごとに再署名させない
+        val cursor = if (initialLoaded) (pollCursor ?: 0L) else null
 
         runCatching { api.listMessages(token, roomId, afterId = cursor) }.fold(
             onSuccess = { res ->
+                initialLoaded = true
                 advanceCursor(res.messages)
                 _state.update { s ->
                     // 自分の送信の応答で表示済みのものは重ねず、メッセージ ID の昇順にそろえる
