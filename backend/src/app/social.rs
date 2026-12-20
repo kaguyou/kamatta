@@ -551,7 +551,8 @@ async fn hydrate_profile(
 }
 
 /// `profiles/...` の保存先パスだけを 1 回の一括署名で URL に変換する。
-/// 保存先パスでない値(以前の外部 URL など)はそのまま返し、署名できなかったパスは `None` に落とす。
+/// 保存先パスでない値(古い行に残った外部 URL 等)はそのまま返さず `None` に落とし、
+/// 署名できなかったパスも `None` に落とす(`validate_profile_image_ref` と同じ理由)。
 async fn resolve_optional_urls(
     deps: &SocialDeps,
     inputs: &[Option<String>],
@@ -566,13 +567,13 @@ async fn resolve_optional_urls(
             storage_paths.push(raw.to_string());
         }
     }
-    let mut result = inputs.to_vec();
+    let mut result = vec![None; inputs.len()];
     if storage_paths.is_empty() {
         return result;
     }
     let signed = match deps.media_storage.issue_download_urls(&storage_paths).await {
-        Ok(urls) => urls,
-        Err(_) => vec![None; storage_paths.len()],
+        Ok(urls) if urls.len() == storage_paths.len() => urls,
+        _ => vec![None; storage_paths.len()],
     };
     for (slot_idx, url_opt) in indices.into_iter().zip(signed) {
         result[slot_idx] = url_opt;
@@ -621,12 +622,12 @@ async fn sign_post_list(
                 media.push(PostMediaItem { sort_order: m.sort_order, file_kind: m.file_kind, url });
             }
         }
-        if let Some(icon) = item.author.icon_url.as_deref()
-            && is_profile_storage_path(icon)
-        {
+        if item.author.icon_url.as_deref().is_some_and(is_profile_storage_path) {
             let resolved = signed.get(cursor).cloned().flatten();
             cursor += 1;
             item.author.icon_url = resolved;
+        } else {
+            item.author.icon_url = None;
         }
         out.push(item.into_post_item(viewer_id, media));
     }
@@ -1756,6 +1757,76 @@ mod tests {
         assert_eq!(own.profile.icon_url, None);
         assert_eq!(own.posts.len(), 1);
         assert!(own.posts[0].media.is_empty());
+        assert_eq!(own.posts[0].author.icon_url, None);
+    }
+
+    #[tokio::test]
+    async fn profiles配下以外の画像値はプロフィール・一覧・通知・投稿でnoneにする() {
+        let (store, deps) = seed_deps();
+        {
+            let mut s = store.lock().expect("lock");
+            // u2 には既定で https://example.com/u2.png が入っている。ヘッダーにも外部 URL を設定する
+            if let Some(p2) = s.profiles.get_mut(&UserId(2)) {
+                p2.header_url = Some("https://example.com/u2-header.png".into());
+            }
+            if let Some(post) = s.posts.get_mut(&PostId(10)) {
+                post.author.icon_url = Some("https://example.com/post-author.png".into());
+            }
+            s.follows.insert((UserId(1), UserId(2)));
+            s.notifications.push(StoredNotificationItem {
+                notification_id: NotificationId(99),
+                notification_kind: 1,
+                detail: "いいね".into(),
+                was_read: false,
+                created_at: fixed_now(),
+                actor: Some(NotificationActor {
+                    user_id: UserId(2),
+                    display_name: "山田 花子".into(),
+                    user_type: UserType::Student,
+                    icon_url: Some("https://example.com/actor.png".into()),
+                }),
+                post_id: Some(PostId(10)),
+                target_post_id: Some(PostId(10)),
+                target_post_preview: Some("最初の投稿".into()),
+                reply_body: None,
+                event_id: None,
+                event_title: None,
+            });
+        }
+
+        // 他人プロフィール(sd22)
+        let other = get_user_profile(&deps, UserId(1), UserId(2), None, None).await.expect("other");
+        assert_eq!(other.profile.icon_url, None);
+        assert_eq!(other.profile.header_url, None);
+
+        // プロフィール編集(sd20)
+        let editable = get_editable_profile(&deps, UserId(2)).await.expect("editable");
+        assert_eq!(editable.icon_url, None);
+        assert_eq!(editable.header_url, None);
+
+        // フォロー一覧(sd21)
+        let follows = list_follows(
+            &deps,
+            UserId(1),
+            UserId(1),
+            FollowTab::Following,
+            FollowFilter::default(),
+            None,
+            None,
+        )
+        .await
+        .expect("follows");
+        assert_eq!(follows.users.len(), 1);
+        assert_eq!(follows.users[0].icon_url, None);
+
+        // 通知一覧(sd16)
+        let notifs = list_notifications(&deps, UserId(1), NotificationFilter::All, None, None)
+            .await
+            .expect("notifs");
+        assert_eq!(notifs.notifications[0].actor.as_ref().expect("actor").icon_url, None);
+
+        // プロフィールの投稿一覧(sd19: sign_post_list)
+        let own = get_own_profile(&deps, UserId(1), None, None).await.expect("own");
         assert_eq!(own.posts[0].author.icon_url, None);
     }
 }

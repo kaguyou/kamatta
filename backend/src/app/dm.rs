@@ -90,8 +90,8 @@ pub async fn list_messages(
 ) -> DomainResult<DmMessagesOutcome> {
     let after_id = match after_id {
         None => None,
-        Some(v) if v <= 0 => {
-            return Err(DomainError::Invalid("after_id は 1 以上にする".into()));
+        Some(v) if v < 0 => {
+            return Err(DomainError::Invalid("after_id は 0 以上にする".into()));
         }
         Some(v) => Some(DirectMessageId(v)),
     };
@@ -231,6 +231,8 @@ async fn sign_room_partner_icons(deps: &DmDeps, rooms: &mut [crate::domain::dm::
         {
             indices.push(idx);
             paths.push(icon.to_string());
+        } else {
+            room.partner.icon_url = None;
         }
     }
     if paths.is_empty() {
@@ -256,6 +258,7 @@ async fn sign_partner_icon(deps: &DmDeps, partner: &mut crate::domain::dm::DmPar
         return;
     };
     if !is_profile_storage_path(raw) {
+        partner.icon_url = None;
         return;
     }
     let resolved = deps
@@ -306,8 +309,8 @@ async fn sign_messages_and_partner_icon(
         }
         out.push(stored.into_item(viewer_id, media));
     }
-    if sign_partner && let Some(slot) = partner_icon_url {
-        *slot = urls.next().flatten();
+    if let Some(slot) = partner_icon_url {
+        *slot = if sign_partner { urls.next().flatten() } else { None };
     }
     out
 }
@@ -354,12 +357,18 @@ mod tests {
     struct FakeMediaStorage {
         objects: HashMap<String, StoredObjectInfo>,
         missing_sign: Vec<String>,
+        fail_download: bool,
         signed_calls: Mutex<Vec<Vec<String>>>,
     }
 
     impl FakeMediaStorage {
         fn new(objects: HashMap<String, StoredObjectInfo>, missing_sign: Vec<String>) -> Self {
-            Self { objects, missing_sign, signed_calls: Mutex::new(Vec::new()) }
+            Self {
+                objects,
+                missing_sign,
+                fail_download: false,
+                signed_calls: Mutex::new(Vec::new()),
+            }
         }
     }
 
@@ -385,6 +394,9 @@ mod tests {
             storage_paths: &[String],
         ) -> DomainResult<Vec<Option<String>>> {
             self.signed_calls.lock().expect("lock").push(storage_paths.to_vec());
+            if self.fail_download {
+                return Err(DomainError::Internal("storage unavailable".into()));
+            }
             Ok(storage_paths
                 .iter()
                 .map(|p| {
@@ -1076,6 +1088,217 @@ mod tests {
         assert_eq!(
             *storage.signed_calls.lock().expect("lock"),
             vec![vec!["dm/2/new.jpg".to_string()]]
+        );
+    }
+
+    #[tokio::test]
+    async fn sd18_空ルームの差分ポーリングafter_id_0でも相手アイコンを署名せず新着取得できる() {
+        let now = utc(2026, 12, 17, 4, 0);
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let mut p2 = partner(2, "山田 花子", false, false);
+        p2.icon_url = Some("profiles/2/icon.png".into());
+
+        let mut partners = HashMap::new();
+        partners.insert(UserId(1), partner(1, "田中 太郎", false, false));
+        partners.insert(UserId(2), p2);
+
+        let rooms = Arc::new(FakeRoomRepo {
+            partners,
+            rooms: Mutex::new(vec![FakeRoom {
+                room_id: DirectMessageRoomId(1),
+                members: RoomMembers::new(UserId(1), UserId(2)).expect("ordered"),
+                last_message_at: None,
+            }]),
+            messages: messages.clone(),
+        });
+        let storage = Arc::new(FakeMediaStorage::new(HashMap::new(), vec![]));
+        let logs: LoggedOps = Arc::new(Mutex::new(Vec::new()));
+        let deps = DmDeps {
+            rooms,
+            messages: Arc::new(FakeMessageRepo { messages: messages.clone(), logs }),
+            media_storage: storage.clone(),
+            token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        // 負の after_id は 400
+        assert!(matches!(
+            list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(-1), None).await,
+            Err(DomainError::Invalid(_))
+        ));
+
+        // 空ルームの after_id=0 ポーリング: メッセージ 0 件・相手アイコンは None・署名も呼ばれない
+        let polled_empty = list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(0), None)
+            .await
+            .expect("poll after_id=0 empty ok");
+        assert!(polled_empty.messages.is_empty());
+        assert_eq!(polled_empty.partner.icon_url, None);
+        assert!(storage.signed_calls.lock().expect("lock").is_empty());
+
+        // 最初のメッセージ(ID=1)が届いたら after_id=0 で取得でき、相手アイコンは署名しない
+        messages.lock().expect("lock").push(StoredDmMessage {
+            message_id: DirectMessageId(1),
+            room_id: DirectMessageRoomId(1),
+            sender_id: UserId(2),
+            body: Some("はじめまして".into()),
+            sent_at: utc(2026, 12, 17, 4, 1),
+            is_read: false,
+            media: vec![StoredDmMedia {
+                sort_order: 1,
+                file_kind: MediaKind::Photo,
+                storage_path: "dm/2/first.jpg".into(),
+            }],
+        });
+        let polled_first = list_messages(&deps, UserId(1), DirectMessageRoomId(1), Some(0), None)
+            .await
+            .expect("poll after_id=0 first ok");
+        assert_eq!(polled_first.partner.icon_url, None);
+        assert_eq!(polled_first.messages.len(), 1);
+        assert_eq!(polled_first.messages[0].message_id, DirectMessageId(1));
+        assert_eq!(polled_first.messages[0].media[0].url, "https://signed.example/dm/2/first.jpg");
+        assert_eq!(
+            *storage.signed_calls.lock().expect("lock"),
+            vec![vec!["dm/2/first.jpg".to_string()]]
+        );
+    }
+
+    #[tokio::test]
+    async fn sd17_sd18_一括署名自体が失敗しても一覧とトークと送信を500にせず画像なしで返す() {
+        let now = utc(2026, 12, 17, 4, 0);
+        let messages = Arc::new(Mutex::new(vec![StoredDmMessage {
+            message_id: DirectMessageId(1),
+            room_id: DirectMessageRoomId(1),
+            sender_id: UserId(2),
+            body: Some("写真送ります".into()),
+            sent_at: utc(2026, 12, 17, 3, 50),
+            is_read: false,
+            media: vec![StoredDmMedia {
+                sort_order: 1,
+                file_kind: MediaKind::Photo,
+                storage_path: "dm/2/ok.jpg".into(),
+            }],
+        }]));
+        let mut p2 = partner(2, "山田 花子", false, false);
+        p2.icon_url = Some("profiles/2/icon.png".into());
+
+        let mut partners = HashMap::new();
+        partners.insert(UserId(1), partner(1, "田中 太郎", false, false));
+        partners.insert(UserId(2), p2);
+
+        let rooms = Arc::new(FakeRoomRepo {
+            partners,
+            rooms: Mutex::new(vec![FakeRoom {
+                room_id: DirectMessageRoomId(1),
+                members: RoomMembers::new(UserId(1), UserId(2)).expect("ordered"),
+                last_message_at: Some(utc(2026, 12, 17, 3, 50)),
+            }]),
+            messages: messages.clone(),
+        });
+        let mut objects = HashMap::new();
+        objects.insert(
+            "dm/1/photo1.jpg".into(),
+            StoredObjectInfo { size_bytes: 2048, content_type: Some("image/jpeg".into()) },
+        );
+        let mut storage = FakeMediaStorage::new(objects, vec![]);
+        storage.fail_download = true;
+        let logs: LoggedOps = Arc::new(Mutex::new(Vec::new()));
+        let deps = DmDeps {
+            rooms,
+            messages: Arc::new(FakeMessageRepo { messages, logs }),
+            media_storage: Arc::new(storage),
+            token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        let listed = list_rooms(&deps, UserId(1)).await.expect("list_rooms falls back");
+        assert_eq!(listed.rooms.len(), 1);
+        assert_eq!(listed.rooms[0].partner.icon_url, None);
+
+        let opened = open_room(&deps, UserId(1), UserId(2)).await.expect("open_room falls back");
+        assert_eq!(opened.partner.icon_url, None);
+
+        let talk = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None)
+            .await
+            .expect("list_messages falls back");
+        assert_eq!(talk.partner.icon_url, None);
+        assert_eq!(talk.messages.len(), 1);
+        assert!(talk.messages[0].media.is_empty());
+
+        let sent = send_message(
+            &deps,
+            UserId(1),
+            DirectMessageRoomId(1),
+            SendDmCommand {
+                body: None,
+                media: Some(NewDmMedia {
+                    file_kind: MediaKind::Photo,
+                    storage_paths: vec!["dm/1/photo1.jpg".into()],
+                }),
+            },
+        )
+        .await
+        .expect("send_message falls back");
+        assert!(sent.media.is_empty());
+    }
+
+    #[tokio::test]
+    async fn sd17_sd18_profiles配下以外の相手アイコン値はそのまま返さずnoneにする() {
+        let now = utc(2026, 12, 17, 4, 0);
+        let messages = Arc::new(Mutex::new(vec![StoredDmMessage {
+            message_id: DirectMessageId(1),
+            room_id: DirectMessageRoomId(1),
+            sender_id: UserId(2),
+            body: Some("こんにちは".into()),
+            sent_at: utc(2026, 12, 17, 3, 50),
+            is_read: true,
+            media: vec![],
+        }]));
+        let mut p2 = partner(2, "山田 花子", false, false);
+        p2.icon_url = Some("https://example.com/external-icon.png".into());
+        let mut p5 = partner(5, "別プレフィックス", false, false);
+        p5.icon_url = Some("posts/5/icon.png".into());
+
+        let mut partners = HashMap::new();
+        partners.insert(UserId(1), partner(1, "田中 太郎", false, false));
+        partners.insert(UserId(2), p2);
+        partners.insert(UserId(5), p5);
+
+        let rooms = Arc::new(FakeRoomRepo {
+            partners,
+            rooms: Mutex::new(vec![FakeRoom {
+                room_id: DirectMessageRoomId(1),
+                members: RoomMembers::new(UserId(1), UserId(2)).expect("ordered"),
+                last_message_at: Some(utc(2026, 12, 17, 3, 50)),
+            }]),
+            messages: messages.clone(),
+        });
+        let storage = Arc::new(FakeMediaStorage::new(HashMap::new(), vec![]));
+        let logs: LoggedOps = Arc::new(Mutex::new(Vec::new()));
+        let deps = DmDeps {
+            rooms,
+            messages: Arc::new(FakeMessageRepo { messages, logs }),
+            media_storage: storage.clone(),
+            token_generator: Arc::new(SeqTokenGen(Mutex::new(0))),
+            clock: Arc::new(FixedClock(now)),
+        };
+
+        let listed = list_rooms(&deps, UserId(1)).await.expect("list_rooms ok");
+        assert_eq!(listed.rooms[0].partner.icon_url, None);
+
+        let opened_existing = open_room(&deps, UserId(1), UserId(2)).await.expect("open 2 ok");
+        assert_eq!(opened_existing.partner.icon_url, None);
+
+        let opened_new = open_room(&deps, UserId(1), UserId(5)).await.expect("open 5 ok");
+        assert_eq!(opened_new.partner.icon_url, None);
+
+        let talk = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None)
+            .await
+            .expect("list_messages ok");
+        assert_eq!(talk.partner.icon_url, None);
+
+        assert!(
+            storage.signed_calls.lock().expect("lock").is_empty(),
+            "profiles/ 配下以外の値は署名対象にしない"
         );
     }
 }
