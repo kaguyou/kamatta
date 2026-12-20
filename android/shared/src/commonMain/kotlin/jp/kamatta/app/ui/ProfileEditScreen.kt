@@ -43,7 +43,7 @@ fun ProfileEditScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(presenter) {
-        presenter.load()
+        presenter.loadIfNeeded()
     }
     LaunchedEffect(ui.saved) {
         if (ui.saved) onSaved()
