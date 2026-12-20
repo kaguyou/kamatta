@@ -13,7 +13,10 @@ Android と iOS の両方で `commonMain` から同じアイコンとフォン�
 - 依存に `org.jetbrains.compose.components:components-resources`(`android/gradle/libs.versions.toml` に `compose-components-resources` として版を統一)を追加し、`android/shared/build.gradle.kts` で `androidResources.enable = true` と `compose.resources { packageOfResClass = "jp.kamatta.app.generated.resources" }` を有効にする
 - デザイナー提供の 95 個のベクター XML(`ic_*.xml`)はすべて `@color` や `?attr` を含まない純粋な `<vector>` であるため、変換せずそのまま `android/shared/src/commonMain/composeResources/drawable/` に配置し、`painterResource(Res.drawable.ic_...)` で描画する
 - フォントは Google Fonts 配布の Noto Sans JP 静的 TTF(400 Regular・700 Bold)を `android/shared/src/commonMain/composeResources/font/noto_sans_jp_regular.ttf` と `android/shared/src/commonMain/composeResources/font/noto_sans_jp_bold.ttf` に同梱し、SIL Open Font License 1.1 の全文を `android/shared/LICENSES/OFL-NotoSansJP.txt` に置く
-- 色(`colors.xml`)・文字サイズ(`dimens.xml`)・Noto Sans JP タイポグラフィは `android/shared/src/commonMain/kotlin/jp/kamatta/app/ui/Theme.kt` に名前付きトークンとして集約し、各画面ファイルに 16 進カラーを直書きしない
+- 色(`colors.xml`)・文字サイズ(`dimens.xml`)・Noto Sans JP タイポグラフィは `android/shared/src/commonMain/kotlin/jp/kamatta/app/ui/Theme.kt` に名前付きトークンとして集約し、各画面ファイルに 16 進カラーを直書きしない(名前の無い `c_xxxxxx` も `KamattaColors.Cxxxxxx` として置く)
+- タイポグラフィは Material3 の各スタイルのフォントを Noto Sans JP にし、行の高さ(Material の固定値)と字間を外して Android の TextView と同じくフォントなりにする。レイアウトが行の高さを指定している所だけ画面で `lineHeight` を付ける
+- アイコンは `KamattaIcon(Res.drawable.ic_..., ...)` で色を付けて描き、トップバー・下部ナビ・ボタン・入力欄・ダイアログなどの共通部品は `android/shared/src/commonMain/kotlin/jp/kamatta/app/ui/KamattaComponents.kt` に集める
+- 例外: `ic_shape_cd5d5.xml`(動画の再生の印)は線幅 0 で塗りも無く、そのままでは見えないので、`composeResources` の写しにだけ `fillColor` を足す(写し元の `docs/references/` は変えない)
 
 ## 検討した選択肢
 | 選択肢 | 利点 | 欠点 |
@@ -27,4 +30,4 @@ Android と iOS の両方で `commonMain` から同じアイコンとフォン�
 - 悪くなること・限界:
   - 静的 TTF 2 ファイル(合計約 11MB)を同梱するため、リポジトリとアプリバイナリのサイズが増える(配布前にサブセット化や可変フォント化の検討余地は #150)
   - AGP 9 の `android-kotlin-multiplatform-library` プラグインでは `androidResources.enable = true` が必須であり、Gradle 設定を戻すと実行時にリソースが見つからなくなる
-- 変わるファイル・文書: `android/gradle/libs.versions.toml`、`android/shared/build.gradle.kts`、`android/shared/src/commonMain/composeResources/font/noto_sans_jp_regular.ttf`、`android/shared/src/commonMain/composeResources/font/noto_sans_jp_bold.ttf`、`android/shared/LICENSES/OFL-NotoSansJP.txt`、`android/shared/src/commonMain/kotlin/jp/kamatta/app/ui/Theme.kt`、`android/AGENTS.md`、`docs/design-docs/index.md`
+- 変わるファイル・文書: `android/gradle/libs.versions.toml`、`android/shared/build.gradle.kts`、`android/shared/src/commonMain/composeResources/font/noto_sans_jp_regular.ttf`、`android/shared/src/commonMain/composeResources/font/noto_sans_jp_bold.ttf`、`android/shared/LICENSES/OFL-NotoSansJP.txt`、`android/shared/src/commonMain/kotlin/jp/kamatta/app/ui/Theme.kt`、`android/shared/src/commonMain/kotlin/jp/kamatta/app/ui/KamattaComponents.kt`、`android/shared/src/commonMain/composeResources/drawable/ic_shape_cd5d5.xml`、`android/AGENTS.md`、`docs/design-docs/index.md`
