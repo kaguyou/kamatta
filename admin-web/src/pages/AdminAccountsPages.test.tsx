@@ -107,6 +107,35 @@ describe("AdminListPage (sd30) & AdminAddPage (sd31)", () => {
     expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("2 名の承認後にすぐ追加"));
   });
 
+  it("sd31: 申請が通るとデザイン(P2-Admin-Add-Done)どおり完了の帯を出し、入力欄を空にする", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ request_id: 12, request_status: "pending" }), {
+          status: 201,
+        }),
+      ),
+    );
+
+    render(<AdminAddPage />);
+
+    fireEvent.change(screen.getByLabelText("名前"), { target: { value: "山本 さくら" } });
+    fireEvent.change(screen.getByLabelText(/メールアドレス/), {
+      target: { value: "yamamoto.s@g.neec.ac.jp" },
+    });
+    fireEvent.change(screen.getByLabelText(/申請理由/), { target: { value: "学生課の担当" } });
+    fireEvent.click(screen.getByRole("button", { name: "追加を申請する" }));
+
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("追加を申請しました。承認をお待ちください");
+    expect(banner).toHaveTextContent(
+      "山本 さくら（yamamoto.s@g.neec.ac.jp）の追加を申請しました。",
+    );
+    expect(banner).toHaveTextContent("「権限申請閲覧」で確認できます。");
+    expect(screen.getByLabelText("名前")).toHaveValue("");
+    expect(screen.getByLabelText(/メールアドレス/)).toHaveValue("");
+  });
+
   it("sd31: 名前(100)と申請理由(500)の文字数上限は絵文字をコードポイント単位で数える", async () => {
     const emoji = "😀";
     const onSuccess = vi.fn();
