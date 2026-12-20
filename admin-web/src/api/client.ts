@@ -27,6 +27,23 @@ export function clearStoredToken(): void {
   window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
+/**
+ * ローカル開発ストレージが返す相対 URL(`/dev/media/...`)を Vite の `/api` プロキシ経由へ変換する。
+ * 本番の Supabase 絶対 URL(`https://...`)や `data:` / `blob:` URL はそのまま返す。
+ */
+export function resolveAdminMediaUrl(url: string): string {
+  if (
+    url.startsWith("http://") ||
+    url.startsWith("https://") ||
+    url.startsWith("data:") ||
+    url.startsWith("blob:") ||
+    url.startsWith("/api/")
+  ) {
+    return url;
+  }
+  return `/api${url.startsWith("/") ? url : `/${url}`}`;
+}
+
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
