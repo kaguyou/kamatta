@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -69,11 +68,12 @@ fun EventListScreen(
             ) {
                 if (ui.filter.isActive) {
                     // sd07-31〜39: 絞り込みの×を押す
-                    RemovableChip(
-                        label = ui.filter.summaryLabel(),
-                        onRemove = { scope.launch { presenter.clearFilter() } },
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        RemovableChip(
+                            label = ui.filter.summaryLabel(),
+                            onRemove = { scope.launch { presenter.clearFilter() } },
+                        )
+                    }
                 } else {
                     Text(
                         text = "学科・クラス",
@@ -83,7 +83,6 @@ fun EventListScreen(
                         modifier = Modifier.weight(1f).padding(start = 4.dp),
                     )
                 }
-                if (ui.filter.isActive) Spacer(Modifier.weight(1f))
                 // sd07-29〜30: クラス(絞り込み)を押す
                 FilterIconButton(
                     active = ui.filter.isActive,

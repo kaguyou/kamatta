@@ -136,6 +136,8 @@ fun PostCard(
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 名前+バッジが残りの幅を取り、時刻は右端(fragment_timeline.xml の SP w=1)
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = post.author.displayName.ifEmpty { "利用者" },
                         fontSize = KamattaTextSize.T14,
@@ -150,7 +152,8 @@ fun PostCard(
                         Spacer(Modifier.width(6.dp))
                         StatusBadge("教職員", KamattaColors.PrimaryContainer, KamattaColors.OnPrimaryContainer)
                     }
-                    Spacer(Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = formatRelativeTime(post.postedAt),
                         fontSize = KamattaTextSize.T12,
