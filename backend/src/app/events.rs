@@ -27,8 +27,8 @@ use crate::domain::event::{
 };
 use crate::domain::facility::{FacilityId, FacilityRepo};
 use crate::domain::media::{
-    IssuedUploadUrl, MediaKind, MediaStorage, UploadFileSpec, validate_event_cover_path,
-    validate_stored_object, validate_upload_request,
+    IssuedUploadUrl, MediaKind, MediaStorage, UploadFileSpec, is_event_cover_storage_path,
+    validate_event_cover_path, validate_stored_object, validate_upload_request,
 };
 use crate::domain::user::UserId;
 use crate::domain::user_operation_log::{UserOperation, UserOperationLogRepo};
@@ -1073,7 +1073,8 @@ async fn validate_and_stat_cover(
     Ok(path)
 }
 
-/// イベント一覧のカバー画像をまとめて 1 回で署名する。
+/// イベント一覧のカバー画像(`events/...`)をまとめて 1 回で署名する。
+/// `events/` 配下以外の値(外部 URL 等)はそのまま返さず `None` に落とす。
 /// 1 件または全体の署名に失敗しても一覧全体を 500 にせず、そのカバー画像だけ None で返す(ADR-0069)。
 async fn sign_event_list(
     deps: &EventsDeps,
@@ -1081,8 +1082,15 @@ async fn sign_event_list(
     stored_list: Vec<StoredEventListItem>,
     now: DateTime<Utc>,
 ) -> Vec<EventListItem> {
-    let paths: Vec<String> =
-        stored_list.iter().filter_map(|s| s.cover_image_path.clone()).collect();
+    let paths: Vec<String> = stored_list
+        .iter()
+        .filter_map(|s| {
+            s.cover_image_path
+                .as_deref()
+                .filter(|p| is_event_cover_storage_path(p))
+                .map(String::from)
+        })
+        .collect();
     let urls = if paths.is_empty() {
         Vec::new()
     } else {
@@ -1096,14 +1104,18 @@ async fn sign_event_list(
         .into_iter()
         .map(|stored| {
             let signed =
-                if stored.cover_image_path.is_some() { urls.next().flatten() } else { None };
+                if stored.cover_image_path.as_deref().is_some_and(is_event_cover_storage_path) {
+                    urls.next().flatten()
+                } else {
+                    None
+                };
             stored.into_list_item(viewer_id, signed, now)
         })
         .collect()
 }
 
 async fn sign_single_cover(deps: &EventsDeps, path: Option<&str>) -> Option<String> {
-    let p = path?;
+    let p = path.filter(|s| is_event_cover_storage_path(s))?;
     deps.media_storage
         .issue_download_urls(&[p.to_string()])
         .await
@@ -3023,5 +3035,35 @@ mod tests {
         assert_eq!(out.events.len(), 1);
         assert_eq!(out.events[0].event_id, ev.event_id);
         assert!(out.events[0].cover_image_url.is_none());
+    }
+
+    #[tokio::test]
+    async fn sd07_sd08_events配下以外のカバー画像値はそのまま返さずnoneにする() {
+        let repos = FakeRepos::new();
+        let deps = make_deps(&repos, now_t(), None);
+        let ev = create_event(&deps, UserId(1), sample_create_cmd()).await.expect("create");
+        // 古い行や不正な値(外部 URL)が DB に入っていた場合を想定
+        if let Some(stored) =
+            repos.0.lock().expect("lock").events.iter_mut().find(|e| e.id == ev.event_id)
+        {
+            stored.cover_image_path = Some("https://example.com/external-cover.png".into());
+        }
+
+        let listed = list_events(
+            &deps,
+            UserId(1),
+            EventFilter::default(),
+            EventSort::Soonest,
+            false,
+            None,
+            None,
+        )
+        .await
+        .expect("list ok");
+        assert_eq!(listed.events.len(), 1);
+        assert_eq!(listed.events[0].cover_image_url, None);
+
+        let detail = get_event_detail(&deps, UserId(1), ev.event_id).await.expect("detail ok");
+        assert_eq!(detail.cover_image_url, None);
     }
 }

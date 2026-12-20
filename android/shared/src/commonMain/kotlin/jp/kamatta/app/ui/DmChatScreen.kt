@@ -412,15 +412,16 @@ private fun DmMessageBubble(
                 modifier = Modifier.widthIn(max = 280.dp),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    message.body?.takeIf { it.isNotBlank() }?.let { text ->
+                    val bodyText = message.body?.takeIf { it.isNotBlank() }
+                    if (bodyText != null) {
                         Text(
-                            text = text,
+                            text = bodyText,
                             fontSize = 14.sp,
                             color = KamattaColors.TextPrimary,
                         )
                     }
                     if (message.media.isNotEmpty()) {
-                        if (!message.body.isNullOrBlank()) {
+                        if (bodyText != null) {
                             Spacer(modifier = Modifier.height(6.dp))
                         }
                         val sortedMedia = message.media.sortedBy { it.sortOrder }
@@ -432,6 +433,14 @@ private fun DmMessageBubble(
                                 singleHeight = 180.dp,
                                 twoUpHeight = 120.dp,
                                 gridHeight = 104.dp,
+                            )
+                        }
+                    } else {
+                        dmEmptyBubbleFallbackText(message)?.let { fallback ->
+                            Text(
+                                text = fallback,
+                                fontSize = 13.sp,
+                                color = KamattaColors.TextSecondary,
                             )
                         }
                     }

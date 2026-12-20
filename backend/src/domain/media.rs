@@ -270,13 +270,30 @@ pub trait MediaStorage: Send + Sync {
 }
 
 /// 保存先パスが `profiles/` 配下のストレージパスか判定する(署名付き閲覧 URL 変換の対象)。
+/// 外部 URL や別プレフィックス・パストラバーサルは対象外とし、閲覧時に `None` へ落とす。
 pub fn is_profile_storage_path(raw: &str) -> bool {
-    raw.starts_with("profiles/")
+    is_scoped_storage_prefix(raw, "profiles/")
+}
+
+/// 保存先パスが `events/` 配下のストレージパスか判定する(署名付き閲覧 URL 変換の対象)。
+/// 外部 URL や別プレフィックス・パストラバーサルは対象外とし、閲覧時に `None` へ落とす。
+pub fn is_event_cover_storage_path(raw: &str) -> bool {
+    is_scoped_storage_prefix(raw, "events/")
+}
+
+fn is_scoped_storage_prefix(raw: &str, prefix: &str) -> bool {
+    let Some(rest) = raw.strip_prefix(prefix) else {
+        return false;
+    };
+    !rest.is_empty()
+        && !rest.contains("..")
+        && !rest.contains('\\')
+        && !raw.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
 }
 
 /// 保存先パスが `admin-profiles/` 配下のストレージパスか判定する(sd35: 署名付き閲覧 URL 変換の対象)。
 pub fn is_admin_profile_storage_path(raw: &str) -> bool {
-    raw.starts_with("admin-profiles/")
+    is_scoped_storage_prefix(raw, "admin-profiles/")
 }
 
 /// sd35-8・15: 管理者プロフィール画像の許可形式(JPG・PNG のみ)なら拡張子を返す。
@@ -618,5 +635,20 @@ mod tests {
         assert!(
             validate_admin_profile_image_ref(aid, Some("admin-profiles/3/../4/a.png")).is_err()
         );
+    }
+
+    #[test]
+    fn 閲覧署名対象のプレフィックス判定はprofilesとeventsの保存先だけを通す() {
+        assert!(is_profile_storage_path("profiles/1/icon.png"));
+        assert!(!is_profile_storage_path("profiles/"));
+        assert!(!is_profile_storage_path("https://example.com/icon.png"));
+        assert!(!is_profile_storage_path("events/1/cover.png"));
+        assert!(!is_profile_storage_path("profiles/1/../2/icon.png"));
+
+        assert!(is_event_cover_storage_path("events/1/cover.png"));
+        assert!(!is_event_cover_storage_path("events/"));
+        assert!(!is_event_cover_storage_path("https://example.com/cover.png"));
+        assert!(!is_event_cover_storage_path("profiles/1/icon.png"));
+        assert!(!is_event_cover_storage_path("events/1/../2/cover.png"));
     }
 }
