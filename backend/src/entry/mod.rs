@@ -347,7 +347,6 @@ pub fn build_app_state_with_storage(
         media_storage: media_storage.clone(),
         token_generator: token_generator.clone(),
         user_operation_logs: user_operation_logs.clone(),
-        admin_operation_logs: admin_operation_logs.clone(),
         clock: clock.clone(),
     };
     let social = SocialDeps {
@@ -373,7 +372,6 @@ pub fn build_app_state_with_storage(
     let facility_posts = FacilityPostsDeps {
         facilities: facilities.clone(),
         use_plans: facility_use_plans.clone(),
-        user_operation_logs: user_operation_logs.clone(),
         clock: clock.clone(),
     };
     let admin_facilities = AdminFacilitiesDeps {

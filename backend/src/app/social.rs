@@ -821,6 +821,7 @@ mod tests {
         async fn soft_delete_post(
             &self,
             _post_id: PostId,
+            _caller: crate::domain::auto_login_token::Principal,
             _deleted_at: DateTime<Utc>,
         ) -> DomainResult<bool> {
             Ok(false)

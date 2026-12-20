@@ -7291,3 +7291,314 @@ async fn pg_イベント検索でカバー画像の保存先パスが取得で�
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].cover_image_url.as_deref(), Some("events/1/cover.png"));
 }
+
+/// Issue #152 / ADR-0086 形 1: 投稿作成(sd04: 新規・下書き公開)と削除(sd41: 利用者・管理者)は
+/// 操作ログが書けなければ本体変更もロールバックする。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_posts_投稿の作成と下書き公開と削除は操作ログの記録に失敗したら本体を残さない() {
+    use kamatta_backend::domain::post::{
+        CreatePostInput, PostRepo, PostVisibility, SaveDraftInput,
+    };
+    use kamatta_backend::infra::pg_posts::PgPostRepo;
+
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    let now = fixed_time();
+
+    let uid = insert_user_with_profile(&pool, "sub-post-tx", now).await;
+    let (admin_id,): (i64,) = sqlx::query_as(
+        "INSERT INTO admins (admin_email, admin_name, admin_status, created_at)
+         VALUES ('post-tx-admin@g.neec.ac.jp', '管理者', 1, $1)
+         RETURNING admin_id",
+    )
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .expect("admin");
+
+    let repo = PgPostRepo::new(pool.clone());
+    // 失敗させる前に下書き 1 件と公開済み投稿 1 件(+コメント 1 件)を用意
+    let draft = repo
+        .save_draft(
+            UserId(uid),
+            &SaveDraftInput {
+                draft_id: None,
+                body: "下書き元の本文".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                poll_options: vec![],
+            },
+            now,
+        )
+        .await
+        .expect("save draft")
+        .expect("draft item");
+    let existing_post_id = repo
+        .publish_new_post(
+            UserId(uid),
+            &CreatePostInput {
+                draft_id: None,
+                body: "既存公開投稿".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                media: None,
+                poll_options: vec![],
+            },
+            now,
+        )
+        .await
+        .expect("existing post");
+
+    // ユーザー操作ログ・管理者操作ログの INSERT を失敗させるトリガー
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION kamatta_test_fail_post_log() RETURNS trigger AS $$
+         BEGIN RAISE EXCEPTION 'test: post operation log insert fails'; END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_post_ulog ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old ulog");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_post_alog ON admin_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old alog");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_post_ulog BEFORE INSERT ON user_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_post_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("ulog trigger");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_post_alog BEFORE INSERT ON admin_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_post_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("alog trigger");
+
+    let new_res = repo
+        .publish_new_post(
+            UserId(uid),
+            &CreatePostInput {
+                draft_id: None,
+                body: "残ってはいけない新規投稿".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                media: None,
+                poll_options: vec!["A".into(), "B".into()],
+            },
+            now,
+        )
+        .await;
+    let draft_res = repo
+        .publish_draft_post(
+            UserId(uid),
+            draft.post_id,
+            &CreatePostInput {
+                draft_id: Some(draft.post_id),
+                body: "公開失敗する本文".into(),
+                visibility: PostVisibility::WholeCampus,
+                department_ids: vec![],
+                place: None,
+                media: None,
+                poll_options: vec![],
+            },
+            now,
+        )
+        .await;
+    let user_del_res =
+        repo.soft_delete_post(existing_post_id, Principal::User(UserId(uid)), now).await;
+    let admin_del_res =
+        repo.soft_delete_post(existing_post_id, Principal::Admin(AdminId(admin_id)), now).await;
+
+    // 後片付けを先にする
+    sqlx::query("DROP TRIGGER kamatta_test_fail_post_ulog ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop ulog trigger");
+    sqlx::query("DROP TRIGGER kamatta_test_fail_post_alog ON admin_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop alog trigger");
+    sqlx::query("DROP FUNCTION kamatta_test_fail_post_log()")
+        .execute(&pool)
+        .await
+        .expect("drop fn");
+
+    assert!(new_res.is_err(), "ログ失敗なら新規投稿はエラー: {new_res:?}");
+    assert!(draft_res.is_err(), "ログ失敗なら下書き公開はエラー: {draft_res:?}");
+    assert!(user_del_res.is_err(), "ログ失敗なら利用者削除はエラー: {user_del_res:?}");
+    assert!(admin_del_res.is_err(), "ログ失敗なら管理者削除はエラー: {admin_del_res:?}");
+
+    // 失敗した新規投稿は残っておらず、下書きは下書きのまま、既存投稿も未削除のまま
+    let rows: Vec<(i64, String, bool, bool)> = sqlx::query_as(
+        "SELECT post_id, post_body, is_draft, is_deleted FROM posts ORDER BY post_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("posts");
+    assert_eq!(
+        rows,
+        vec![
+            (draft.post_id.0, "下書き元の本文".to_string(), true, false),
+            (existing_post_id.0, "既存公開投稿".to_string(), false, false),
+        ]
+    );
+    let (opt_cnt,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM poll_options").fetch_one(&pool).await.expect("opts");
+    assert_eq!(opt_cnt, 0, "ロールバックされた新規投稿のアンケート選択肢も残らない");
+    let (ulog_cnt,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM user_operation_logs")
+        .fetch_one(&pool)
+        .await
+        .expect("ulogs");
+    assert_eq!(ulog_cnt, 1, "失敗前の既存投稿作成ログ 1 件だけが残る");
+    let (alog_cnt,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM admin_operation_logs")
+        .fetch_one(&pool)
+        .await
+        .expect("alogs");
+    assert_eq!(alog_cnt, 0);
+
+    // トリガー解除後は下書き公開・管理者削除とも成功し、対応する操作ログが記録される
+    repo.publish_draft_post(
+        UserId(uid),
+        draft.post_id,
+        &CreatePostInput {
+            draft_id: Some(draft.post_id),
+            body: "公開された下書き".into(),
+            visibility: PostVisibility::WholeCampus,
+            department_ids: vec![],
+            place: None,
+            media: None,
+            poll_options: vec![],
+        },
+        now,
+    )
+    .await
+    .expect("publish ok")
+    .expect("some draft");
+    assert!(
+        repo.soft_delete_post(existing_post_id, Principal::Admin(AdminId(admin_id)), now)
+            .await
+            .expect("admin delete ok")
+    );
+    let (ulog_cnt2, alog_cnt2): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM user_operation_logs WHERE operation = 9),
+                (SELECT COUNT(*) FROM admin_operation_logs WHERE operation = 10)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("counts after ok");
+    assert_eq!((ulog_cnt2, alog_cnt2), (2, 1));
+}
+
+/// Issue #152 / ADR-0086 形 1: 施設利用予定の投稿(sd14)は操作ログが書けなければ予定も残さない。
+#[tokio::test]
+#[ignore = "要 PostgreSQL(make test-db で実行)"]
+async fn pg_facility_use_plans_は操作ログの記録に失敗したら施設利用予定を残さない() {
+    let pool = connect_test_db().await;
+    reset_all_user_tables(&pool).await;
+    sqlx::query(
+        "TRUNCATE TABLE facility_use_plans, facilities, floors, buildings RESTART IDENTITY CASCADE",
+    )
+    .execute(&pool)
+    .await
+    .expect("truncate facilities");
+    let now = fixed_time();
+
+    let uid = insert_user_with_profile(&pool, "sub-fplan-tx", now).await;
+    let (b1,): (i64,) = sqlx::query_as(
+        "INSERT INTO buildings (building_name, map_position) VALUES ('3号館', 'x:10,y:20') RETURNING building_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("building");
+    sqlx::query("INSERT INTO floors (building_id, floor_number) VALUES ($1, 3)")
+        .bind(b1)
+        .execute(&pool)
+        .await
+        .expect("floor");
+    let (fid,): (i64,) = sqlx::query_as(
+        "INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind)
+         VALUES ($1, 3, '305教室', 1) RETURNING facility_id",
+    )
+    .bind(b1)
+    .fetch_one(&pool)
+    .await
+    .expect("facility");
+
+    let repo = PgFacilityUsePlanRepo::new(pool.clone());
+    let plan = NewFacilityUsePlan::new(
+        UserId(uid),
+        FacilityId(fid),
+        now + TimeDelta::hours(1),
+        now + TimeDelta::hours(2),
+        "ロールバック検証",
+    )
+    .expect("valid plan");
+
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION kamatta_test_fail_fplan_log() RETURNS trigger AS $$
+         BEGIN RAISE EXCEPTION 'test: facility use plan log insert fails'; END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query("DROP TRIGGER IF EXISTS kamatta_test_fail_fplan_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop old");
+    sqlx::query(
+        "CREATE TRIGGER kamatta_test_fail_fplan_log BEFORE INSERT ON user_operation_logs
+         FOR EACH ROW EXECUTE FUNCTION kamatta_test_fail_fplan_log()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let fail_res = repo.create(&plan, now).await;
+
+    sqlx::query("DROP TRIGGER kamatta_test_fail_fplan_log ON user_operation_logs")
+        .execute(&pool)
+        .await
+        .expect("drop trigger");
+    sqlx::query("DROP FUNCTION kamatta_test_fail_fplan_log()")
+        .execute(&pool)
+        .await
+        .expect("drop fn");
+
+    assert!(fail_res.is_err(), "ログ失敗なら施設利用予定登録もエラー: {fail_res:?}");
+    let (plans_cnt, logs_cnt): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM facility_use_plans),
+                (SELECT COUNT(*) FROM user_operation_logs)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("counts");
+    assert_eq!((plans_cnt, logs_cnt), (0, 0), "ログ失敗時は利用予定も残らない");
+
+    // トリガー解除後は利用予定と操作ログ(種別 8)が両方 1 件ずつ残る
+    let created = repo.create(&plan, now).await.expect("create ok");
+    let log_row: (i64, i32, Option<String>) =
+        sqlx::query_as("SELECT user_id, operation, operation_detail FROM user_operation_logs")
+            .fetch_one(&pool)
+            .await
+            .expect("log row");
+    assert_eq!(
+        log_row,
+        (
+            uid,
+            UserOperation::CreateFacilityUsePlan.code(),
+            Some(format!("use_plan_id={},facility_id={}", created.use_plan_id.0, fid)),
+        )
+    );
+}

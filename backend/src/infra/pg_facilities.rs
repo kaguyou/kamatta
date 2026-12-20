@@ -9,9 +9,10 @@ use crate::domain::error::DomainResult;
 use crate::domain::facility::{
     AdminCongestionPostItem, Building, BuildingId, CongestionLevel, CongestionStatusRepo,
     CongestionSummary, Facility, FacilityId, FacilityRepo, FacilityUsePlanId, FacilityUsePlanItem,
-    FacilityUsePlanRepo, NewFacilityUsePlan,
+    FacilityUsePlanRepo, NewFacilityUsePlan, facility_use_plan_log_detail,
 };
 use crate::domain::user::UserId;
+use crate::domain::user_operation_log::UserOperation;
 use crate::infra::db_err;
 
 // === 施設DM =========================================================================
@@ -473,6 +474,8 @@ impl FacilityUsePlanRepo for PgFacilityUsePlanRepo {
         plan: &NewFacilityUsePlan,
         posted_at: DateTime<Utc>,
     ) -> DomainResult<FacilityUsePlanItem> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        // sd14-19〜21: 施設利用予定を登録する
         let row = sqlx::query_as::<_, UsePlanRow>(
             "WITH inserted AS (
                  INSERT INTO facility_use_plans (author_id, facility_id, starts_at, ends_at, comment, posted_at)
@@ -500,10 +503,26 @@ impl FacilityUsePlanRepo for PgFacilityUsePlanRepo {
         .bind(plan.ends_at)
         .bind(&plan.comment)
         .bind(posted_at)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(db_err)?;
-        Ok(row.into_item(Some(plan.author_id)))
+        let item = row.into_item(Some(plan.author_id));
+
+        // sd14-22〜24: 施設利用予定の投稿を同じトランザクションで記録する(ADR-0086 の形 1)
+        sqlx::query(
+            "INSERT INTO user_operation_logs (user_id, logged_at, operation, operation_detail)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(plan.author_id.0)
+        .bind(posted_at)
+        .bind(UserOperation::CreateFacilityUsePlan.code())
+        .bind(facility_use_plan_log_detail(item.use_plan_id, plan.facility_id))
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        tx.commit().await.map_err(db_err)?;
+        Ok(item)
     }
 
     async fn list_by_building(

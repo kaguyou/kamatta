@@ -610,6 +610,11 @@ impl PostRepo for MemRepos {
             media,
             poll_options: input.poll_options.clone(),
         });
+        s.user_logs.push((
+            author_id,
+            UserOperation::CreatePost,
+            Some(kamatta_backend::domain::post::post_log_detail(id)),
+        ));
         Ok(id)
     }
     async fn publish_draft_post(
@@ -632,6 +637,11 @@ impl PostRepo for MemRepos {
         p.dept_ids = input.department_ids.clone();
         p.posted_at = now;
         p.poll_options = input.poll_options.clone();
+        s.user_logs.push((
+            author_id,
+            UserOperation::CreatePost,
+            Some(kamatta_backend::domain::post::post_log_detail(draft_id)),
+        ));
         Ok(Some(draft_id))
     }
     async fn find_visible_post(
@@ -818,6 +828,7 @@ impl PostRepo for MemRepos {
     async fn soft_delete_post(
         &self,
         post_id: PostId,
+        caller: Principal,
         _deleted_at: DateTime<Utc>,
     ) -> DomainResult<bool> {
         let mut s = self.0.lock().expect("lock");
@@ -827,6 +838,20 @@ impl PostRepo for MemRepos {
                 p.is_deleted = true;
                 if p.post_id == post_id {
                     found = true;
+                }
+            }
+        }
+        if found {
+            match caller {
+                Principal::User(uid) => {
+                    s.user_logs.push((
+                        uid,
+                        UserOperation::DeletePost,
+                        Some(kamatta_backend::domain::post::post_log_detail(post_id)),
+                    ));
+                }
+                Principal::Admin(admin_id) => {
+                    s.admin_logs.push((admin_id, AdminOperation::DeletePost, post_id.0));
                 }
             }
         }
@@ -964,8 +989,7 @@ fn setup_harness() -> Harness {
         notifications: repos.clone(),
         media_storage: local_media.clone(),
         token_generator: token_gen,
-        user_operation_logs: repos.clone(),
-        admin_operation_logs: repos,
+        user_operation_logs: repos,
         clock,
     };
     let router = posts_router(auth, posts, DevMediaStorage(Some(local_media)));

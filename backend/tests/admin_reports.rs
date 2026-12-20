@@ -405,6 +405,7 @@ impl PostRepo for MemRepos {
     async fn soft_delete_post(
         &self,
         post_id: PostId,
+        caller: Principal,
         _deleted_at: DateTime<Utc>,
     ) -> DomainResult<bool> {
         let mut s = self.0.lock().expect("lock");
@@ -412,6 +413,9 @@ impl PostRepo for MemRepos {
             && !*deleted
         {
             *deleted = true;
+            if let Principal::Admin(admin_id) = caller {
+                s.admin_logs.push((admin_id, AdminOperation::DeletePost, post_id.0, None));
+            }
             return Ok(true);
         }
         Ok(false)
@@ -942,7 +946,6 @@ fn setup() -> (Router, Arc<Mutex<MemStore>>, String, String) {
         media_storage: repos.clone(),
         token_generator: Arc::new(UnusedTokenGen),
         user_operation_logs: repos.clone(),
-        admin_operation_logs: repos.clone(),
         clock: clock.clone(),
     };
     let admin_reports = AdminReportsDeps {

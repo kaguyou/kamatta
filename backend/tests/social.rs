@@ -320,7 +320,12 @@ impl PostRepo for MemRepos {
     async fn find_post_for_delete(&self, _p: PostId) -> DomainResult<Option<PostDeleteTarget>> {
         Ok(None)
     }
-    async fn soft_delete_post(&self, _p: PostId, _d: DateTime<Utc>) -> DomainResult<bool> {
+    async fn soft_delete_post(
+        &self,
+        _p: PostId,
+        _caller: Principal,
+        _d: DateTime<Utc>,
+    ) -> DomainResult<bool> {
         Ok(false)
     }
 }

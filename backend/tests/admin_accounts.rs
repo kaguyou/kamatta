@@ -1051,7 +1051,6 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
         facility_posts: FacilityPostsDeps {
             facilities: repos.clone(),
             use_plans: repos.clone(),
-            user_operation_logs: repos.clone(),
             clock: clock.clone(),
         },
         admin_facilities: AdminFacilitiesDeps {
@@ -1064,7 +1063,6 @@ fn build_test_app() -> (Router, Arc<Mutex<MemStore>>, String) {
         posts: common::noop_posts_deps(
             repos.clone(),
             token_generator.clone(),
-            repos.clone(),
             repos.clone(),
             clock.clone(),
         ),

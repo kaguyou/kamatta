@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::domain::auto_login_token::Principal;
 use crate::domain::department::DepartmentId;
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::MediaKind;
@@ -517,6 +518,11 @@ pub fn normalize_limit_offset(limit: Option<i64>, offset: Option<i64>) -> Domain
     Ok((limit, offset))
 }
 
+/// sd04・sd41 のユーザー操作ログ(種別 9・14)の `operation_detail`(`docs/design-docs/user-operation-types.md`)。
+pub fn post_log_detail(post_id: PostId) -> String {
+    format!("post_id={}", post_id.0)
+}
+
 // === DM の trait ========================================================================
 
 /// 投稿DM・写真動画DM・アンケート選択肢DM・アンケート投票DM・いいねDM・共有DM・公開先DM の責務。
@@ -564,7 +570,9 @@ pub trait PostRepo: Send + Sync {
         now: DateTime<Utc>,
     ) -> DomainResult<Option<DraftItem>>;
 
-    /// sd04-28〜33・38〜40: 新規投稿を公開登録する(公開先・写真動画・アンケート選択肢を 1 Tx で保存)。
+    /// sd04-28〜33・38〜40・47〜49: 新規投稿を公開登録し、投稿作成(種別 9)のユーザー操作ログも書く。
+    /// 図では投稿DM・写真動画DM・アンケート選択肢DM・公開先DM・ユーザー操作ログDM に分かれるが、
+    /// 1 つのトランザクションで行う(ADR-0086 の形 1)。ログが書けなければ投稿も残さない。
     async fn publish_new_post(
         &self,
         author_id: UserId,
@@ -572,7 +580,10 @@ pub trait PostRepo: Send + Sync {
         now: DateTime<Utc>,
     ) -> DomainResult<PostId>;
 
-    /// sd04-25〜27・31〜37: 自分の下書きを公開する(updated_at は入れない: product-specs/投稿とDM.md)。
+    /// sd04-25〜27・31〜37・47〜49: 自分の下書きを公開し(updated_at は入れない: product-specs/投稿とDM.md)、
+    /// 投稿作成(種別 9)のユーザー操作ログも書く。
+    /// 図では投稿DM・写真動画DM・アンケート選択肢DM・公開先DM・ユーザー操作ログDM に分かれるが、
+    /// 1 つのトランザクションで行う(ADR-0086 の形 1)。対象が無ければ何も書かず `Ok(None)`。
     async fn publish_draft_post(
         &self,
         author_id: UserId,
@@ -643,10 +654,13 @@ pub trait PostRepo: Send + Sync {
     async fn find_post_for_delete(&self, post_id: PostId)
     -> DomainResult<Option<PostDeleteTarget>>;
 
-    /// sd41-8〜19: コメント・いいね・共有・投稿を 1 Tx で論理削除する。
+    /// sd41-8〜25: コメント・いいね・共有・投稿を論理削除し、呼び出し元(利用者=種別 14 / 管理者=種別 10)の操作ログも書く。
+    /// 図では投稿DM・いいねDM・共有DM・ユーザー操作ログDM/管理者操作ログDM に分かれるが、
+    /// 1 つのトランザクションで行う(ADR-0086 の形 1)。ログが書けなければ削除も残さない。
     async fn soft_delete_post(
         &self,
         post_id: PostId,
+        caller: Principal,
         deleted_at: DateTime<Utc>,
     ) -> DomainResult<bool>;
 }

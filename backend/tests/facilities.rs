@@ -583,6 +583,14 @@ impl FacilityUsePlanRepo for MemRepos {
             is_mine: true,
         };
         s.use_plans.push((item.clone(), false));
+        s.user_logs.push((
+            plan.author_id,
+            UserOperation::CreateFacilityUsePlan,
+            Some(kamatta_backend::domain::facility::facility_use_plan_log_detail(
+                id,
+                plan.facility_id,
+            )),
+        ));
         Ok(item)
     }
     async fn list_by_building(
@@ -935,7 +943,6 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
         facility_posts: FacilityPostsDeps {
             facilities: repos.clone(),
             use_plans: repos.clone(),
-            user_operation_logs: repos.clone(),
             clock: clock.clone(),
         },
         admin_facilities: AdminFacilitiesDeps {
@@ -948,7 +955,6 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
         posts: common::noop_posts_deps(
             repos.clone(),
             token_gen.clone(),
-            repos.clone(),
             repos.clone(),
             clock.clone(),
         ),

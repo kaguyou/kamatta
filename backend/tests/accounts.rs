@@ -816,7 +816,6 @@ impl TestEnv {
             Arc::new(InMemoryDepartments),
             token_gen.clone(),
             self.logs.clone(),
-            noop_admin.clone(),
             self.clock.clone(),
         );
         let campus_map = CampusMapDeps {
@@ -830,7 +829,6 @@ impl TestEnv {
         let facility_posts = FacilityPostsDeps {
             facilities: noop_admin.clone(),
             use_plans: noop_admin.clone(),
-            user_operation_logs: self.logs.clone(),
             clock: self.clock.clone(),
         };
         let admin_facilities = AdminFacilitiesDeps {

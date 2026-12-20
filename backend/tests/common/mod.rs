@@ -196,6 +196,7 @@ impl PostRepo for NoopPosts {
     async fn soft_delete_post(
         &self,
         _post_id: PostId,
+        _caller: kamatta_backend::domain::auto_login_token::Principal,
         _deleted_at: DateTime<Utc>,
     ) -> DomainResult<bool> {
         Ok(false)
@@ -264,7 +265,6 @@ pub fn noop_posts_deps(
     departments: Arc<dyn DepartmentRepo>,
     token_generator: Arc<dyn TokenGenerator>,
     user_operation_logs: Arc<dyn UserOperationLogRepo>,
-    admin_operation_logs: Arc<dyn AdminOperationLogRepo>,
     clock: Arc<dyn Clock>,
 ) -> PostsDeps {
     let noop = Arc::new(NoopPosts);
@@ -277,7 +277,6 @@ pub fn noop_posts_deps(
         media_storage: noop,
         token_generator,
         user_operation_logs,
-        admin_operation_logs,
         clock,
     }
 }
