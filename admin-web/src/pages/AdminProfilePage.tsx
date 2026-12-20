@@ -1,10 +1,10 @@
 // sd34 管理者プロフィール画面(P2-Admin-Profile。権限は表示しない: ADR-0049)
 // ログアウト(sd34-9〜15)はデザインどおりサイドナビの下端(components/Layout.tsx・LogoutDialog.tsx)
 import { useEffect, useState } from "react";
-import { ApiClientError, clearStoredToken, resolveAdminMediaUrl } from "../api/client";
+import { ApiClientError, clearStoredToken } from "../api/client";
 import { fetchAdminProfile, type AdminProfile } from "../api/profile";
 import { ErrorBanner } from "../components/Banner";
-import { PersonIcon } from "../components/icons";
+import { AdminAvatar } from "../components/AdminAvatar";
 import { KeyValue } from "../components/KeyValue";
 import { formatDateTime } from "../utils/dateFormat";
 
@@ -58,17 +58,7 @@ export function AdminProfilePage({
       {!loading && profile && (
         <div className="card" style={{ boxSizing: "border-box", width: 560, padding: 24, gap: 16 }}>
           <div className="row" style={{ gap: 14 }}>
-            {profile.image_url ? (
-              <img
-                src={resolveAdminMediaUrl(profile.image_url)}
-                alt={profile.admin_name}
-                className="pav"
-              />
-            ) : (
-              <div className="pav" role="img" aria-label="初期画像">
-                <PersonIcon />
-              </div>
-            )}
+            <AdminAvatar imageUrl={profile.image_url} name={profile.admin_name} />
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <div style={{ fontWeight: 700, fontSize: 18 }}>{profile.admin_name}</div>
             </div>

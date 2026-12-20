@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { fetchAdmins, requestSuspendAdmin, type AdminListItem } from "../api/admins";
 import { ApiClientError } from "../api/client";
+import { AdminAvatar } from "../components/AdminAvatar";
 import { DoneBanner, ErrorBanner } from "../components/Banner";
 import { Dialog } from "../components/Dialog";
 import { KeyValue } from "../components/KeyValue";
@@ -152,6 +153,8 @@ export function AdminListPage({ onNavigateAdd, onUnauthorized }: AdminListPagePr
 
       {detailAdmin && (
         <Dialog title={detailAdmin.admin_name} size="lg" onClose={() => setDetailAdmin(null)}>
+          {/* sd30: 一覧・詳細の image_url は署名付きの閲覧 URL(期限つき) */}
+          <AdminAvatar imageUrl={detailAdmin.image_url} name={detailAdmin.admin_name} />
           <div className="kv" style={{ marginTop: 8 }}>
             <KeyValue label="メールアドレス" width={96}>
               {detailAdmin.admin_email}

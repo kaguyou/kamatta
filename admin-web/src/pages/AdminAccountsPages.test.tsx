@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { AdminAddPage } from "./AdminAddPage";
 import { AdminListPage } from "./AdminListPage";
 
@@ -59,6 +59,54 @@ describe("AdminListPage (sd30) & AdminAddPage (sd31)", () => {
 
     expect(await screen.findByRole("status")).toHaveTextContent("2 名の承認後にすぐ停止されます");
     expect(screen.getByText("停止申請中")).toBeInTheDocument();
+  });
+
+  it("sd30: 詳細ダイアログに管理者の画像(署名付きの閲覧 URL)を出し、無ければ初期画像を出す", async () => {
+    const base = {
+      admin_email: "a@g.neec.ac.jp",
+      admin_status: "active",
+      created_at: "2026-12-16T00:00:00Z",
+      last_login_at: null,
+      has_pending_suspend_request: false,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              admins: [
+                {
+                  ...base,
+                  admin_id: 1,
+                  admin_name: "管理者太郎",
+                  image_url: "https://storage.example/admin-profiles/1.png?token=abc",
+                  is_self: true,
+                },
+                { ...base, admin_id: 2, admin_name: "管理者花子", image_url: null, is_self: false },
+              ],
+            }),
+          ),
+      ),
+    );
+
+    render(<AdminListPage onNavigateAdd={vi.fn()} />);
+    await screen.findByText("管理者太郎");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "詳細" })[0]);
+    const dialog = screen.getByRole("dialog", { name: "管理者太郎" });
+    expect(within(dialog).getByRole("img", { name: "管理者太郎" })).toHaveAttribute(
+      "src",
+      "https://storage.example/admin-profiles/1.png?token=abc",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "閉じる" }));
+
+    fireEvent.click(screen.getAllByRole("button", { name: "詳細" })[1]);
+    expect(
+      within(screen.getByRole("dialog", { name: "管理者花子" })).getByRole("img", {
+        name: "初期画像",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("sd31: 学外ドメインを弾き、登録済み 409 と成功を処理する", async () => {
