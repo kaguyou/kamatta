@@ -1084,3 +1084,104 @@ td.tm {
   text-decoration: line-through;
   color: var(--sub);
 }
+
+/* 学内マップ(P2-Admin-Map) */
+.map-two {
+  min-height: 560px;
+}
+
+.mapc {
+  width: 340px;
+  flex: none;
+  border-radius: 16px;
+  background: #e8ecf6;
+  border: 1px solid #d5dbec;
+  position: relative;
+  overflow: hidden;
+  min-height: 560px;
+}
+
+.map-loading {
+  padding: 20px;
+}
+
+.bld {
+  position: absolute;
+  width: 96px;
+  height: 80px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #c9cfe6;
+  font-size: 12px;
+  font-weight: 700;
+  color: #3a3f4e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  text-align: center;
+}
+
+.bld.on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(59, 79, 216, 0.35);
+}
+
+.bld.out {
+  left: 24px;
+  right: 24px;
+  bottom: 20px;
+  width: auto;
+  height: 56px;
+  font-size: 14px;
+}
+
+.rt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cz {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cz .card {
+  gap: 6px;
+  padding: 12px 14px;
+}
+
+.cz b {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cz .row {
+  gap: 6px;
+}
+
+.fl-floor {
+  font-weight: 400;
+  margin-left: 4px;
+}
+
+.bar {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--neutral-bg);
+  overflow: hidden;
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+}
