@@ -132,28 +132,23 @@ fun UserProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(KamattaColors.PrimaryContainer)
-                                .padding(16.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(68.dp)
-                                        .clip(CircleShape)
-                                        .background(KamattaColors.Avatar),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = profile.displayName.take(1).ifEmpty { "?" },
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            ProfileHeaderBanner(headerUrl = profile.headerUrl)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(KamattaColors.PrimaryContainer)
+                                    .padding(16.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    UserAvatar(
+                                        iconUrl = profile.iconUrl,
+                                        displayName = profile.displayName,
+                                        size = 68.dp,
                                         fontSize = 24.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KamattaColors.OnPrimaryContainer,
+                                        contentDescription = "${profile.displayName.ifEmpty { "ユーザー" }}のアイコン",
                                     )
-                                }
-                                Spacer(modifier = Modifier.width(14.dp))
+                                    Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -208,6 +203,7 @@ fun UserProfileScreen(
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(text = profile.bio, fontSize = 14.sp, color = KamattaColors.TextPrimary)
                             }
+                        }
                         }
                     }
 

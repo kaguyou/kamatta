@@ -6,6 +6,7 @@ import jp.kamatta.app.data.UpdateProfileRequest
 import jp.kamatta.app.data.UploadFileSpec
 import jp.kamatta.app.platform.MediaPickResult
 import jp.kamatta.app.platform.MediaPicker
+import jp.kamatta.app.platform.PickedMedia
 import jp.kamatta.app.platform.TokenStorage
 import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,12 @@ data class ProfileEditUiState(
     /** アップロードした保存先パス(`profiles/{user_id}/…`)。空なら画像なし。外の URL は受け付けない(sd20・ADR-0069)。 */
     val iconStoragePath: String = "",
     val headerStoragePath: String = "",
+    /** 登録済みアイコン・ヘッダーの表示用署名付き URL(sd20-9)。 */
+    val iconPreviewUrl: String? = null,
+    val headerPreviewUrl: String? = null,
+    /** この画面で新しく選んでアップロードした画像(sd20-11 の即時プレビュー用)。 */
+    val uploadedIcon: PickedMedia? = null,
+    val uploadedHeader: PickedMedia? = null,
     val isUploadingImage: Boolean = false,
     val isSaving: Boolean = false,
     val saved: Boolean = false,
@@ -65,6 +72,10 @@ class ProfileEditPresenter(
                         bio = res.bio.orEmpty(),
                         iconStoragePath = res.iconStoragePath.orEmpty(),
                         headerStoragePath = res.headerStoragePath.orEmpty(),
+                        iconPreviewUrl = res.iconUrl,
+                        headerPreviewUrl = res.headerUrl,
+                        uploadedIcon = null,
+                        uploadedHeader = null,
                         errorMessage = null,
                     )
                 }
@@ -87,12 +98,26 @@ class ProfileEditPresenter(
 
     /** アイコン画像を外す(保存すると画像なしになる)。 */
     fun clearIcon() {
-        _state.update { it.copy(iconStoragePath = "", validationError = null) }
+        _state.update {
+            it.copy(
+                iconStoragePath = "",
+                iconPreviewUrl = null,
+                uploadedIcon = null,
+                validationError = null,
+            )
+        }
     }
 
     /** ヘッダー画像を外す(保存すると画像なしになる)。 */
     fun clearHeader() {
-        _state.update { it.copy(headerStoragePath = "", validationError = null) }
+        _state.update {
+            it.copy(
+                headerStoragePath = "",
+                headerPreviewUrl = null,
+                uploadedHeader = null,
+                validationError = null,
+            )
+        }
     }
 
     /** sd20-10・16〜19: 端末からアイコン画像を選び、署名付き URL へアップロードする。 */
@@ -133,12 +158,16 @@ class ProfileEditPresenter(
                                 s.copy(
                                     isUploadingImage = false,
                                     headerStoragePath = storagePath,
+                                    headerPreviewUrl = null,
+                                    uploadedHeader = file,
                                     infoMessage = "ヘッダー画像をアップロードしました。保存を押すと反映されます",
                                 )
                             } else {
                                 s.copy(
                                     isUploadingImage = false,
                                     iconStoragePath = storagePath,
+                                    iconPreviewUrl = null,
+                                    uploadedIcon = file,
                                     infoMessage = "アイコン画像をアップロードしました。保存を押すと反映されます",
                                 )
                             }

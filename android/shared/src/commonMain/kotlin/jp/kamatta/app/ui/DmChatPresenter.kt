@@ -21,6 +21,16 @@ import kotlinx.coroutines.flow.update
 /** ADR-0092: DM トーク画面を開いている間の新着メッセージ取得間隔(5 秒)。 */
 const val DM_POLL_INTERVAL_MS: Long = 5_000L
 
+/** 添付のみの DM で署名失敗により添付が空になったときの吹き出し代替文言。 */
+internal const val DM_MEDIA_UNAVAILABLE_TEXT: String = "画像を読み込めませんでした"
+
+/**
+ * 吹き出し内に本文も表示可能な添付も残っていない場合(署名失敗で添付が外れた場合)に
+ * 代替文言を返す。本文または添付が 1 件以上あれば null。
+ */
+internal fun dmEmptyBubbleFallbackText(message: DmMessageItem): String? =
+    if (message.body.isNullOrBlank() && message.media.isEmpty()) DM_MEDIA_UNAVAILABLE_TEXT else null
+
 private const val MAX_DM_BODY_CODE_POINTS = 300
 private const val MAX_DM_PHOTOS = 4
 
@@ -65,6 +75,9 @@ class DmChatPresenter(
      */
     private var pollCursor: Long? = null
 
+    /** 初回のメッセージ一覧取得が完了したか。完了後は空ルームでも after_id=0 で差分取得し相手アイコンを再署名させない。 */
+    private var initialLoaded: Boolean = false
+
     private fun advanceCursor(messages: List<DmMessageItem>) {
         val maxId = messages.maxOfOrNull { it.messageId } ?: return
         pollCursor = maxOf(pollCursor ?: maxId, maxId)
@@ -73,6 +86,21 @@ class DmChatPresenter(
     private fun mergeById(current: List<DmMessageItem>, incoming: List<DmMessageItem>): List<DmMessageItem> {
         val existingIds = current.mapTo(HashSet()) { it.messageId }
         return (current + incoming.filterNot { it.messageId in existingIds }).sortedBy { it.messageId }
+    }
+
+    /**
+     * ポーリング応答の相手情報を反映する。
+     * - 相手が退会済み・送信不可になった場合はアイコンを消す(product-specs/投稿とDM.md)。
+     * - 同じ有効な相手なら前の `iconUrl` を保ち、5 秒ごとのポーリングでアイコンが再取得・ちらつきしないようにする。
+     */
+    private fun mergePolledPartner(current: DmPartner?, incoming: DmPartner): DmPartner {
+        if (incoming.isDeleted || !incoming.canSend) {
+            return incoming.copy(iconUrl = null)
+        }
+        if (current != null && current.userId == incoming.userId && current.iconUrl != null) {
+            return incoming.copy(iconUrl = current.iconUrl)
+        }
+        return incoming
     }
 
     /** sd18-1〜12: ルームを開き(未作成なら作成し)、メッセージ一覧を取得して既読にする。 */
@@ -102,6 +130,7 @@ class DmChatPresenter(
 
         runCatching { api.listMessages(token, resolvedRoomId) }.fold(
             onSuccess = { res ->
+                initialLoaded = true
                 advanceCursor(res.messages)
                 _state.update {
                     it.copy(
@@ -122,14 +151,19 @@ class DmChatPresenter(
         val roomId = _state.value.roomId ?: return
         if (_state.value.isLoading || _state.value.sessionExpired) return
         val token = tokenStorage.load() ?: return expireSession()
-        val cursor = pollCursor
+        // 初回取得済みなら空ルームでも after_id=0 で差分取得し、相手アイコンを 5 秒ごとに再署名させない
+        val cursor = if (initialLoaded) (pollCursor ?: 0L) else null
 
         runCatching { api.listMessages(token, roomId, afterId = cursor) }.fold(
             onSuccess = { res ->
+                initialLoaded = true
                 advanceCursor(res.messages)
                 _state.update { s ->
                     // 自分の送信の応答で表示済みのものは重ねず、メッセージ ID の昇順にそろえる
-                    s.copy(partner = res.partner, messages = mergeById(s.messages, res.messages))
+                    s.copy(
+                        partner = mergePolledPartner(s.partner, res.partner),
+                        messages = mergeById(s.messages, res.messages),
+                    )
                 }
             },
             onFailure = { err ->

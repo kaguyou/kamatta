@@ -560,6 +560,45 @@ class SocialPresentersTest {
     }
 
     @Test
+    fun sd20ProfileEditPresenterTracksPreviewUrlsAndUploadedBytes() = runTest {
+        val api = FakeSocialApi().apply {
+            editableProfile = editableProfile.copy(
+                iconUrl = "/dev/media/files/existing-icon",
+                iconStoragePath = "profiles/1/existing-icon.png",
+                headerUrl = "/dev/media/files/existing-header",
+                headerStoragePath = "profiles/1/existing-header.png",
+            )
+        }
+        val pickedIcon = PickedMedia(byteArrayOf(9, 8, 7), "image/png", "new-icon.png", isVideo = false)
+        val picker = FakeSocialMediaPicker(MediaPickResult.Success(listOf(pickedIcon)))
+        val presenter = ProfileEditPresenter(api, InMemorySocialTokenStorage(), picker)
+
+        presenter.load()
+        assertEquals("/dev/media/files/existing-icon", presenter.state.value.iconPreviewUrl)
+        assertEquals("/dev/media/files/existing-header", presenter.state.value.headerPreviewUrl)
+        assertNull(presenter.state.value.uploadedIcon)
+        assertNull(presenter.state.value.uploadedHeader)
+
+        // アイコンを新しく選ぶとローカルプレビューに差し替わり、ヘッダーの既存プレビューは保たれる
+        presenter.pickAndUploadIcon()
+        assertEquals(pickedIcon, presenter.state.value.uploadedIcon)
+        assertNull(presenter.state.value.iconPreviewUrl)
+        assertEquals("/dev/media/files/existing-header", presenter.state.value.headerPreviewUrl)
+
+        // ヘッダーを外すとプレビューも保存先も消える
+        presenter.clearHeader()
+        assertEquals("", presenter.state.value.headerStoragePath)
+        assertNull(presenter.state.value.headerPreviewUrl)
+        assertNull(presenter.state.value.uploadedHeader)
+
+        // アイコンを外すとローカルプレビューも保存先も消える
+        presenter.clearIcon()
+        assertEquals("", presenter.state.value.iconStoragePath)
+        assertNull(presenter.state.value.iconPreviewUrl)
+        assertNull(presenter.state.value.uploadedIcon)
+    }
+
+    @Test
     fun sd20ProfileEditPresenterCountsEmojiAsOneCharacterLikeBackend() = runTest {
         val api = FakeSocialApi()
         val presenter = ProfileEditPresenter(api, InMemorySocialTokenStorage(), FakeSocialMediaPicker(MediaPickResult.Cancelled))

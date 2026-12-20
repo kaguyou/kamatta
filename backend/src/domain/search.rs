@@ -324,6 +324,7 @@ pub struct SearchEventItem {
     pub event_title: String,
     pub organizer_id: UserId,
     pub organizer_display_name: String,
+    pub cover_image_url: Option<String>,
     pub starts_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
     /// 1=学内, 2=学外, 3=オンライン

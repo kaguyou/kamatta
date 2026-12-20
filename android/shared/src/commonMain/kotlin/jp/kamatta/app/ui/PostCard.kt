@@ -118,20 +118,12 @@ fun PostCard(
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(KamattaColors.Avatar),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = post.author.displayName.take(1).ifEmpty { "?" },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.OnPrimaryContainer,
-                    )
-                }
+                UserAvatar(
+                    iconUrl = post.author.iconUrl,
+                    displayName = post.author.displayName,
+                    size = 38.dp,
+                    fontSize = 15.sp,
+                )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -221,37 +213,14 @@ fun PostCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            // 添付写真・動画プレビュー帯
+            // 添付写真・動画表示(sd03・sd05・ADR-0095)
             if (post.media.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    post.media.forEach { item ->
-                        val kindLabel = if (item.fileKind == "video") "動画" else "写真 ${item.sortOrder}"
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = KamattaColors.PrimaryContainer,
-                            border = BorderStroke(1.dp, KamattaColors.Avatar),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "添付: $kindLabel",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KamattaColors.OnPrimaryContainer,
-                                )
-                                Text(
-                                    text = "署名URL取得済み",
-                                    fontSize = 11.sp,
-                                    color = KamattaColors.TextSecondary,
-                                )
-                            }
-                        }
-                    }
+                val sortedMedia = post.media.sortedBy { it.sortOrder }
+                if (sortedMedia.any { it.fileKind == "video" }) {
+                    VideoPlaceholderBox()
+                } else {
+                    PhotoGrid(photoUrls = sortedMedia.map { it.url })
                 }
             }
 

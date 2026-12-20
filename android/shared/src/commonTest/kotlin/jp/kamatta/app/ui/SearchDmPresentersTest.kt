@@ -502,4 +502,117 @@ class SearchDmPresentersTest {
         presenter.reportMessage(partnerMsg) { reportedId = it }
         assertEquals(501L, reportedId)
     }
+
+    @Test
+    fun sd18_ポーリングで同じ相手のiconUrlがnullまたは別トークンでも前のiconUrlを保ち退会や停止なら消す() = runTest {
+        val api = FakeDmApi()
+        api.partner = DmPartner(
+            userId = 2,
+            displayName = "山田 花子",
+            userType = "student",
+            iconUrl = "/dev/media/files/tok1",
+            isDeleted = false,
+            canSend = true,
+        )
+        val presenter = DmChatPresenter(
+            initialRoomId = 1,
+            initialPartnerUserId = null,
+            api = api,
+            tokenStorage = SearchDmTokenStorage(),
+            mediaPicker = SearchDmMediaPicker(),
+        )
+        presenter.loadInitial()
+        assertEquals("/dev/media/files/tok1", presenter.state.value.partner?.iconUrl)
+
+        // backend が after_id ありのポーリングで icon_url = null を返しても前の iconUrl を保つ
+        api.partner = api.partner.copy(iconUrl = null)
+        presenter.pollNewMessages()
+        assertEquals("/dev/media/files/tok1", presenter.state.value.partner?.iconUrl)
+
+        // 新しい署名トークンが返っても同じ有効な相手なら前の iconUrl を保ち再読み込みしない
+        api.partner = api.partner.copy(iconUrl = "/dev/media/files/tok2")
+        presenter.pollNewMessages()
+        assertEquals("/dev/media/files/tok1", presenter.state.value.partner?.iconUrl)
+
+        // 相手が退会・利用停止になったらアイコンを消し送信不可に更新する
+        api.partner = api.partner.copy(iconUrl = null, isDeleted = false, canSend = false)
+        presenter.pollNewMessages()
+        assertNull(presenter.state.value.partner?.iconUrl)
+        assertFalse(presenter.state.value.canSendToPartner)
+    }
+
+    @Test
+    fun sd18_空ルームのポーリングはafterId_0で差分取得し前のiconUrlを保つ() = runTest {
+        val api = FakeDmApi()
+        api.messages.clear()
+        api.partner = DmPartner(
+            userId = 2,
+            displayName = "山田 花子",
+            userType = "student",
+            iconUrl = "/dev/media/files/tok1",
+            isDeleted = false,
+            canSend = true,
+        )
+        val presenter = DmChatPresenter(
+            initialRoomId = 1,
+            initialPartnerUserId = null,
+            api = api,
+            tokenStorage = SearchDmTokenStorage(),
+            mediaPicker = SearchDmMediaPicker(),
+        )
+
+        presenter.loadInitial()
+        assertTrue(presenter.state.value.messages.isEmpty())
+        assertEquals("/dev/media/files/tok1", presenter.state.value.partner?.iconUrl)
+
+        // backend が after_id=0 の差分ポーリングで icon_url=null を返しても前の iconUrl を保つ
+        api.partner = api.partner.copy(iconUrl = null)
+        presenter.pollNewMessages()
+        presenter.pollNewMessages()
+
+        assertEquals(listOf(null, 0L, 0L), api.afterIds)
+        assertEquals("/dev/media/files/tok1", presenter.state.value.partner?.iconUrl)
+
+        // 最初のメッセージが届いたら after_id=0 で取得でき、次のポーリングは新 ID を使う
+        api.messages.add(
+            DmMessageItem(
+                messageId = 10,
+                roomId = 1,
+                senderId = 2,
+                isMine = false,
+                body = "はじめまして",
+                sentAt = "2026-12-17T04:20:00Z",
+                isRead = true,
+            ),
+        )
+        presenter.pollNewMessages()
+        assertEquals(0L, api.afterIds.last())
+        assertEquals(listOf(10L), presenter.state.value.messages.map { it.messageId })
+        assertEquals("/dev/media/files/tok1", presenter.state.value.partner?.iconUrl)
+
+        presenter.pollNewMessages()
+        assertEquals(10L, api.afterIds.last())
+    }
+
+    @Test
+    fun sd18_本文も添付も残っていないDM吹き出しには画像読み込み失敗の代替文言を返す() {
+        val base = DmMessageItem(
+            messageId = 1,
+            roomId = 1,
+            senderId = 2,
+            isMine = false,
+            body = null,
+            sentAt = "2026-12-17T04:00:00Z",
+            isRead = true,
+            media = emptyList(),
+        )
+        assertEquals("画像を読み込めませんでした", dmEmptyBubbleFallbackText(base))
+        assertEquals("画像を読み込めませんでした", dmEmptyBubbleFallbackText(base.copy(body = "  ")))
+        assertNull(dmEmptyBubbleFallbackText(base.copy(body = "こんにちは")))
+        assertNull(
+            dmEmptyBubbleFallbackText(
+                base.copy(media = listOf(DmMediaItem(1, "photo", "/dev/media/files/ok"))),
+            ),
+        )
+    }
 }

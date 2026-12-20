@@ -51,6 +51,7 @@ import jp.kamatta.app.data.SearchFacilityItem
 import jp.kamatta.app.data.SearchTab
 import jp.kamatta.app.data.SearchUserItem
 import jp.kamatta.app.util.formatJstMonthDayTime
+import jp.kamatta.app.util.resolveMediaUrl
 import kotlinx.coroutines.launch
 
 @Composable
@@ -585,20 +586,12 @@ private fun SearchUserCard(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(KamattaColors.Avatar),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = user.displayName.take(1).ifEmpty { "?" },
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = KamattaColors.OnPrimaryContainer,
-                )
-            }
+            UserAvatar(
+                iconUrl = user.iconUrl,
+                displayName = user.displayName,
+                size = 40.dp,
+                fontSize = 15.sp,
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -663,6 +656,17 @@ private fun SearchEventCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (resolveMediaUrl(LocalApiBaseUrl.current, event.coverImageUrl) != null) {
+                KamattaAsyncImage(
+                    rawUrl = event.coverImageUrl,
+                    contentDescription = "${event.eventTitle}のカバー画像",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
