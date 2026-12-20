@@ -836,6 +836,7 @@ fn build_app() -> (Router, Arc<Mutex<MemStore>>, String, String) {
             admins: repos.clone(),
             permission_requests: repos.clone(),
             admin_operation_logs: repos.clone(),
+            media_storage: common::noop_media_storage(),
             clock: clock.clone(),
             allowed_hd: "g.neec.ac.jp".into(),
         },
