@@ -249,7 +249,6 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
               display: "grid",
               gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
               gap: 16,
-              alignItems: "start",
             }}
           >
             <div className="card" style={{ gap: 12 }}>

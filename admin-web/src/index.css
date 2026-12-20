@@ -201,7 +201,6 @@ button:not(:disabled) {
   background: #fff;
   font-size: 15px;
   color: inherit;
-  box-sizing: border-box;
 }
 
 .in.ta {
@@ -246,8 +245,10 @@ th {
   text-align: left;
   color: var(--sub);
   font-size: 12px;
+  font-weight: 700;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
+  white-space: nowrap;
 }
 
 td {
@@ -302,6 +303,11 @@ table.logs td {
 
 .nw {
   white-space: nowrap;
+}
+
+/* 本文の列だけ広げ、ほかの列は中身の幅にする(デザインの表の割り付け) */
+th.grow {
+  width: 100%;
 }
 
 td.empty {
@@ -1064,7 +1070,6 @@ td.tm {
   flex: none;
   padding: 16px;
   gap: 12px;
-  align-self: flex-start;
 }
 
 .it {

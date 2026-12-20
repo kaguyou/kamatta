@@ -99,7 +99,7 @@ export function AdminTimelinePage({ onUnauthorized }: AdminTimelinePageProps) {
                 <tr>
                   <th>投稿</th>
                   <th>投稿者</th>
-                  <th>内容</th>
+                  <th className="grow">内容</th>
                   <th>投稿日時</th>
                   <th></th>
                 </tr>
@@ -120,10 +120,10 @@ export function AdminTimelinePage({ onUnauthorized }: AdminTimelinePageProps) {
                           <div className="mut">#{post.reply_to_id} へのコメント</div>
                         )}
                       </td>
-                      <td>{post.author.display_name}</td>
+                      <td className="nw">{post.author.display_name}</td>
                       <td className="pre">{post.body}</td>
                       <td className="nw">{formatAgo(post.posted_at)}</td>
-                      <td>
+                      <td className="nw">
                         <button
                           type="button"
                           className="btn s m"

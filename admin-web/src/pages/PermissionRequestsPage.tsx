@@ -194,7 +194,7 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
               ) : (
                 visibleRequests.map((req) => (
                   <tr key={req.request_id}>
-                    <td>{req.requester_name}</td>
+                    <td className="nw">{req.requester_name}</td>
                     <td className="op">
                       {req.requested_operation === "add_admin"
                         ? "管理者アカウント作成"
