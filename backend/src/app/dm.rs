@@ -131,13 +131,14 @@ pub async fn list_messages(
 
     // 差分ポーリング(after_id)と過去取得(before_id)では相手アイコンを再署名しない(アプリが前の iconUrl を保つ: ADR-0100)。
     // 退会済み・利用停止中の相手も署名せず None にする(product-specs/投稿とDM.md)。
-    let partner_icon_slot =
-        if !matches!(cursor, DmMessageCursor::Latest) || should_hide_partner_icon(&access.partner) {
-            access.partner.icon_url = None;
-            None
-        } else {
-            Some(&mut access.partner.icon_url)
-        };
+    let partner_icon_slot = if !matches!(cursor, DmMessageCursor::Latest)
+        || should_hide_partner_icon(&access.partner)
+    {
+        access.partner.icon_url = None;
+        None
+    } else {
+        Some(&mut access.partner.icon_url)
+    };
 
     let messages =
         sign_messages_and_partner_icon(deps, viewer_id, page.messages, partner_icon_slot).await;
@@ -1031,9 +1032,10 @@ mod tests {
         assert_eq!(opened_suspended.partner.icon_url, None);
 
         // メッセージ取得(退会済み・利用停止中)
-        let talk_deleted = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None, None)
-            .await
-            .expect("talk deleted ok");
+        let talk_deleted =
+            list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None, None)
+                .await
+                .expect("talk deleted ok");
         assert_eq!(talk_deleted.partner.icon_url, None);
         let talk_suspended =
             list_messages(&deps, UserId(1), DirectMessageRoomId(2), None, None, None)
@@ -1123,7 +1125,7 @@ mod tests {
 
     #[tokio::test]
     async fn sd18_before_idで過去メッセージをさかのぼりhas_moreとアイコン非再署名と既読非更新を確認できる()
-    {
+     {
         let now = utc(2026, 12, 17, 4, 0);
         let messages = Arc::new(Mutex::new(vec![
             StoredDmMessage {
@@ -1215,10 +1217,7 @@ mod tests {
         let first = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, None, Some(2))
             .await
             .expect("first page");
-        assert_eq!(
-            first.messages.iter().map(|m| m.message_id.0).collect::<Vec<_>>(),
-            vec![4, 5]
-        );
+        assert_eq!(first.messages.iter().map(|m| m.message_id.0).collect::<Vec<_>>(), vec![4, 5]);
         assert!(first.has_more);
         assert_eq!(
             first.partner.icon_url.as_deref(),
@@ -1238,13 +1237,11 @@ mod tests {
         });
         storage.signed_calls.lock().expect("lock").clear();
 
-        let second = list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, Some(4), Some(2))
-            .await
-            .expect("second page");
-        assert_eq!(
-            second.messages.iter().map(|m| m.message_id.0).collect::<Vec<_>>(),
-            vec![2, 3]
-        );
+        let second =
+            list_messages(&deps, UserId(1), DirectMessageRoomId(1), None, Some(4), Some(2))
+                .await
+                .expect("second page");
+        assert_eq!(second.messages.iter().map(|m| m.message_id.0).collect::<Vec<_>>(), vec![2, 3]);
         assert!(second.has_more);
         assert_eq!(second.partner.icon_url, None, "before_id では相手アイコンを再署名しない");
         assert!(storage.signed_calls.lock().expect("lock").is_empty());

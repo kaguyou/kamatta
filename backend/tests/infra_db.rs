@@ -1382,7 +1382,43 @@ async fn 本物のdbでユーザー側停止中の管理者がログインから
     assert_eq!(body["status"], "success");
     let token = body["token"].as_str().expect("token").to_string();
 
-    // 2. プロフィール更新
+    // 2. プロフィール画像アップロード(sd35-14〜17) → 更新(sd35-18〜25)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/profile/media/upload-url")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "content_type": "image/png", "size_bytes": 12 }).to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let issued: Value =
+        serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
+            .expect("json");
+    let upload_url = issued["upload_url"].as_str().expect("upload_url");
+    let storage_path = issued["storage_path"].as_str().expect("storage_path");
+
+    let put_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(upload_url)
+                .header(header::CONTENT_TYPE, "image/png")
+                .body(Body::from(b"fake-png-12b".to_vec()))
+                .expect("put"),
+        )
+        .await
+        .expect("put res");
+    assert_eq!(put_res.status(), StatusCode::OK);
+
     let res = app
         .clone()
         .oneshot(
@@ -1391,7 +1427,7 @@ async fn 本物のdbでユーザー側停止中の管理者がログインから
                 .uri("/admin/profile")
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "image_url": "https://example.com/a.png" }).to_string()))
+                .body(Body::from(json!({ "image_url": storage_path }).to_string()))
                 .expect("req"),
         )
         .await
@@ -1400,7 +1436,8 @@ async fn 本物のdbでユーザー側停止中の管理者がログインから
     let prof: Value =
         serde_json::from_slice(&res.into_body().collect().await.expect("body").to_bytes())
             .expect("json");
-    assert_eq!(prof["image_url"], "https://example.com/a.png");
+    assert_eq!(prof["image_storage_path"], storage_path);
+    assert!(prof["image_url"].as_str().expect("signed url").starts_with("/dev/media/files/"));
     assert!(prof["last_login_at"].is_string());
 
     // 3. 管理者ログ取得(種別 1 ログイン・種別 3 プロフィール編集)
@@ -7335,8 +7372,7 @@ async fn pg_dm_過去メッセージをbefore_idでさかのぼりhas_moreと削
 
     let dm_repo = PgDmRepo::new(pool.clone());
     let members = RoomMembers::new(uids[0], uids[1]).expect("members");
-    let (access, created) =
-        dm_repo.create_room(members, uids[0], now).await.expect("create_room");
+    let (access, created) = dm_repo.create_room(members, uids[0], now).await.expect("create_room");
     assert!(created);
 
     // 6 件作成し、3 件目を論理削除しておく
@@ -7362,10 +7398,8 @@ async fn pg_dm_過去メッセージをbefore_idでさかのぼりhas_moreと削
 
     // 残り有効は [ids[0], ids[1], ids[3], ids[4], ids[5]] の 5 件
     // Latest limit=2 -> [ids[4], ids[5]], has_more=true
-    let p1 = dm_repo
-        .list_messages(access.room_id, DmMessageCursor::Latest, 2)
-        .await
-        .expect("latest");
+    let p1 =
+        dm_repo.list_messages(access.room_id, DmMessageCursor::Latest, 2).await.expect("latest");
     assert_eq!(p1.messages.iter().map(|m| m.message_id).collect::<Vec<_>>(), vec![ids[4], ids[5]]);
     assert!(p1.has_more);
 

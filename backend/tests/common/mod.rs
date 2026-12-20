@@ -30,9 +30,8 @@ use kamatta_backend::domain::calendar::{
 use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::{DepartmentId, DepartmentRepo};
 use kamatta_backend::domain::dm::{
-    DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo,
-    DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers,
-    StoredDmMessage, StoredDmMessagesPage,
+    DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo, DmMessageCursor, DmPartner,
+    DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMessage, StoredDmMessagesPage,
 };
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::event::{
@@ -257,6 +256,11 @@ impl MediaStorage for NoopPosts {
     async fn stat(&self, _storage_path: &str) -> DomainResult<Option<StoredObjectInfo>> {
         Err(DomainError::Internal("unused in this test".into()))
     }
+}
+
+#[allow(dead_code)]
+pub fn noop_media_storage() -> Arc<dyn MediaStorage> {
+    Arc::new(NoopPosts)
 }
 
 pub fn noop_posts_deps(

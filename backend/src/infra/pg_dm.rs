@@ -9,8 +9,8 @@ use sqlx::PgPool;
 
 use crate::domain::dm::{
     DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo,
-    DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMedia,
-    StoredDmMessage, StoredDmMessagesPage, dm_send_log_detail,
+    DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers,
+    StoredDmMedia, StoredDmMessage, StoredDmMessagesPage, dm_send_log_detail,
 };
 use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::media::MediaKind;

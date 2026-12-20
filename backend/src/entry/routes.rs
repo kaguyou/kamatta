@@ -134,6 +134,7 @@ pub fn app_router(state: AppState) -> Router {
             post(admin_approve_permission_request),
         )
         .route("/admin/profile", get(admin_get_profile).patch(admin_update_profile))
+        .route("/admin/profile/media/upload-url", post(admin_issue_profile_image_upload_url))
         // --- 投稿機能(sd03・sd04・sd05・sd10・sd39・sd41) ---
         .route("/departments", get(list_department_options))
         .route("/posts", get(list_timeline).post(create_post))
@@ -819,12 +820,23 @@ async fn admin_get_profile(
     Ok(Json(profile))
 }
 
+/// sd35-14〜16: 自分の管理者プロフィール画像の一時アップロード URL を発行する(JPG/PNG・5 MB 以下)。
+async fn admin_issue_profile_image_upload_url(
+    auth: AuthenticatedAdmin,
+    State(deps): State<AdminProfileDeps>,
+    Json(req): Json<UploadFileSpec>,
+) -> ApiResult<Json<IssuedUploadUrl>> {
+    let issued =
+        app::admin_profile::issue_profile_image_upload_url(&deps, auth.admin_id(), &req).await?;
+    Ok(Json(issued))
+}
+
 #[derive(Deserialize)]
 struct UpdateAdminProfileRequest {
     image_url: Option<String>,
 }
 
-/// sd35-18〜25: 自分の管理者プロフィール画像 URL 更新・削除。
+/// sd35-18〜25: 自分の管理者プロフィール画像更新・削除。
 async fn admin_update_profile(
     auth: AuthenticatedAdmin,
     State(deps): State<AdminProfileDeps>,

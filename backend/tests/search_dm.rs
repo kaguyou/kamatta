@@ -20,8 +20,8 @@ use kamatta_backend::domain::clock::Clock;
 use kamatta_backend::domain::department::DepartmentId;
 use kamatta_backend::domain::dm::{
     DirectMessageId, DirectMessageRepo, DirectMessageRoomId, DirectMessageRoomRepo,
-    DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers, StoredDmMedia,
-    StoredDmMessage, StoredDmMessagesPage, dm_send_log_detail,
+    DmMessageCursor, DmPartner, DmRoomAccess, DmRoomSummary, NewDmMedia, RoomMembers,
+    StoredDmMedia, StoredDmMessage, StoredDmMessagesPage, dm_send_log_detail,
 };
 use kamatta_backend::domain::error::{DomainError, DomainResult};
 use kamatta_backend::domain::facility::{BuildingId, CongestionSummary, FacilityId};
