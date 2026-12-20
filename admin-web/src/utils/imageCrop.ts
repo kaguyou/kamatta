@@ -1,6 +1,11 @@
 // sd35 管理者プロフィール編集の画像検証(JPG/PNG・5 MB 以下)と中央正方形切り抜き(Canvas)。
 
 export const MAX_ADMIN_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
+/**
+ * 切り抜いた正方形の一辺の上限(px)。元の解像度のまま描くと、条件(JPG/PNG・5 MB 以下)に合う画像でも
+ * 切り抜き後の PNG・JPG が 5 MB を超えて断られることがあるので、切り抜きと同時にこの大きさまで縮める。
+ */
+export const MAX_ADMIN_PROFILE_IMAGE_EDGE_PX = 1024;
 export const ALLOWED_ADMIN_PROFILE_IMAGE_TYPES = ["image/jpeg", "image/png"] as const;
 
 export type AdminProfileImageMime = (typeof ALLOWED_ADMIN_PROFILE_IMAGE_TYPES)[number];
@@ -41,8 +46,14 @@ export function computeCenterSquareCrop(width: number, height: number): SquareCr
   return { sx, sy, size };
 }
 
+/** sd35-9: 切り抜いた正方形を描く一辺の長さ(上限 1024 px。小さい画像は拡大しない)。 */
+export function computeSquareOutputSize(cropSize: number): number {
+  return Math.max(1, Math.min(cropSize, MAX_ADMIN_PROFILE_IMAGE_EDGE_PX));
+}
+
 /**
- * sd35-9: 選んだ画像の中央を正方形に切り抜き、アップロード用の Blob とプレビュー用 data URL を返す。
+ * sd35-9: 選んだ画像の中央を正方形に切り抜き、一辺 1024 px 以下へ縮めて、アップロード用の Blob と
+ * プレビュー用 data URL を返す。形式は元の画像に合わせる(JPG は JPG、PNG は PNG)。
  * 対話的なドラッグ切抜 UI の代わりに中央自動切り抜きを採用している(計画書記載)。
  */
 export async function cropImageToSquare(file: File): Promise<CroppedSquareImage> {
@@ -55,14 +66,17 @@ export async function cropImageToSquare(file: File): Promise<CroppedSquareImage>
       throw new Error("画像を読み込めませんでした。別の画像を選んでください。");
     }
     const { sx, sy, size } = computeCenterSquareCrop(img.naturalWidth, img.naturalHeight);
+    const outputSize = computeSquareOutputSize(size);
     const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
+    canvas.width = outputSize;
+    canvas.height = outputSize;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       throw new Error("画像の切り抜き処理に対応していないブラウザです。");
     }
-    ctx.drawImage(img, sx, sy, size, size, 0, 0, size, size);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, sx, sy, size, size, 0, 0, outputSize, outputSize);
 
     const quality = mime === "image/jpeg" ? 0.92 : undefined;
     const blob = await canvasToBlob(canvas, mime, quality);
