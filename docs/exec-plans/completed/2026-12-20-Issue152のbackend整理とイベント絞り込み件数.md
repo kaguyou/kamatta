@@ -8,14 +8,14 @@
 Issue #152 に溜まった backend 整理 5 件と sd10 イベント絞り込み件数(backend + アプリ)を実装し、全検査を通す。
 
 ## 完了条件(チェックできる形で)
-- [ ] 1. イベント読み取りリポジトリ統合(`FacilityEventRepo`・`AdminEventQueryRepo`・`CalendarEventRepo`・`SearchEventQueryRepo` を `domain::event::EventQueryRepo` + `domain::calendar::UserScheduleRepo` へ統合し、`PgEventRepo`・`PgUserScheduleRepo` が実装。ADR-0096 を追記。既存テストの期待値変更なしで全通過)
-- [ ] 2. 通報の共通型統合(`ReportId`・`ReportReason`・`ReportTargetType` を `domain::report` の 1 定義に統一し `domain::social` からも利用)
-- [ ] 3. 投稿(sd04・sd41)・施設の投稿(sd14)の書き込みと操作ログを 1 トランザクション化(ADR-0086 形 1)。操作ログ INSERT 失敗で本体がロールバックされる実 DB テストを追加
-- [ ] 4. `PORT` に数字以外・範囲外が指定されたら黙って 8080 にせず起動時にエラーで止める。設定パース関数の単体テストを追加
-- [ ] 5. アカウント復元(sd02)で削除済み投稿へのコメント・アンケート投票と削除済みユーザー宛て DM を戻さないようにし、実 DB テストを追加。`docs/product-specs/アカウントと設定.md` に仕様を 1 行追記
-- [ ] 6. sd10 イベント絞り込み件数エンドポイント `GET /events/count` を追加し、アプリの `FilterPresenter` / `FilterScreen` から呼んで件数を表示(Presenter テスト・統合テスト・実 DB テストを追加)
-- [ ] 検査が全部通る: `make check`・`cd android && ./gradlew :androidApp:assembleDebug`
-- [ ] 文書更新: `docs/design-docs/adr/0096-*.md`、`docs/design-docs/index.md`、`docs/product-specs/アカウントと設定.md`、`backend/AGENTS.md`
+- [x] 1. イベント読み取りリポジトリ統合(`FacilityEventRepo`・`AdminEventQueryRepo`・`CalendarEventRepo`・`SearchEventQueryRepo` を `domain::event::EventQueryRepo` + `domain::calendar::UserScheduleRepo::list_upcoming` へ統合し、`PgEventRepo`・`PgUserScheduleRepo` が実装、`pg_admin_events.rs` を削除。ADR-0096 と `docs/design-docs/index.md` を追記。既存テストの期待値変更なしで全通過)
+- [x] 2. 通報の共通型統合(`ReportId`・`ReportReason`・`ReportTargetType` を `domain::report` の 1 定義に統一し `domain::social` 側の重複を削除、`ReportReason::from_input` 等を整理して両方から利用)
+- [x] 3. 投稿(sd04・sd41)・施設の投稿(sd14)の書き込みと操作ログを 1 トランザクション化(ADR-0086 形 1)。`backend/tests/infra_db.rs` に操作ログ INSERT 失敗で本体がロールバックされる実 DB テスト 2 本を追加
+- [x] 4. `PORT` に数字以外・0・負数・範囲外・非 UTF-8 が指定されたら黙って 8080 にせず起動時にエラーで止める(`entry::parse_port`)。単体テストを追加
+- [x] 5. アカウント復元(sd02)で削除済み投稿へのコメント・アンケート投票と削除済みユーザー相手との DM を戻さないように `PgAccountLifecycleRepo::restore_user_data` を修正し、実 DB テストを追加。`docs/product-specs/アカウントと設定.md` に仕様を 1 行追記
+- [x] 6. sd10 イベント絞り込み件数エンドポイント `GET /events/count` を追加し、アプリの `EventApi` / `FilterPresenter` / `FilterScreen` / `App.kt` から呼んで件数を表示(Presenter テスト・統合テスト・実 DB テストを追加)
+- [x] 検査が全部通る: `make check`・`cd android && ./gradlew :androidApp:assembleDebug`
+- [x] 文書更新: `docs/design-docs/adr/0096-イベントの他機能向け読み取りをEventQueryRepoにまとめる.md`、`docs/design-docs/index.md`、`docs/product-specs/アカウントと設定.md`、`backend/AGENTS.md`
 
 ## やらないこと(範囲外)
 - `backend/src/app/dm.rs`・DM ルート・`admin-web/`・アプリの DM / イベント編集 / 投稿作成画面(並行スライス `wt-u1` の担当領域のため触らない)
@@ -62,5 +62,9 @@ Issue #152 に溜まった backend 整理 5 件と sd10 イベント絞り込み
 - `flock /home/kaguyou/notes/.kamatta-build.lock sh -c 'cd android && ./gradlew :androidApp:assembleDebug'` が成功する
 
 ## 振り返り(完了時に書く)
-- 見積りとの差:
+- 見積りとの差: 予定どおり半日以内で 6 項目すべてを実装し、`make check`(実 DB テスト `test-db` 含む)と `:androidApp:assembleDebug` を通せた。項目 1 のモック更新範囲は統合テスト・app テストに広く及んだが、既存テストの期待値変更なしで差し替えられた。項目 2 では `domain::report` の DB 復元用 `TryFrom<i32>`(`Internal`)と `domain::social` の入力検証(`Invalid`)のエラー種別の違いに気付き、`ReportReason::from_input` を分けて挙動を保てた。
 - 残したこと:
+  - #149: 2 人ともアカウントを削除して両方が復活したときのフォロー・参加・コメント・投票・DM の扱い
+  - #150: 操作ログ 15(投稿の編集 sd19)・16(プロフィール編集)・18(相手別通知)を本体と同じトランザクションに入れるか
+  - #152: 本ブランチの 6 件以外の項目(DM 過去読み込み・画像表示・ピッカー・UTF-16 文字数・iOS 関連など)
+  - 手動 `curl` 検証(`GET /events/count`・`PORT` 不正値起動エラー・sd04/sd41/sd14・sd02 復活の実サーバ動作確認): 並行作業の制約により `db-up` / `run-backend` を使えないため、Claude 側で実施する(#152)
