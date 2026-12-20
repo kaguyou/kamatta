@@ -826,6 +826,9 @@ impl AdminEventQueryRepo for MemRepos {
             ends_at: fixed_now(),
             venue_type: 1,
             place_display: "3号館 1F ホール".into(),
+            has_capacity: true,
+            capacity: Some(60),
+            participant_count: 56,
             event_status: 1,
             display_status: AdminEventDisplayStatus::Upcoming,
             cancel_reason: None,
@@ -1111,6 +1114,10 @@ async fn sd27_sd28_sd36_sd38_管理者検索とタイムラインとイベント
     assert_eq!(cal["year"], 2026);
     assert_eq!(cal["month"], 12);
     assert_eq!(cal["events"].as_array().expect("arr").len(), 1);
+    // 右欄の「56 / 60人」のために参加人数と定員も返す(管理 Web のデザイン P2-Admin-Calendar)
+    assert_eq!(cal["events"][0]["participant_count"], 56);
+    assert_eq!(cal["events"][0]["has_capacity"], true);
+    assert_eq!(cal["events"][0]["capacity"], 60);
 
     let (st_bad_cal, _) = send(
         &app,

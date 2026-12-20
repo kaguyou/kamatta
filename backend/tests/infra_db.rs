@@ -4080,6 +4080,16 @@ async fn 実db経由でsd27_sd28_sd36_sd38の管理者検索とタイムライ�
     let (st, cal_dec) = get_json("/admin/events/calendar?year=2026&month=12".into()).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(cal_dec["events"].as_array().expect("dec").len(), 3);
+    // 参加人数は一覧(sd36)と同じ数え方(参加中だけ。取消は数えない)。定員も返す
+    let lt = cal_dec["events"]
+        .as_array()
+        .expect("dec")
+        .iter()
+        .find(|e| e["event_id"] == ev_up)
+        .expect("12月LT大会");
+    assert_eq!(lt["participant_count"], 1);
+    assert_eq!(lt["has_capacity"], true);
+    assert_eq!(lt["capacity"], 50);
 
     let (st, cal_jan) = get_json("/admin/events/calendar?year=2027&month=1".into()).await;
     assert_eq!(st, StatusCode::OK);
