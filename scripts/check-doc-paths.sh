@@ -93,6 +93,23 @@ if [ -n "$cmb" ]; then
     while IFS= read -r t; do listed+=("${t%%:*}"); done <<< "$toks"
   done < <(docs | sort -u)
 
+  # この差分で足した計画のうち、テンプレどおり(「## 完了条件」がある)なのに一覧が無いもの(2026-12-21 #174。
+  # 一覧が無いと下の漏れの検査が飛ばされ、§9 の 1 行目が 11 回目になった)
+  no_list=()
+  while IFS= read -r d; do
+    [ -f "$d" ] || continue
+    grep -qE '^##[[:space:]]+完了条件' "$d" || continue
+    grep -qE '^##[[:space:]]+変わるファイル' "$d" || no_list+=("$d")
+  done < <({
+    git -c core.quotePath=false diff --name-only --diff-filter=A "$cmb" -- 'docs/exec-plans/active/*.md' 'docs/exec-plans/completed/*.md'
+    git -c core.quotePath=false ls-files --others --exclude-standard 'docs/exec-plans/active/*.md' 'docs/exec-plans/completed/*.md'
+  } | sort -u)
+  if [ "${#no_list[@]}" -gt 0 ]; then
+    echo "[doc-paths] 足した計画に「## 変わるファイル」が無い(${#no_list[@]} 件)。差分のファイルを一覧にする(docs/exec-plans/README.md のテンプレ、AGENTS.md §9):" >&2
+    printf '  %s\n' "${no_list[@]}" >&2
+    status=1
+  fi
+
   if [ "${#listing_docs[@]}" -eq 0 ]; then
     echo "[doc-paths] 変わるファイル: この差分で足した・変えた計画・ADR に一覧が無いので見ない"
   else

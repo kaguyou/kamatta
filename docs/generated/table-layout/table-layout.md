@@ -18,8 +18,8 @@
 | No. | 列名 | 物理名 | データ型 | 必須 | キー | 初期値 | 参照先 | 備考 |
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | GoogleアカウントID | `google_account_id` | BIGINT | ○ | PK | 自動採番 |  |  |
-| 2 | Google識別子 | `google_sub` | VARCHAR(255) | ○ |  |  |  |  |
-| 3 | Googleメールアドレス | `google_email` | VARCHAR(255) | ○ |  |  |  |  |
+| 2 | Google識別子 | `google_sub` | VARCHAR(255) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
+| 3 | Googleメールアドレス | `google_email` | VARCHAR(255) | ○ |  |  |  | 小文字で @ を 1 つ含む(ドメインはログインで決めるので固定しない: ADR-0008) |
 | 4 | ユーザー状態 | `user_status` | INTEGER | ○ |  | 1 |  | 1=利用中、2=利用停止中(削除は ユーザー の削除フラグで持つ) |
 | 5 | 停止理由 | `suspend_reason` | VARCHAR(500) |  |  |  |  |  |
 | 6 | 停止日時 | `suspended_at` | TIMESTAMPTZ |  |  |  |  |  |
@@ -48,7 +48,7 @@
 | 2 | GoogleアカウントID | `google_account_id` | BIGINT | ○ | FK |  | [Googleアカウント](#google_accounts).GoogleアカウントID |  |
 | 3 | 世代番号 | `generation` | INTEGER | ○ |  |  |  |  |
 | 4 | 区分 | `user_type` | INTEGER | ○ |  |  |  | 1=学生、2=教職員 |
-| 5 | 学籍番号 | `student_number` | VARCHAR(20) |  |  |  |  |  |
+| 5 | 学籍番号 | `student_number` | VARCHAR(20) |  |  |  |  | 英小文字 1 文字・数字 3 文字・英小文字 1 文字・数字 4 文字(例 a024c0001)。メールアドレスの @ より前から取る |
 | 6 | 通知オン | `notify_on` | BOOLEAN | ○ |  |  |  |  |
 | 7 | ユーザー登録日時 | `created_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 8 | 削除フラグ | `is_deleted` | BOOLEAN | ○ |  | FALSE |  |  |
@@ -60,6 +60,7 @@
 
 **列どうしの決まり**
 
+- 区分が 1(学生)なら 学籍番号 が入り、2(教職員)なら空
 - 削除フラグが真なら 削除日時 が入り、偽なら空
 
 **このテーブルを参照しているテーブル**: [プロフィール](#profiles)、[自動ログイントークン](#auto_login_tokens)、[ユーザー操作ログ](#user_operation_logs)、[フォロー](#follows)、[相手別通知設定](#user_notification_settings)、[通知種別設定](#notification_type_settings)、[通知](#notifications)、[検索履歴](#search_histories)、[ユーザー予定](#user_schedules)、[ダイレクトメッセージルーム](#direct_message_rooms)、[ダイレクトメッセージ](#direct_messages)、[投稿](#posts)、[アンケート投票](#poll_votes)、[投稿いいね](#post_likes)、[投稿共有](#post_shares)、[イベント](#events)、[イベント参加](#event_participations)、[イベントお知らせ](#event_announcements)、[イベント質問](#event_questions)、[イベントいいね](#event_likes)、[イベント共有](#event_shares)、[施設利用予定](#facility_use_plans)、[混雑度状況](#congestion_statuses)、[通報](#reports)、[ユーザー通報](#user_reports)
@@ -76,7 +77,7 @@
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | ユーザーID | `user_id` | BIGINT | ○ | PK・FK |  | [ユーザー](#users).ユーザーID |  |
 | 2 | 学科ID | `department_id` | BIGINT |  | FK |  | [所属学科](#departments).学科ID |  |
-| 3 | 表示名 | `display_name` | VARCHAR(100) | ○ |  |  |  |  |
+| 3 | 表示名 | `display_name` | VARCHAR(100) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 4 | 学年 | `grade` | INTEGER |  |  |  |  | 1 以上(教職員と、まだ選んでいない人は空) |
 | 5 | 自己紹介 | `bio` | VARCHAR(200) |  |  |  |  |  |
 | 6 | アイコン画像アドレス | `icon_url` | VARCHAR(500) |  |  |  |  |  |
@@ -95,8 +96,8 @@
 | No. | 列名 | 物理名 | データ型 | 必須 | キー | 初期値 | 参照先 | 備考 |
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | 学科ID | `department_id` | BIGINT | ○ | PK | 自動採番 |  |  |
-| 2 | カレッジ | `college` | VARCHAR(100) | ○ |  |  |  |  |
-| 3 | 学科 | `department_name` | VARCHAR(100) | ○ |  |  |  |  |
+| 2 | カレッジ | `college` | VARCHAR(100) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
+| 3 | 学科 | `department_name` | VARCHAR(100) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 
 **重複禁止(主キーのほか)**
 
@@ -154,8 +155,8 @@
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | 管理者ID | `admin_id` | BIGINT | ○ | PK | 自動採番 |  |  |
 | 2 | GoogleアカウントID | `google_account_id` | BIGINT |  | FK |  | [Googleアカウント](#google_accounts).GoogleアカウントID |  |
-| 3 | 管理者メールアドレス | `admin_email` | VARCHAR(255) | ○ |  |  |  |  |
-| 4 | 名前 | `admin_name` | VARCHAR(100) | ○ |  |  |  |  |
+| 3 | 管理者メールアドレス | `admin_email` | VARCHAR(255) | ○ |  |  |  | 小文字で @ を 1 つ含む(ドメインはログインで決めるので固定しない: ADR-0008) |
+| 4 | 名前 | `admin_name` | VARCHAR(100) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 5 | 画像アドレス | `image_url` | VARCHAR(500) |  |  |  |  |  |
 | 6 | 管理者状態 | `admin_status` | INTEGER | ○ |  |  |  | 1=利用中、2=停止中 |
 | 7 | 管理者登録日時 | `created_at` | TIMESTAMPTZ | ○ |  |  |  |  |
@@ -199,8 +200,8 @@
 | 2 | 申請者ID | `requester_id` | BIGINT | ○ | FK |  | [管理者](#admins).管理者ID |  |
 | 3 | 対象管理者ID | `target_admin_id` | BIGINT |  | FK |  | [管理者](#admins).管理者ID |  |
 | 4 | 申請操作種別 | `requested_operation` | INTEGER | ○ |  |  |  | 1=管理者アカウント作成、2=管理者アカウント停止 |
-| 5 | 対象の内容 | `target_detail` | VARCHAR(500) | ○ |  |  |  |  |
-| 6 | 申請理由 | `request_reason` | VARCHAR(500) | ○ |  |  |  |  |
+| 5 | 対象の内容 | `target_detail` | VARCHAR(500) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
+| 6 | 申請理由 | `request_reason` | VARCHAR(500) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 7 | 権限申請日時 | `requested_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 8 | ステータス | `request_status` | INTEGER | ○ |  |  |  | 1=承認待ち、2=実行済み(却下は無い) |
 
@@ -294,7 +295,7 @@
 | 4 | 投稿ID | `post_id` | BIGINT |  | FK |  | [投稿](#posts).投稿ID |  |
 | 5 | イベントID | `event_id` | BIGINT |  | FK |  | [イベント](#events).イベントID |  |
 | 6 | 通知種類 | `notification_kind` | INTEGER | ○ |  |  |  | 1〜12(1〜9 は通知種別設定と同じ。10=イベントの中止、11=イベントの日時・場所の変更、12=管理者によるイベントの削除。10〜12 は常に届く) |
-| 7 | 通知内容 | `notification_detail` | VARCHAR(500) | ○ |  |  |  |  |
+| 7 | 通知内容 | `notification_detail` | VARCHAR(500) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 8 | 通知既読 | `is_read` | BOOLEAN | ○ |  | FALSE |  |  |
 | 9 | 発生日時 | `created_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 
@@ -332,7 +333,7 @@
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | 予定ID | `schedule_id` | BIGINT | ○ | PK | 自動採番 |  |  |
 | 2 | ユーザーID | `user_id` | BIGINT | ○ | FK |  | [ユーザー](#users).ユーザーID |  |
-| 3 | タイトル | `schedule_title` | VARCHAR(255) | ○ |  |  |  |  |
+| 3 | タイトル | `schedule_title` | VARCHAR(255) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 4 | カテゴリ | `category` | INTEGER | ○ |  |  |  | 1〜6（1=授業、2=課題・試験、3=イベント、4=バイト、5=プライベート、6=その他） |
 | 5 | 開始日時 | `starts_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 6 | 終了日時 | `ends_at` | TIMESTAMPTZ | ○ |  |  |  |  |
@@ -430,7 +431,7 @@
 | 1 | 投稿ID | `post_id` | BIGINT | ○ | PK | 自動採番 |  |  |
 | 2 | 投稿者ID | `author_id` | BIGINT | ○ | FK |  | [ユーザー](#users).ユーザーID |  |
 | 3 | 返信先投稿ID | `reply_to_id` | BIGINT |  | FK |  | [投稿](#posts).投稿ID |  |
-| 4 | 投稿本文 | `post_body` | VARCHAR(300) | ○ |  |  |  |  |
+| 4 | 投稿本文 | `post_body` | VARCHAR(300) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上。下書きなら空でもよい |
 | 5 | 投稿日時 | `posted_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 6 | 更新日時 | `updated_at` | TIMESTAMPTZ |  |  |  |  |  |
 | 7 | いいね数 | `like_count` | INTEGER | ○ |  | 0 |  | 0 以上 |
@@ -475,7 +476,7 @@
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | 投稿ID | `post_id` | BIGINT | ○ | PK・FK |  | [投稿](#posts).投稿ID |  |
 | 2 | 選択肢表示順 | `sort_order` | INTEGER | ○ | PK |  |  | 1〜4(選択肢は 2〜4 個) |
-| 3 | 選択肢 | `option_text` | VARCHAR(30) | ○ |  |  |  |  |
+| 3 | 選択肢 | `option_text` | VARCHAR(30) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 
 **このテーブルを参照しているテーブル**: [アンケート投票](#poll_votes)
 
@@ -564,8 +565,8 @@
 | 1 | イベントID | `event_id` | BIGINT | ○ | PK | 自動採番 |  |  |
 | 2 | 主催者ID | `organizer_id` | BIGINT | ○ | FK |  | [ユーザー](#users).ユーザーID |  |
 | 3 | 施設ID | `facility_id` | BIGINT |  | FK |  | [施設](#facilities).施設ID |  |
-| 4 | イベント名 | `event_title` | VARCHAR(255) | ○ |  |  |  |  |
-| 5 | 主催者の表示名 | `organizer_display_name` | VARCHAR(100) | ○ |  |  |  |  |
+| 4 | イベント名 | `event_title` | VARCHAR(255) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
+| 5 | 主催者の表示名 | `organizer_display_name` | VARCHAR(100) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 6 | カバー画像アドレス | `cover_image_url` | VARCHAR(500) |  |  |  |  |  |
 | 7 | 開始日時 | `starts_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 8 | 終了日時 | `ends_at` | TIMESTAMPTZ | ○ |  |  |  |  |
@@ -630,7 +631,7 @@
 | 1 | お知らせID | `announcement_id` | BIGINT | ○ | PK | 自動採番 |  |  |
 | 2 | イベントID | `event_id` | BIGINT | ○ | FK |  | [イベント](#events).イベントID |  |
 | 3 | 投稿者ID | `author_id` | BIGINT | ○ | FK |  | [ユーザー](#users).ユーザーID |  |
-| 4 | お知らせ本文 | `announcement_body` | VARCHAR(300) | ○ |  |  |  |  |
+| 4 | お知らせ本文 | `announcement_body` | VARCHAR(300) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 5 | 投稿日時 | `posted_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 6 | 削除フラグ | `is_deleted` | BOOLEAN | ○ |  | FALSE |  |  |
 | 7 | 削除日時 | `deleted_at` | TIMESTAMPTZ |  |  |  |  |  |
@@ -653,7 +654,7 @@
 | 2 | イベントID | `event_id` | BIGINT | ○ | FK |  | [イベント](#events).イベントID |  |
 | 3 | 投稿者ID | `author_id` | BIGINT | ○ | FK |  | [ユーザー](#users).ユーザーID |  |
 | 4 | 返信先質問ID | `reply_to_id` | BIGINT |  | FK |  | [イベント質問](#event_questions).質問ID |  |
-| 5 | 質問本文 | `question_body` | VARCHAR(300) | ○ |  |  |  |  |
+| 5 | 質問本文 | `question_body` | VARCHAR(300) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 6 | 投稿日時 | `posted_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 7 | 削除フラグ | `is_deleted` | BOOLEAN | ○ |  | FALSE |  |  |
 | 8 | 削除日時 | `deleted_at` | TIMESTAMPTZ |  |  |  |  |  |
@@ -730,8 +731,8 @@
 | No. | 列名 | 物理名 | データ型 | 必須 | キー | 初期値 | 参照先 | 備考 |
 |---:|---|---|---|:-:|:-:|---|---|---|
 | 1 | 建物ID | `building_id` | BIGINT | ○ | PK | 自動採番 |  |  |
-| 2 | 建物名 | `building_name` | VARCHAR(100) | ○ |  |  |  |  |
-| 3 | マップ上の位置 | `map_position` | VARCHAR(100) | ○ |  |  |  |  |
+| 2 | 建物名 | `building_name` | VARCHAR(100) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
+| 3 | マップ上の位置 | `map_position` | VARCHAR(100) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 
 **重複禁止(主キーのほか)**
 
@@ -767,7 +768,7 @@
 | 1 | 施設ID | `facility_id` | BIGINT | ○ | PK | 自動採番 |  |  |
 | 2 | 建物ID | `building_id` | BIGINT |  | FK |  | [階](#floors).建物ID |  |
 | 3 | 階数 | `floor_number` | INTEGER |  | FK |  | [階](#floors).階数 |  |
-| 4 | 施設名 | `facility_name` | VARCHAR(100) | ○ |  |  |  |  |
+| 4 | 施設名 | `facility_name` | VARCHAR(100) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 5 | 施設種類 | `facility_kind` | INTEGER | ○ |  |  |  | 1=利用予定を書く場所(部屋・屋外。屋外は建物ID が空)、2=共有施設(図書館・ラウンジなど、混雑度を選ぶ場所) |
 
 **重複禁止(主キーのほか)**
@@ -796,7 +797,7 @@
 | 3 | 施設ID | `facility_id` | BIGINT | ○ | FK |  | [施設](#facilities).施設ID |  |
 | 4 | 開始日時 | `starts_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 5 | 終了日時 | `ends_at` | TIMESTAMPTZ | ○ |  |  |  |  |
-| 6 | ひとこと | `comment` | VARCHAR(50) | ○ |  |  |  |  |
+| 6 | ひとこと | `comment` | VARCHAR(50) | ○ |  |  |  | 前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上 |
 | 7 | 投稿日時 | `posted_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 8 | 削除フラグ | `is_deleted` | BOOLEAN | ○ |  | FALSE |  |  |
 | 9 | 削除日時 | `deleted_at` | TIMESTAMPTZ |  |  |  |  |  |
