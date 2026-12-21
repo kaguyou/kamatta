@@ -249,7 +249,8 @@ fun PostCard(
                 active = false,
                 activeColor = KamattaColors.TextSecondary,
                 contentDescription = "コメント",
-                onClick = onClickComment ?: onClick ?: {},
+                // 押す先が無い画面(投稿詳細の本体とコメント)では押せない数だけの表示にする
+                onClick = commentActionClick(onClickComment, onClick),
             )
             when {
                 allMenuItems.isNotEmpty() -> PostMenuButton(allMenuItems)
@@ -273,7 +274,18 @@ fun PostCard(
     }
 }
 
-/** いいね・共有・コメントの 1 つ(fragment_timeline.xml btn5: 16dp アイコン + 12sp・高さ 44・幅は均等)。 */
+/**
+ * 「コメント N」を押したときの処理。コメントを開く先(onClickComment)が無ければカードを押したときと同じ所へ。
+ * どちらも無い画面(投稿詳細の本体とコメント)では null を返し、押せない数だけの表示にする
+ * (空の処理を付けると、押しても何も起きないボタンを TalkBack が押せると読み上げる)。
+ */
+internal fun commentActionClick(onClickComment: (() -> Unit)?, onClick: (() -> Unit)?): (() -> Unit)? =
+    onClickComment ?: onClick
+
+/**
+ * いいね・共有・コメントの 1 つ(fragment_timeline.xml btn5: 16dp アイコン + 12sp・高さ 44・幅は均等)。
+ * onClick が null なら押せない表示(数だけ。読み上げは「コメント N」の文字のまま)にする。
+ */
 @Composable
 private fun RowScope.PostActionButton(
     icon: DrawableResource,
@@ -281,7 +293,7 @@ private fun RowScope.PostActionButton(
     active: Boolean,
     activeColor: androidx.compose.ui.graphics.Color,
     contentDescription: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val color = if (active) activeColor else KamattaColors.TextSecondary
     Row(
@@ -289,9 +301,16 @@ private fun RowScope.PostActionButton(
             .weight(1f)
             .minimumInteractiveComponentSize()
             .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .semantics { this.contentDescription = contentDescription }
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClick)
+                        .semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 6.dp, vertical = 1.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
