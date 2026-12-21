@@ -83,20 +83,25 @@ data class NotificationText(
     val quote: String?,
 )
 
-/** イベントの中止の通知(10)の本文は「「題」は中止しました: 理由」(backend/src/app/events.rs)。 */
+/**
+ * イベントの中止の通知(10)のうち、主催者が理由を書いて中止したときの本文は「「題」は中止しました: 理由」(backend/src/app/events.rs の中止)。
+ * 種別 10 はほかに「イベントは削除(中止)されました: 題」(events.rs の削除)と「「題」が主催者の退会により中止になりました」
+ * (infra/pg_account_lifecycle.rs)の形でも作られる。この目印が無い形は、ほかの通知と同じく本文を見出しに出す。
+ */
 private const val CANCEL_MARKER = "」は中止しました: "
 
 /**
  * 通知の本文(backend が作る `detail`)から、レイアウトの見出しの形を作る。
  * - いいね・共有・フォロー(1・2・4): 「名前さんがあなたの投稿にいいねしました」(本文のまま)
  * - 返信(3): 「名前さんがあなたの投稿に返信しました」(返信の本文は reply_body で下に出すので見出しに入れない)
- * - イベントの中止(10): 「参加中のイベントが中止になりました」と、箱の 2 行目に「理由：…」
- * - そのほか(「接頭: 中身」の形): 見出しは接頭、中身はイベントの題・引用と同じでなければ箱の 2 行目に出す
+ * - 主催者が理由を書いた中止(10、[CANCEL_MARKER] のある本文): 「参加中のイベントが中止になりました」と、箱の 2 行目に「理由：…」
+ * - そのほか(「接頭: 中身」の形。削除・退会による中止の 10 も): 見出しは接頭、中身は箱の 2 行目に出す。
+ *   ただし中身がイベントの題の先頭部分(題は本文に全文入る)か、投稿の引用と前方で重なるときは出さない
  */
 fun notificationText(item: NotificationItem): NotificationText {
     val actor = item.actor?.displayName?.ifBlank { null }
     val kind = item.notificationKind
-    if (kind == 10) {
+    if (kind == 10 && item.detail.contains(CANCEL_MARKER)) {
         val reason = item.detail.substringAfter(CANCEL_MARKER, missingDelimiterValue = "").trim()
         return NotificationText(
             actorName = null,
@@ -113,8 +118,11 @@ fun notificationText(item: NotificationItem): NotificationText {
     if (separator < 0) return NotificationText(actor, joiner, item.detail, null)
     val head = item.detail.substring(0, separator)
     val rest = item.detail.substring(separator + 2).trim()
+    // 題との比較は「中身が題の先頭部分か」の向きだけ(質問の本文が題で始まっても消さない)。
+    // 引用は本文より短く切られることがあるので両向き
     val duplicated = rest.isEmpty() ||
-        listOfNotNull(item.eventTitle, item.targetPostPreview).any { it.startsWith(rest) || rest.startsWith(it) }
+        item.eventTitle?.startsWith(rest) == true ||
+        item.targetPostPreview?.let { it.startsWith(rest) || rest.startsWith(it) } == true
     return NotificationText(actor, joiner, head, if (duplicated) null else rest)
 }
 
