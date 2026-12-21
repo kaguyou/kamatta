@@ -4,7 +4,6 @@ package jp.kamatta.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,13 +45,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.EventVenueTypeOption
 import jp.kamatta.app.generated.resources.Res
 import jp.kamatta.app.generated.resources.ic_calendar_20
 import jp.kamatta.app.generated.resources.ic_camera_24
+import jp.kamatta.app.generated.resources.ic_chevron_down_14
 import jp.kamatta.app.generated.resources.ic_clock
 import jp.kamatta.app.generated.resources.ic_close_14
+import jp.kamatta.app.generated.resources.ic_globe_16
 import jp.kamatta.app.util.JstDate
 import jp.kamatta.app.util.parseHourMinute
 import jp.kamatta.app.util.toUtcMidnightMillis
@@ -141,8 +145,9 @@ fun EventEditorScreen(
                 initialSelectedDateMillis = initialMillis,
                 onDismiss = { activePicker = null },
                 onConfirm = { millis ->
+                    // 申込締切は 1 つの欄: 日付を選んだら続けて時刻を選ぶ(fragment_event_new.xml et8)
                     presenter.selectDeadlineDateMillis(millis)
-                    activePicker = null
+                    activePicker = ActiveEventPicker.DEADLINE_TIME
                 },
             )
         }
@@ -213,7 +218,7 @@ fun EventEditorScreen(
 
             Label("日付", required = true)
             PickerField(
-                value = ui.dateText,
+                value = formatEventEditorDate(ui.dateText),
                 placeholder = "日付を選択",
                 error = ui.fieldErrors[EventField.DATE],
                 icon = Res.drawable.ic_calendar_20,
@@ -221,12 +226,16 @@ fun EventEditorScreen(
             )
 
             Label("開催時間", required = true)
-            Row(verticalAlignment = Alignment.Top) {
+            // fragment_event_new_error.xml: 開始・終了のどちらかに問題があれば両方を赤くし、理由は行の下に出す
+            val timeErrors = listOfNotNull(ui.fieldErrors[EventField.START], ui.fieldErrors[EventField.END]).distinct()
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.weight(1f)) {
                     PickerField(
                         value = ui.startTimeText,
                         placeholder = "開始",
-                        error = ui.fieldErrors[EventField.START],
+                        error = null,
+                        isErrorBorder = timeErrors.isNotEmpty(),
+                        centered = true,
                         contentDescription = "開始時刻",
                         onClick = { activePicker = ActiveEventPicker.START_TIME },
                     )
@@ -235,27 +244,30 @@ fun EventEditorScreen(
                     "〜",
                     fontSize = KamattaTextSize.T12,
                     color = KamattaColors.TextSecondary,
-                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 15.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp),
                 )
                 Box(modifier = Modifier.weight(1f)) {
                     PickerField(
                         value = ui.endTimeText,
                         placeholder = "終了",
-                        error = ui.fieldErrors[EventField.END],
+                        error = null,
+                        isErrorBorder = timeErrors.isNotEmpty(),
+                        centered = true,
                         contentDescription = "終了時刻",
                         onClick = { activePicker = ActiveEventPicker.END_TIME },
                     )
                 }
             }
+            timeErrors.forEach { FieldError(it) }
 
             Label("開場時刻", required = false)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.weight(1f)) {
                     PickerField(
                         value = ui.doorsOpenText,
-                        placeholder = "未設定（タップして選択）",
+                        placeholder = "例：16:30",
                         error = ui.fieldErrors[EventField.DOORS_OPEN],
-                        icon = Res.drawable.ic_clock,
+                        contentDescription = "開場時刻",
                         onClick = { activePicker = ActiveEventPicker.DOORS_OPEN_TIME },
                     )
                 }
@@ -295,95 +307,111 @@ fun EventEditorScreen(
                 )
             }
 
-            // 公開範囲(初期値: 学内全体)
+            // 公開範囲(初期値: 学内全体。fragment_event_new.xml btn3: ic_globe_16 の角丸 20 のボタン。押すとメニュー)
             Label("公開範囲", required = false)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoiceButton(
-                    label = "学内全体",
-                    selected = ui.visibility == "whole_campus",
-                    onClick = presenter::setVisibilityWholeCampus,
-                    modifier = Modifier.weight(1f),
-                )
-                ChoiceButton(
-                    label = "選んだ学科だけ",
-                    selected = ui.visibility == "selected_departments",
-                    onClick = presenter::setVisibilitySelectedDepartments,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            VisibilityButton(
+                wholeCampus = ui.visibility == "whole_campus",
+                onSelectWholeCampus = presenter::setVisibilityWholeCampus,
+                onSelectDepartments = presenter::setVisibilitySelectedDepartments,
+            )
             if (ui.visibility == "selected_departments") {
-                ui.departments.forEach { d ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
+                Column {
+                    ui.departments.forEach { d ->
+                        EventCheckboxRow(
+                            label = "${d.college} ${d.departmentName}",
                             checked = d.departmentId in ui.selectedDepartmentIds,
-                            onCheckedChange = { presenter.toggleDepartment(d.departmentId) },
+                            onToggle = { presenter.toggleDepartment(d.departmentId) },
                         )
-                        Text("${d.college} ${d.departmentName}", fontSize = KamattaTextSize.T13, color = KamattaColors.TextPrimary)
                     }
                 }
                 ui.fieldErrors[EventField.VISIBILITY]?.let { FieldError(it) }
             }
 
-            // sd09-15・24〜26: 人数制限(編集では押せない)
-            Label("人数制限", required = false)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoiceButton(
-                    label = "なし",
-                    selected = !ui.hasCapacity,
-                    onClick = { presenter.setHasCapacity(false) },
-                    enabled = !ui.isEdit,
-                    modifier = Modifier.weight(1f),
-                )
-                ChoiceButton(
-                    label = "あり",
-                    selected = ui.hasCapacity,
-                    onClick = { presenter.setHasCapacity(true) },
-                    enabled = !ui.isEdit,
-                    modifier = Modifier.weight(1f),
-                )
+            // sd09-15・24〜26: 人数制限(編集では押せない)と、ありなら横に定員(fragment_event_new_filled.xml / fragment_event_edit.xml)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Label("人数制限", required = false)
+                    Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ChoiceButton(
+                            label = "なし",
+                            selected = !ui.hasCapacity,
+                            onClick = { presenter.setHasCapacity(false) },
+                            enabled = !ui.isEdit,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ChoiceButton(
+                            label = "あり",
+                            selected = ui.hasCapacity,
+                            onClick = { presenter.setHasCapacity(true) },
+                            enabled = !ui.isEdit,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (ui.hasCapacity) {
+                    Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                        Label("定員", required = true)
+                        Row(modifier = Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            KamattaTextField(
+                                value = ui.capacityText,
+                                onValueChange = presenter::updateCapacity,
+                                placeholder = "人数",
+                                isError = ui.fieldErrors[EventField.CAPACITY] != null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                contentDescription = "定員（人）",
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "人",
+                                fontSize = KamattaTextSize.T14,
+                                fontWeight = FontWeight.Bold,
+                                color = KamattaColors.TextPrimary,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
-            if (ui.hasCapacity) {
-                Field(
-                    ui.capacityText,
-                    presenter::updateCapacity,
-                    "定員（人）",
-                    ui.fieldErrors[EventField.CAPACITY],
-                    // sd09-16: 現在の参加人数より少なくできない
-                    help = if (ui.isEdit) "現在の参加人数（${ui.currentParticipantCount}人）より少なくできません" else null,
-                )
+            if (ui.isEdit) {
+                // fragment_event_edit.xml: 押せない理由と、定員を減らせる下限(sd09-16)
+                Row(modifier = Modifier.padding(top = 6.dp)) {
+                    CapacityNote("人数制限のあり・なしは変更できません", Modifier.weight(1f))
+                    if (ui.hasCapacity) {
+                        CapacityNote(
+                            "現在の参加人数（${ui.currentParticipantCount}人）より少なくはできません",
+                            Modifier.weight(1f).padding(start = 12.dp),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
             }
+            ui.fieldErrors[EventField.CAPACITY]?.let { FieldError(it) }
 
             Label("申込締切", required = false)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.weight(1f)) {
                     PickerField(
-                        value = ui.deadlineDateText,
-                        placeholder = "日付を選択",
-                        error = null,
-                        isErrorBorder = ui.fieldErrors[EventField.DEADLINE] != null,
-                        icon = Res.drawable.ic_calendar_20,
-                        onClick = { activePicker = ActiveEventPicker.DEADLINE_DATE },
-                    )
-                }
-                Box(modifier = Modifier.weight(1f)) {
-                    PickerField(
-                        value = ui.deadlineTimeText,
-                        placeholder = "時刻を選択",
+                        value = formatEventEditorDeadline(ui.deadlineText),
+                        placeholder = "未設定（開始日時まで受け付けます）",
                         error = null,
                         isErrorBorder = ui.fieldErrors[EventField.DEADLINE] != null,
                         icon = Res.drawable.ic_clock,
-                        onClick = { activePicker = ActiveEventPicker.DEADLINE_TIME },
+                        contentDescription = "申込締切",
+                        onClick = { activePicker = ActiveEventPicker.DEADLINE_DATE },
                     )
                 }
                 if (ui.deadlineText.isNotBlank()) {
-                    KamattaTextButton("クリア", onClick = presenter::clearDeadline, color = KamattaColors.TextSecondary)
+                    KamattaTextButton(
+                        "クリア",
+                        onClick = presenter::clearDeadline,
+                        color = KamattaColors.TextSecondary,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
                 }
             }
             ui.fieldErrors[EventField.DEADLINE]?.let { FieldError(it) }
-                ?: FieldHelper("未設定の場合は開始日時まで受け付けます")
+                ?: FieldHelper("開始日時より前にしてください")
 
             Label("説明", required = false)
             Field(
@@ -395,12 +423,12 @@ fun EventEditorScreen(
             )
         }
 
-        // 下部の投稿ボタン(bg_white_edge_t_2: 白・上に divider の線・内側 16/11/16/22)
+        // 下部の投稿ボタン(bg_white_edge_t_2: 白・上に border の線・内側 16/11/16/22)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(KamattaColors.White)
-                .topBorder(KamattaColors.Divider)
+                .topBorder(KamattaColors.Border)
                 .padding(start = 16.dp, top = 11.dp, end = 16.dp, bottom = 22.dp),
         ) {
             KamattaButton(
@@ -460,7 +488,7 @@ private fun CoverPicker(
             modifier = Modifier.fillMaxSize().background(KamattaColors.SurfaceVariant),
             fallbackText = "カバー画像を読み込めませんでした",
         )
-        Row(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)) {
+        Row(modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)) {
             Box(
                 modifier = Modifier
                     .heightIn(min = 32.dp)
@@ -497,13 +525,16 @@ private fun ChoiceButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    // 押せないとき(編集の人数制限): 選択中は c_dde0e8 の地に text_secondary、未選択は surface_variant に text_hint(fragment_event_edit.xml)
     val bg = when {
-        selected -> KamattaColors.Primary
+        selected && enabled -> KamattaColors.Primary
+        selected -> KamattaColors.CDDE0E8
         enabled -> KamattaColors.PrimaryContainer
         else -> KamattaColors.SurfaceVariant
     }
     val fg = when {
-        selected -> KamattaColors.TextPrimary
+        selected && enabled -> KamattaColors.TextPrimary
+        selected -> KamattaColors.TextSecondary
         enabled -> KamattaColors.OnPrimaryContainer
         else -> KamattaColors.TextHint
     }
@@ -520,10 +551,14 @@ private fun ChoiceButton(
     }
 }
 
-/** 学内: 建物 → 階 → 施設、または屋外の場所を選ぶ(product-specs/施設.md)。 */
+/**
+ * 学内: 建物 → 階 → 施設、または屋外の場所を選ぶ(product-specs/施設.md)。
+ * 建物・階・施設はプルダウン(fragment_event_new.xml sp1: ic_chevron_down_22。未選択は「選択してください」)。
+ */
 @Composable
 private fun FacilitySelector(ui: EventEditorUiState, presenter: EventEditorPresenter) {
     val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf<String?>(null) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ChoiceButton(
             "建物の中",
@@ -539,27 +574,113 @@ private fun FacilitySelector(ui: EventEditorUiState, presenter: EventEditorPrese
         )
     }
     if (ui.placeMode == PlaceMode.INDOOR) {
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ui.buildings.forEach { b ->
-                EventPill(b.buildingName, ui.selectedBuildingId == b.buildingId, { scope.launch { presenter.selectBuilding(b.buildingId) } })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EventDropdownField(
+                value = ui.buildings.firstOrNull { it.buildingId == ui.selectedBuildingId }?.buildingName,
+                placeholder = "建物",
+                contentDescription = "建物",
+                expanded = open == "building",
+                onExpand = { open = "building" },
+                onDismiss = { open = null },
+                modifier = Modifier.weight(2f),
+            ) {
+                ui.buildings.forEach { b ->
+                    KamattaMenuItem(b.buildingName, onClick = {
+                        open = null
+                        scope.launch { presenter.selectBuilding(b.buildingId) }
+                    })
+                }
             }
-        }
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ui.floors.forEach { f ->
-                EventPill("${f}F", ui.selectedFloor == f, { scope.launch { presenter.selectFloor(f) } })
+            EventDropdownField(
+                value = ui.selectedFloor?.let { "${it}F" },
+                placeholder = "階",
+                contentDescription = "階",
+                expanded = open == "floor",
+                onExpand = { open = "floor" },
+                onDismiss = { open = null },
+                enabled = ui.floors.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) {
+                ui.floors.forEach { f ->
+                    KamattaMenuItem("${f}F", onClick = {
+                        open = null
+                        scope.launch { presenter.selectFloor(f) }
+                    })
+                }
             }
         }
     }
     if (ui.facilities.isEmpty()) {
         FieldHelper("選べる施設がありません")
     } else {
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EventDropdownField(
+            value = ui.facilities.firstOrNull { it.facilityId == ui.selectedFacilityId }?.facilityName,
+            placeholder = "選択してください",
+            contentDescription = "施設",
+            expanded = open == "facility",
+            onExpand = { open = "facility" },
+            onDismiss = { open = null },
+            isError = ui.fieldErrors[EventField.FACILITY] != null,
+        ) {
             ui.facilities.forEach { fac ->
-                EventPill(fac.facilityName, ui.selectedFacilityId == fac.facilityId, { presenter.selectFacility(fac.facilityId) })
+                KamattaMenuItem(fac.facilityName, onClick = {
+                    open = null
+                    presenter.selectFacility(fac.facilityId)
+                })
             }
         }
     }
     ui.fieldErrors[EventField.FACILITY]?.let { FieldError(it) }
+}
+
+/**
+ * 公開範囲のボタン(fragment_event_new.xml btn3: 白地・border の線・角丸 20・高さ 40・ic_globe_16 + 13sp + ic_chevron_down_14)。
+ * 押すと「学内全体」「選んだ学科だけ」のメニューを開く。
+ */
+@Composable
+private fun VisibilityButton(
+    wholeCampus: Boolean,
+    onSelectWholeCampus: () -> Unit,
+    onSelectDepartments: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val label = if (wholeCampus) "学内全体" else "選んだ学科だけ"
+    val shape = RoundedCornerShape(20.dp)
+    Box {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 40.dp)
+                .clip(shape)
+                .background(KamattaColors.White)
+                .border(1.dp, KamattaColors.Border, shape)
+                .clickable(role = Role.DropdownList) { open = true }
+                .semantics { contentDescription = "公開範囲：$label" }
+                .padding(horizontal = 15.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KamattaIcon(Res.drawable.ic_globe_16, null, 16.dp, KamattaColors.TextPrimary)
+            Spacer(Modifier.width(6.dp))
+            Text(label, fontSize = KamattaTextSize.T13, color = KamattaColors.TextPrimary)
+            Spacer(Modifier.width(6.dp))
+            KamattaIcon(Res.drawable.ic_chevron_down_14, null, 14.dp, KamattaColors.TextPrimary)
+        }
+        KamattaDropdownMenu(expanded = open, onDismiss = { open = false }) {
+            KamattaMenuItem("学内全体", onClick = {
+                open = false
+                onSelectWholeCampus()
+            })
+            KamattaMenuItem("選んだ学科だけ", onClick = {
+                open = false
+                onSelectDepartments()
+            })
+        }
+    }
+}
+
+/** 人数制限・定員の下の注記(11sp・text_secondary・行の高さ 16.5)。 */
+@Composable
+private fun CapacityNote(text: String, modifier: Modifier = Modifier) {
+    Text(text, fontSize = KamattaTextSize.T11, color = KamattaColors.TextSecondary, lineHeight = 16.5.sp, modifier = modifier)
 }
 
 /** sd09-18: 必須の項目には必須の印を付ける(見出し 13sp 太字 + 「必須」の印。上の欄との間 16)。 */
@@ -608,6 +729,7 @@ private fun PickerField(
     isErrorBorder: Boolean = error != null,
     icon: DrawableResource? = null,
     contentDescription: String = placeholder,
+    centered: Boolean = false,
 ) {
     val shape = RoundedCornerShape(12.dp)
     Column {
@@ -620,7 +742,7 @@ private fun PickerField(
                 .border(1.dp, if (isErrorBorder) KamattaColors.Error else KamattaColors.BorderStrong, shape)
                 .clickable(onClick = onClick)
                 .semantics { this.contentDescription = contentDescription }
-                .padding(start = 15.dp, end = 12.dp),
+                .padding(start = 15.dp, end = if (icon != null) 12.dp else 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -628,6 +750,7 @@ private fun PickerField(
                 fontSize = KamattaTextSize.T15,
                 color = if (value.isNotBlank()) KamattaColors.TextPrimary else KamattaColors.TextHint,
                 maxLines = 1,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
                 modifier = Modifier.weight(1f),
             )
             if (icon != null) {
