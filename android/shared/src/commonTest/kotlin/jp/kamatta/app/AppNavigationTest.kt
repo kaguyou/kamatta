@@ -97,4 +97,63 @@ class AppNavigationTest {
         parked.park(AppScreen.Home(HomeTab.DM))
         assertNull(parked.take(dmChat, Any::class))
     }
+
+    @Test
+    fun ベルを2回たどっても戻る道が残っている画面の書きかけは残す() {
+        val parked = ParkedPresenters()
+        val dmPresenter = Any()
+        val postPresenter = Any()
+        // DM トーク(書きかけあり)→ ベル
+        parked.setActive(dmChat, dmPresenter)
+        parked.park(dmChat)
+        val notifications1 = notificationsFrom(dmChat)
+        parked.discardUnreachable(notifications1)
+        // → 通知から投稿詳細を開く → ベル
+        val postDetail = AppScreen.PostDetail(postId = 3L, returnTo = notifications1)
+        parked.discardUnreachable(postDetail)
+        parked.setActive(postDetail, postPresenter)
+        parked.park(postDetail)
+        val notifications2 = notificationsFrom(postDetail)
+        parked.discardUnreachable(notifications2)
+
+        // 戻る: 通知 → 投稿詳細(投稿詳細の分を使い直す)
+        assertSame(postDetail, notifications2.returnTarget())
+        parked.discardUnreachable(postDetail)
+        assertSame(postPresenter, parked.take(postDetail, Any::class))
+        parked.setActive(postDetail, postPresenter)
+        // 戻る: 投稿詳細 → 通知 → DM トーク(最初に預けた書きかけが残っている)
+        assertSame(notifications1, postDetail.returnTarget())
+        parked.discardUnreachable(notifications1)
+        assertSame(dmChat, notifications1.returnTarget())
+        parked.discardUnreachable(dmChat)
+        assertSame(dmPresenter, parked.take(dmChat, Any::class))
+    }
+
+    @Test
+    fun 戻る道が無くなった画面の分だけ捨てる() {
+        val parked = ParkedPresenters()
+        parked.setActive(dmChat, Any())
+        parked.park(dmChat)
+        val notifications1 = notificationsFrom(dmChat)
+        val postDetail = AppScreen.PostDetail(postId = 3L, returnTo = notifications1)
+        parked.setActive(postDetail, Any())
+        parked.park(postDetail)
+        // 投稿詳細から戻って通知(1 つ目)にいる: 投稿詳細へは戻れないので捨て、DM トークの分は残す
+        parked.discardUnreachable(notifications1)
+        assertNull(parked.take(postDetail, Any::class))
+        assertTrue(parked.take(dmChat, Any::class) != null)
+    }
+
+    @Test
+    fun ログインやログアウトで預かりを全部捨てる() {
+        val parked = ParkedPresenters()
+        parked.setActive(dmChat, Any())
+        parked.park(dmChat)
+        val postDetail = AppScreen.PostDetail(postId = 3L, returnTo = notificationsFrom(dmChat))
+        parked.setActive(postDetail, Any())
+        parked.park(postDetail)
+        parked.clear()
+        assertNull(parked.take(dmChat, Any::class))
+        assertNull(parked.take(postDetail, Any::class))
+    }
 }

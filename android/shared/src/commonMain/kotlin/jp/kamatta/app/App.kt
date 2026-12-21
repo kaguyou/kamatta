@@ -239,13 +239,14 @@ internal fun leaveRefreshes(from: AppScreen, dest: AppScreen): Set<LeaveRefresh>
 }
 
 /**
- * 通知ベルで離れた画面の Presenter を 1 つだけ預かる。通知画面から戻ったとき、同じ Presenter を使い直して
+ * 通知ベルで離れた画面の Presenter を、画面ごとに預かる。通知画面から戻ったとき、同じ Presenter を使い直して
  * 入力中の文字(DM・コメント)や未保存の編集(プロフィール編集)を残す。
- * 預けた画面が戻る先のどこにも無くなったら(下部ナビで別のタブへ移ったなど)捨てる。
+ * ベルを何度たどっても(DM トーク → ベル → 通知 → 投稿詳細 → ベル)、戻る道が残っている画面の分は残す。
+ * 預けた画面が戻る先のどこにも無くなったら(下部ナビで別のタブへ移った・戻って通り過ぎたなど)、その分だけ捨てる。
  */
 internal class ParkedPresenters {
     private var active: Pair<AppScreen, Any>? = null
-    private var parked: Pair<AppScreen, Any>? = null
+    private val parked = mutableMapOf<AppScreen, Any>()
 
     /** いま表示している画面とその Presenter を覚える。 */
     fun setActive(screen: AppScreen, presenter: Any) {
@@ -254,28 +255,28 @@ internal class ParkedPresenters {
 
     /** [current] を離れる前に、その Presenter を預ける(覚えている画面が [current] でなければ何も預けない)。 */
     fun park(current: AppScreen) {
-        parked = active?.takeIf { it.first == current }
+        val (screen, presenter) = active?.takeIf { it.first == current } ?: return
+        parked[screen] = presenter
     }
 
-    /** [screen] に預けた [type] の Presenter があれば取り出す(取り出したら預かりは空になる)。 */
+    /** [screen] に預けた [type] の Presenter があれば取り出す(取り出したらその画面の預かりは空になる)。 */
     fun <T : Any> take(screen: AppScreen, type: KClass<T>): T? {
-        val (key, presenter) = parked ?: return null
-        if (key != screen || !type.isInstance(presenter)) return null
-        parked = null
+        val presenter = parked[screen] ?: return null
+        if (!type.isInstance(presenter)) return null
+        parked.remove(screen)
         @Suppress("UNCHECKED_CAST")
         return presenter as T
     }
 
-    /** 預けた画面が [current] から戻る先をたどって着けなければ捨てる。 */
+    /** 預けた画面のうち、[current] から戻る先をたどって着けないものを捨てる。 */
     fun discardUnreachable(current: AppScreen) {
-        val key = parked?.first ?: return
-        if (!returnChainContains(current, key)) parked = null
+        parked.keys.removeAll { key -> !returnChainContains(current, key) }
     }
 
     /** ログイン・ログアウトで全部捨てる。 */
     fun clear() {
         active = null
-        parked = null
+        parked.clear()
     }
 }
 
