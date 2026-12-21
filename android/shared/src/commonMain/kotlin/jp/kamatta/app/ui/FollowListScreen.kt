@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,8 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -186,18 +193,20 @@ fun FollowListScreen(
                 else -> {
                     // sd21-12: フォロワーは「まだフォローしていない人」と「相互フォロー」に分けて、まとまりごとに 1 枚のカードにする
                     val filterLabel = ui.filter.takeIf { it.isActive }?.summaryLabel()
+                    // 行ごとに item にして、見えている行だけを組み立てる(フォロー一覧はページ送りが無く全員を読むため)。
+                    // カードの角丸・枠・行の間の線は、行のまとまりの中の位置(先頭・中間・末尾・1 人だけ)で形を変えて描く
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        followListGroups(ui).forEach { group ->
+                        followListGroups(ui).forEachIndexed { groupIndex, group ->
                             if (group.title != null) {
                                 item(key = "title-${group.key}") {
                                     // 見出し(12sp 太字)と右の「絞り込み中の条件 · N人」(12sp)。下の余白は -4dp
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .padding(top = if (groupIndex == 0) 0.dp else 12.dp)
                                             .padding(horizontal = 4.dp)
                                             .offset(y = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -217,12 +226,17 @@ fun FollowListScreen(
                                     }
                                 }
                             }
-                            item(key = "group-${group.key}") {
-                                FollowGroupCard(
-                                    users = group.users,
+                            itemsIndexed(group.users, key = { _, user -> "user-${group.key}-${user.userId}" }) { index, user ->
+                                val position = followRowPosition(index, group.users.size)
+                                // 見出しとカード・カードどうしの間は 12(いちばん上の行の上は 0)
+                                val gapAbove = position.roundTop && (group.title != null || groupIndex > 0)
+                                FollowUserRow(
+                                    user = user,
+                                    position = position,
                                     highlighted = group.highlighted,
-                                    onClickUser = { onOpenUserProfile(it) },
-                                    onToggleFollow = { userId -> scope.launch { presenter.toggleFollow(userId) } },
+                                    onClickUser = { onOpenUserProfile(user.userId) },
+                                    onToggleFollow = { scope.launch { presenter.toggleFollow(user.userId) } },
+                                    modifier = Modifier.padding(top = if (gapAbove) 12.dp else 0.dp),
                                 )
                             }
                         }
@@ -319,44 +333,72 @@ private fun FollowSearchField(
     }
 }
 
+/** まとまりのカードの中での行の位置。カードの角丸・枠・行の間の線の形を決める。 */
+internal enum class FollowRowPosition(val roundTop: Boolean, val roundBottom: Boolean) {
+    FIRST(roundTop = true, roundBottom = false),
+    MIDDLE(roundTop = false, roundBottom = false),
+    LAST(roundTop = false, roundBottom = true),
+    SINGLE(roundTop = true, roundBottom = true),
+    ;
+
+    /** 行の下に divider の線を引くか(カードの最後の行には引かない)。 */
+    val showDivider: Boolean get() = !roundBottom
+}
+
+/** [size] 人のまとまりの [index] 番目の行の位置。 */
+internal fun followRowPosition(index: Int, size: Int): FollowRowPosition = when {
+    size <= 1 -> FollowRowPosition.SINGLE
+    index <= 0 -> FollowRowPosition.FIRST
+    index >= size - 1 -> FollowRowPosition.LAST
+    else -> FollowRowPosition.MIDDLE
+}
+
+private val FollowCardRadius = 16.dp
+
 /**
- * 1 まとまりのカード(fragment_follow.xml)。まだフォローしていない人は bg_r16_primary_container_line_avatar、
- * それ以外は bg_r16_white_line_border。行の間は divider の線(bg_*_edge_b / bg_white_edge_b_2)。
+ * 1 まとまりのカードのうち 1 行分(fragment_follow.xml)。まだフォローしていない人は bg_r16_primary_container_line_avatar、
+ * それ以外は bg_r16_white_line_border。角丸は先頭の行の上・末尾の行の下だけ。枠は、つながる側の辺を行の外へ出して描かない。
  */
-@Composable
-private fun FollowGroupCard(
-    users: List<FollowUserItem>,
-    highlighted: Boolean,
-    onClickUser: (Long) -> Unit,
-    onToggleFollow: (Long) -> Unit,
-) {
-    KamattaCard(
-        background = if (highlighted) KamattaColors.PrimaryContainer else KamattaColors.White,
-        borderColor = if (highlighted) KamattaColors.Avatar else KamattaColors.Border,
-    ) {
-        users.forEachIndexed { index, user ->
-            FollowUserRow(
-                user = user,
-                showDivider = index < users.lastIndex,
-                onClickUser = { onClickUser(user.userId) },
-                onToggleFollow = { onToggleFollow(user.userId) },
-            )
+private fun Modifier.followCardSegment(position: FollowRowPosition, highlighted: Boolean): Modifier {
+    val top = if (position.roundTop) FollowCardRadius else 0.dp
+    val bottom = if (position.roundBottom) FollowCardRadius else 0.dp
+    val borderColor = if (highlighted) KamattaColors.Avatar else KamattaColors.Border
+    return this
+        .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
+        .background(if (highlighted) KamattaColors.PrimaryContainer else KamattaColors.White)
+        .drawWithContent {
+            drawContent()
+            val stroke = 1.dp.toPx()
+            val radius = FollowCardRadius.toPx()
+            val extendTop = if (position.roundTop) 0f else radius + stroke
+            val extendBottom = if (position.roundBottom) 0f else radius + stroke
+            clipRect {
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = Offset(stroke / 2, stroke / 2 - extendTop),
+                    size = Size(size.width - stroke, size.height - stroke + extendTop + extendBottom),
+                    cornerRadius = CornerRadius(radius - stroke / 2),
+                    style = Stroke(stroke),
+                )
+            }
         }
-    }
 }
 
 /** 1 人分の行(fragment_follow.xml: 左 14 上 10 右 12 下 11・アバター 44・名前 14sp 太字・所属 12sp、右に「フォローする」(r10・高さ 36)/「フォロー中」(白・border_strong・text_secondary))。 */
 @Composable
 private fun FollowUserRow(
     user: FollowUserItem,
-    showDivider: Boolean,
+    position: FollowRowPosition,
+    highlighted: Boolean,
     onClickUser: () -> Unit,
     onToggleFollow: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .then(if (showDivider) Modifier.bottomBorder(KamattaColors.Divider) else Modifier)
+            .followCardSegment(position, highlighted)
+            .then(if (position.showDivider) Modifier.bottomBorder(KamattaColors.Divider) else Modifier)
             .clickable(onClick = onClickUser)
             .padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,

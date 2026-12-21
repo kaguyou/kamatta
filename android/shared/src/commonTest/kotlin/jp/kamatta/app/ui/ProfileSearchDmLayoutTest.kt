@@ -109,6 +109,20 @@ class ProfileSearchDmLayoutTest {
     }
 
     @Test
+    fun followRowPosition_shapes_card_by_row_position() {
+        assertEquals(FollowRowPosition.SINGLE, followRowPosition(0, 1))
+        assertEquals(
+            listOf(FollowRowPosition.FIRST, FollowRowPosition.MIDDLE, FollowRowPosition.LAST),
+            (0..2).map { followRowPosition(it, 3) },
+        )
+        assertEquals(listOf(FollowRowPosition.FIRST, FollowRowPosition.LAST), (0..1).map { followRowPosition(it, 2) })
+        // 角丸は先頭の上・末尾の下だけ。線は末尾(1 人だけを含む)の下には引かない
+        assertEquals(listOf(true, false, false, true), FollowRowPosition.entries.map { it.roundTop })
+        assertEquals(listOf(false, false, true, true), FollowRowPosition.entries.map { it.roundBottom })
+        assertEquals(listOf(true, true, false, false), FollowRowPosition.entries.map { it.showDivider })
+    }
+
+    @Test
     fun followGroupCountLabel_puts_filter_before_count() {
         assertEquals("22人", followGroupCountLabel(null, 22))
         assertEquals("ITカレッジ · 2人", followGroupCountLabel(PostFilter(college = "ITカレッジ").summaryLabel(), 2))
