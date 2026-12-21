@@ -247,6 +247,11 @@ private class AndroidMediaPicker(
                 if (isVideo && (resolveFileSize(context, uri) ?: 0L) > MediaLimits.MAX_VIDEO_BYTES) {
                     return@runCatching MediaPickResult.Error(MediaLimits.videoTooLarge(name))
                 }
+                // 動画の長さも、全体を読み込む前に見る
+                val millis = if (isVideo) videoDurationMillis(context, uri) else null
+                if (isVideo && millis != null && millis > MediaLimits.MAX_VIDEO_MILLIS) {
+                    return@runCatching MediaPickResult.Error(MediaLimits.videoTooLong(name))
+                }
                 val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("ファイルを読み込めませんでした")
                 val picked = if (isVideo) {
@@ -260,7 +265,6 @@ private class AndroidMediaPicker(
                         isVideo = false,
                     )
                 }
-                val millis = if (isVideo) videoDurationMillis(context, uri) else null
                 MediaLimits.violation(picked, millis)?.let { return@runCatching MediaPickResult.Error(it) }
                 picked
             }
@@ -271,7 +275,7 @@ private class AndroidMediaPicker(
     }
 
     /**
-     * 写真を長い辺 [MediaLimits.PHOTO_MAX_LONG_SIDE] 以下に縮め、JPEG にする。
+     * 写真を長い辺 [MediaLimits.PHOTO_SHRINK_LONG_SIDE_PX] 以下に縮め、JPEG にする。
      * 縦に撮った写真が横向きにならないよう、Exif の向き(回転と反転)を画素に反映してから保存する(JPEG にすると Exif は消える)。
      * JPEG には透過が無いので、透明な所は白で塗る(GIF アニメは 1 コマ目の静止画になる)。
      * 2 MB を超えるときは画質を下げて作り直す。
@@ -282,7 +286,7 @@ private class AndroidMediaPicker(
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("写真を読み込めませんでした")
         // 大きい写真をそのまま読むとメモリが足りなくなるので、先に 2 の累乗で間引いて読む
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MediaLimits.PHOTO_MAX_LONG_SIDE) {
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MediaLimits.PHOTO_SHRINK_LONG_SIDE_PX) {
             sample *= 2
         }
         val decoded = BitmapFactory.decodeByteArray(

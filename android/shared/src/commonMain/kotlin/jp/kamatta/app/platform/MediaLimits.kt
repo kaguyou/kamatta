@@ -14,8 +14,8 @@ object MediaLimits {
     /** 動画の長さの上限(15 秒)。backend は長さを見られないので、アプリで確かめる(ADR-0101) */
     const val MAX_VIDEO_MILLIS: Long = 15_000
 
-    /** 縮小した写真の長い辺(ピクセル) */
-    const val PHOTO_MAX_LONG_SIDE: Int = 1080
+    /** 縮小した写真の長い辺(ピクセル)。断る判定ではなく縮める設定なので、名前に MAX を付けない */
+    const val PHOTO_SHRINK_LONG_SIDE_PX: Int = 1080
 
     /** 縮小した写真の JPEG の画質(0〜100) */
     const val PHOTO_JPEG_QUALITY: Int = 85
@@ -26,8 +26,7 @@ object MediaLimits {
      */
     fun violation(media: PickedMedia, videoMillis: Long? = null): String? = when {
         media.isVideo && media.bytes.size > MAX_VIDEO_BYTES -> videoTooLarge(media.fileName)
-        media.isVideo && videoMillis != null && videoMillis > MAX_VIDEO_MILLIS ->
-            "動画は 15 秒までです(${media.fileName})"
+        media.isVideo && videoMillis != null && videoMillis > MAX_VIDEO_MILLIS -> videoTooLong(media.fileName)
         !media.isVideo && media.bytes.size > MAX_PHOTO_BYTES ->
             "写真は 1 枚 2 MB までです(${media.fileName})"
         else -> null
@@ -36,13 +35,16 @@ object MediaLimits {
     /** 動画が大きすぎるときの文(読み込む前に断るときも同じ文にする) */
     fun videoTooLarge(fileName: String): String = "動画は 10 MB までです($fileName)"
 
+    /** 動画が長すぎるときの文 */
+    fun videoTooLong(fileName: String): String = "動画は 15 秒までです($fileName)"
+
     /**
-     * 縮小した後の大きさ(幅・高さ)。長い辺が [PHOTO_MAX_LONG_SIDE] を超えるときだけ、縦横の比を保って縮める。
+     * 縮小した後の大きさ(幅・高さ)。長い辺が [PHOTO_SHRINK_LONG_SIDE_PX] を超えるときだけ、縦横の比を保って縮める。
      */
     fun scaledSize(width: Int, height: Int): Pair<Int, Int> {
         val longSide = maxOf(width, height)
-        if (longSide <= PHOTO_MAX_LONG_SIDE || longSide <= 0) return width to height
-        val ratio = PHOTO_MAX_LONG_SIDE.toDouble() / longSide
+        if (longSide <= PHOTO_SHRINK_LONG_SIDE_PX || longSide <= 0) return width to height
+        val ratio = PHOTO_SHRINK_LONG_SIDE_PX.toDouble() / longSide
         return maxOf(1, (width * ratio).toInt()) to maxOf(1, (height * ratio).toInt())
     }
 }

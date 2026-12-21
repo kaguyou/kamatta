@@ -37,6 +37,7 @@ expect() {
 
 # 落ちる例
 expect '画面だけの上限' 'const val MAX_VIDEO_MILLIS: Long = 15_000' fail
+expect '後ろに MAX がある名前' 'const val NOTE_MAX_LENGTH = 10' fail
 # 通る例
 expect 'backend に同じ名前' 'const val MAX_PHOTO_BYTES: Long = 1' pass
 echo 'MAX_VIDEO_MILLIS はアプリだけで見る' >> "$adr"
