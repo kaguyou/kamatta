@@ -10,7 +10,7 @@ work=$(mktemp -d) || exit 1
 # shellcheck disable=SC2329  # trap から呼ぶ
 cleanup() {
   rm -f "${work:?}/scripts/check-doc-paths.sh" "${work:?}/backend/a.rs" "${work:?}/docs/exec-plans/active/p.md" \
-    "${work:?}/docs/exec-plans/completed/old.md" "${work:?}/docs/design-docs/adr/0001-x.md" \
+    "${work:?}/docs/exec-plans/completed/old.md" "${work:?}/docs/exec-plans/completed/p2.md" "${work:?}/docs/design-docs/adr/0001-x.md" \
     "${work:?}/backend/b.rs" "${work:?}/AGENTS.md" \
     "${work:?}/docs/design-docs/adr/0002-old.md"
   rmdir "$work/scripts" "$work/backend" "$work/docs/exec-plans/active" "$work/docs/exec-plans/completed" \
@@ -102,6 +102,10 @@ expect_listed '比べる相手が無い' docs/design-docs/adr/0001-x.md "$adr_li
 expect_listed '計画の一覧の親フォルダ' docs/exec-plans/active/p.md '# 計画\n\n## 変わるファイル\n- `backend/`: 足す\n\n## 手順\n' backend/b.rs pass
 # 通る例: 一覧を持つ計画・ADR が差分に無い(小さな直しの PR)
 expect_listed '一覧が無い' docs/exec-plans/active/p.md '# 計画\n\n## 手順\n- `backend/a.rs` を直す\n' backend/b.rs pass
+# 落ちる例: テンプレどおり(## 完了条件 がある)の計画を足したのに「## 変わるファイル」が無い(2026-12-21 #174)
+expect_listed 'テンプレの計画に一覧が無い' docs/exec-plans/completed/p2.md '# 計画\n\n## 完了条件\n- [x] 直す\n' backend/b.rs fail '足した計画に「## 変わるファイル」が無い'
+# 通る例: テンプレどおりの計画に一覧がある
+expect_listed 'テンプレの計画に一覧がある' docs/exec-plans/completed/p2.md '# 計画\n\n## 完了条件\n- [x] 直す\n\n## 変わるファイル\n- `backend/b.rs`\n' backend/b.rs pass
 # 通る例: 目次(AGENTS.md)は一覧に無くてよい
 expect_listed '目次は除く' docs/design-docs/adr/0001-x.md "$adr_list" AGENTS.md pass
 
