@@ -103,7 +103,7 @@ if [ -n "$cmb" ]; then
         # 計画・ADR 自身(一覧を書く側)と ADR の索引(ADR を足せば必ず変わる)
         docs/exec-plans/* | docs/design-docs/adr/* | docs/design-docs/index.md) continue ;;
         # 目次と AI 向けの指示(構造が変わるたびに直す決まり: AGENTS.md §4-5。作業の中身ではない)
-        AGENTS.md | */AGENTS.md | CLAUDE.md | README.md) continue ;;
+        AGENTS.md | */AGENTS.md | CLAUDE.md | */CLAUDE.md | README.md) continue ;;
         # make gen-docs の生成物(元のマイグレーション・図を書けば足りる)
         docs/generated/*) continue ;;
       esac
