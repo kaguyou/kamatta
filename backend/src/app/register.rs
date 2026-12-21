@@ -134,7 +134,11 @@ pub async fn register(deps: &RegisterDeps, id_token: &str) -> DomainResult<Regis
     // sd02-15〜17: 未登録の場合のみ Googleアカウント を登録する
     let google_account_id = match existing_google {
         Some(ga) => ga.google_account_id,
-        None => deps.google_accounts.insert(&claims.sub, &claims.email).await?,
+        // メールアドレスは小文字にそろえて保存する(DB の ck_google_accounts_email。管理者ログインと同じ)
+        None => {
+            let email = claims.email.trim().to_ascii_lowercase();
+            deps.google_accounts.insert(&claims.sub, &email).await?
+        }
     };
 
     create_user_and_session(deps, &claims, google_account_id, next_generation, now, None).await
@@ -712,6 +716,14 @@ mod tests {
             check_registration(&h.deps(), "t").await.expect("ok"),
             RegisterCheckOutcome::Suspended
         );
+    }
+
+    #[tokio::test]
+    async fn register_はメールアドレスを小文字にそろえてgoogleアカウントに保存する() {
+        let h = Harness::new("A024C0001@G.NEEC.AC.JP", Some("田中 太郎"));
+        register(&h.deps(), "jwt").await.expect("ok");
+        let ga = h.google_accounts.find_by_sub("sub-1").await.expect("ga").expect("exists");
+        assert_eq!(ga.google_email, "a024c0001@g.neec.ac.jp");
     }
 
     #[tokio::test]

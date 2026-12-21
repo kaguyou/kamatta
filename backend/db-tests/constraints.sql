@@ -196,6 +196,34 @@ SELECT pg_temp.expect_violation('ck_users_user_type', $q$UPDATE users SET user_t
 -- 学籍番号は 英字 1・数字 3・英字 1・数字 4(大文字も不可。backend が小文字にしてから入れる)
 SELECT pg_temp.expect_violation('ck_users_student_number', $q$UPDATE users SET student_number = 'c0123456' WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_users_student_number', $q$UPDATE users SET student_number = 'A024C0001' WHERE user_id = 1$q$);
+-- 必須の文字列は、前後の空白(半角・全角スペース、タブ、改行)を除いて 1 文字以上(0023)
+SELECT pg_temp.expect_violation('ck_google_accounts_sub_not_blank', $q$UPDATE google_accounts SET google_sub = ' '$q$);
+SELECT pg_temp.expect_violation('ck_profiles_display_name_not_blank', $q$UPDATE profiles SET display_name = '　'$q$);
+SELECT pg_temp.expect_violation('ck_departments_college_not_blank', $q$UPDATE departments SET college = ''$q$);
+SELECT pg_temp.expect_violation('ck_departments_name_not_blank', $q$UPDATE departments SET department_name = ' '$q$);
+SELECT pg_temp.expect_violation('ck_admins_name_not_blank', $q$UPDATE admins SET admin_name = E'\t'$q$);
+SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_target_detail_not_blank', $q$UPDATE admin_operation_permission_requests SET target_detail = ' '$q$);
+SELECT pg_temp.expect_violation('ck_admin_operation_permission_requests_reason_not_blank', $q$UPDATE admin_operation_permission_requests SET request_reason = E'\n'$q$);
+SELECT pg_temp.expect_violation('ck_notifications_detail_not_blank', $q$UPDATE notifications SET notification_detail = ''$q$);
+SELECT pg_temp.expect_violation('ck_user_schedules_title_not_blank', $q$UPDATE user_schedules SET schedule_title = '　 '$q$);
+SELECT pg_temp.expect_violation('ck_posts_body_not_blank', $q$UPDATE posts SET post_body = ' ', is_draft = false$q$);
+SELECT pg_temp.expect_violation('ck_poll_options_text_not_blank', $q$UPDATE poll_options SET option_text = ''$q$);
+SELECT pg_temp.expect_violation('ck_events_title_not_blank', $q$UPDATE events SET event_title = ' '$q$);
+SELECT pg_temp.expect_violation('ck_events_organizer_display_name_not_blank', $q$UPDATE events SET organizer_display_name = ''$q$);
+SELECT pg_temp.expect_violation('ck_event_announcements_body_not_blank', $q$UPDATE event_announcements SET announcement_body = '　'$q$);
+SELECT pg_temp.expect_violation('ck_event_questions_body_not_blank', $q$UPDATE event_questions SET question_body = ' '$q$);
+SELECT pg_temp.expect_violation('ck_buildings_name_not_blank', $q$UPDATE buildings SET building_name = ''$q$);
+SELECT pg_temp.expect_violation('ck_buildings_map_position_not_blank', $q$UPDATE buildings SET map_position = ' '$q$);
+SELECT pg_temp.expect_violation('ck_facilities_name_not_blank', $q$UPDATE facilities SET facility_name = '　'$q$);
+SELECT pg_temp.expect_violation('ck_facility_use_plans_comment_not_blank', $q$UPDATE facility_use_plans SET comment = ''$q$);
+-- 下書きの投稿は本文が空でもよい(違反しない)
+UPDATE posts SET is_draft = true, post_body = '' WHERE post_id = 1;
+UPDATE posts SET is_draft = false, post_body = 'アンケートです' WHERE post_id = 1;
+-- メールアドレスは小文字で、@ を 1 つ含む(0023)
+SELECT pg_temp.expect_violation('ck_google_accounts_email', $q$UPDATE google_accounts SET google_email = 'Student1@example.com'$q$);
+SELECT pg_temp.expect_violation('ck_google_accounts_email', $q$UPDATE google_accounts SET google_email = 'student1.example.com'$q$);
+SELECT pg_temp.expect_violation('ck_admins_email', $q$UPDATE admins SET admin_email = 'Admin1@example.com'$q$);
+SELECT pg_temp.expect_violation('ck_admins_email', $q$UPDATE admins SET admin_email = 'admin 1@example.com'$q$);
 -- 学生なら学籍番号が入り、教職員なら空
 SELECT pg_temp.expect_violation('ck_users_student_number_by_type', $q$UPDATE users SET student_number = NULL WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_users_student_number_by_type', $q$UPDATE users SET user_type = 2 WHERE user_id = 1$q$);
