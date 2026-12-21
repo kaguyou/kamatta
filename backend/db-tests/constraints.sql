@@ -26,10 +26,10 @@ END $$;
 INSERT INTO google_accounts (google_account_id, google_sub, google_email)
   OVERRIDING SYSTEM VALUE VALUES
   (1, 'g1', 'student1@example.com'), (2, 'g2', 'student2@example.com'), (3, 'g3', 'admin1@example.com');
-INSERT INTO users (user_id, google_account_id, generation, user_type, notify_on, created_at)
+INSERT INTO users (user_id, google_account_id, generation, user_type, student_number, notify_on, created_at)
   OVERRIDING SYSTEM VALUE VALUES
-  (1, 1, 1, 1, true, '2026-12-01 10:00+09'),
-  (2, 2, 1, 1, true, '2026-12-01 10:00+09');
+  (1, 1, 1, 1, 'a024c0001', true, '2026-12-01 10:00+09'),
+  (2, 2, 1, 1, 'a024c0002', true, '2026-12-01 10:00+09');
 INSERT INTO admins (admin_id, google_account_id, admin_email, admin_name, admin_status, created_at)
   OVERRIDING SYSTEM VALUE VALUES
   (1, 3, 'admin1@example.com', '管理者1', 1, '2026-12-01 10:00+09'),
@@ -163,7 +163,7 @@ SELECT pg_temp.expect_violation('ak_buildings_name', $q$INSERT INTO buildings (b
 SELECT pg_temp.expect_violation('ak_departments_name', $q$UPDATE departments SET department_name = '情報処理科' WHERE department_id = 2$q$);
 SELECT pg_temp.expect_violation('ak_direct_message_rooms_members', $q$INSERT INTO direct_message_rooms (member1_id, member2_id, created_at) VALUES (1, 2, now())$q$);
 SELECT pg_temp.expect_violation('ak_facilities_floor_name', $q$INSERT INTO facilities (building_id, floor_number, facility_name, facility_kind) VALUES (1, 1, '101 教室', 1)$q$);
-SELECT pg_temp.expect_violation('ak_users_google_account_generation', $q$INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at) VALUES (1, 1, 1, true, now())$q$);
+SELECT pg_temp.expect_violation('ak_users_google_account_generation', $q$INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at) VALUES (1, 1, 1, 'a024c0001', true, now())$q$);
 -- アンケート投票は 1 人 1 票(ADR-0052)。別の選択肢でも 2 票目は主キーで弾く
 SELECT pg_temp.expect_violation('poll_votes_pkey', $q$INSERT INTO poll_votes (user_id, post_id, sort_order, voted_at) VALUES (1, 1, 2, now())$q$);
 -- 親ごとに分けた表(ADR-0047)は、重複禁止を主キーが兼ねる。下の 4 で数える対象(CHECK・UNIQUE)ではないが、念のため確かめる
@@ -191,7 +191,14 @@ SELECT pg_temp.expect_violation('ck_auto_login_tokens_owner', $q$UPDATE auto_log
 SELECT pg_temp.expect_violation('ck_google_accounts_suspend', $q$UPDATE google_accounts SET user_status = 2 WHERE google_account_id = 1$q$);  -- 停止なのに理由なし
 SELECT pg_temp.expect_violation('ck_google_accounts_user_status', $q$UPDATE google_accounts SET user_status = 3 WHERE google_account_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_users_deleted', $q$UPDATE users SET is_deleted = true WHERE user_id = 1$q$);  -- 削除フラグだけ真
-SELECT pg_temp.expect_violation('ck_users_user_type', $q$UPDATE users SET user_type = 3 WHERE user_id = 1$q$);
+-- 学籍番号も空にして、区分と学籍番号の組み合わせ(ck_users_student_number_by_type)には当たらないようにする
+SELECT pg_temp.expect_violation('ck_users_user_type', $q$UPDATE users SET user_type = 3, student_number = NULL WHERE user_id = 1$q$);
+-- 学籍番号は 英字 1・数字 3・英字 1・数字 4(大文字も不可。backend が小文字にしてから入れる)
+SELECT pg_temp.expect_violation('ck_users_student_number', $q$UPDATE users SET student_number = 'c0123456' WHERE user_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_users_student_number', $q$UPDATE users SET student_number = 'A024C0001' WHERE user_id = 1$q$);
+-- 学生なら学籍番号が入り、教職員なら空
+SELECT pg_temp.expect_violation('ck_users_student_number_by_type', $q$UPDATE users SET student_number = NULL WHERE user_id = 1$q$);
+SELECT pg_temp.expect_violation('ck_users_student_number_by_type', $q$UPDATE users SET user_type = 2 WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_follower_count', $q$UPDATE profiles SET follower_count = -1 WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_following_count', $q$UPDATE profiles SET following_count = -1 WHERE user_id = 1$q$);
 SELECT pg_temp.expect_violation('ck_profiles_grade', $q$UPDATE profiles SET grade = 0 WHERE user_id = 1$q$);

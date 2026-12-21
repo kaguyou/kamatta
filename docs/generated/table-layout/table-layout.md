@@ -48,7 +48,7 @@
 | 2 | GoogleアカウントID | `google_account_id` | BIGINT | ○ | FK |  | [Googleアカウント](#google_accounts).GoogleアカウントID |  |
 | 3 | 世代番号 | `generation` | INTEGER | ○ |  |  |  |  |
 | 4 | 区分 | `user_type` | INTEGER | ○ |  |  |  | 1=学生、2=教職員 |
-| 5 | 学籍番号 | `student_number` | VARCHAR(20) |  |  |  |  |  |
+| 5 | 学籍番号 | `student_number` | VARCHAR(20) |  |  |  |  | 英小文字 1 文字・数字 3 文字・英小文字 1 文字・数字 4 文字(例 a024c0001)。メールアドレスの @ より前から取る |
 | 6 | 通知オン | `notify_on` | BOOLEAN | ○ |  |  |  |  |
 | 7 | ユーザー登録日時 | `created_at` | TIMESTAMPTZ | ○ |  |  |  |  |
 | 8 | 削除フラグ | `is_deleted` | BOOLEAN | ○ |  | FALSE |  |  |
@@ -60,6 +60,7 @@
 
 **列どうしの決まり**
 
+- 区分が 1(学生)なら 学籍番号 が入り、2(教職員)なら空
 - 削除フラグが真なら 削除日時 が入り、偽なら空
 
 **このテーブルを参照しているテーブル**: [プロフィール](#profiles)、[自動ログイントークン](#auto_login_tokens)、[ユーザー操作ログ](#user_operation_logs)、[フォロー](#follows)、[相手別通知設定](#user_notification_settings)、[通知種別設定](#notification_type_settings)、[通知](#notifications)、[検索履歴](#search_histories)、[ユーザー予定](#user_schedules)、[ダイレクトメッセージルーム](#direct_message_rooms)、[ダイレクトメッセージ](#direct_messages)、[投稿](#posts)、[アンケート投票](#poll_votes)、[投稿いいね](#post_likes)、[投稿共有](#post_shares)、[イベント](#events)、[イベント参加](#event_participations)、[イベントお知らせ](#event_announcements)、[イベント質問](#event_questions)、[イベントいいね](#event_likes)、[イベント共有](#event_shares)、[施設利用予定](#facility_use_plans)、[混雑度状況](#congestion_statuses)、[通報](#reports)、[ユーザー通報](#user_reports)
