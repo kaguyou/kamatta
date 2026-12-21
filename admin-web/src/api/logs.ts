@@ -10,6 +10,9 @@ export type UserOperationLogEntry = {
   operation: number;
   operation_label: string;
   operation_detail: string | null;
+  /** 対象の種類と ID(backend が operation_detail から読み取る。対象の無い操作は null) */
+  target_type: string | null;
+  target_id: number | null;
 };
 
 export type AdminOperationLogEntry = {

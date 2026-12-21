@@ -123,6 +123,9 @@ struct AdminEventCalendarRow {
     floor_number: Option<i32>,
     facility_name: Option<String>,
     event_place: Option<String>,
+    has_capacity: bool,
+    capacity: Option<i32>,
+    participant_count: i64,
     event_status: i32,
     cancel_reason: Option<String>,
     report_count: i64,
@@ -547,6 +550,13 @@ impl EventQueryRepo for PgEventRepo {
                     f.floor_number,
                     f.facility_name,
                     e.event_place,
+                    e.has_capacity,
+                    e.capacity,
+                    (SELECT COUNT(*)
+                       FROM event_participations ep
+                      WHERE ep.event_id = e.event_id
+                        AND ep.participation_status = 1
+                        AND ep.is_deleted = false) AS participant_count,
                     e.event_status,
                     e.cancel_reason,
                     (SELECT COUNT(*)
@@ -590,6 +600,9 @@ impl EventQueryRepo for PgEventRepo {
                     ends_at: r.ends_at,
                     venue_type: r.venue_type,
                     place_display,
+                    has_capacity: r.has_capacity,
+                    capacity: r.capacity,
+                    participant_count: r.participant_count,
                     event_status: r.event_status,
                     display_status,
                     cancel_reason: r.cancel_reason,

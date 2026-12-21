@@ -6,7 +6,7 @@ use sqlx::PgPool;
 use crate::domain::error::DomainResult;
 use crate::domain::user::UserId;
 use crate::domain::user_operation_log::{
-    UserOperation, UserOperationLogEntry, UserOperationLogRepo,
+    UserOperation, UserOperationLogEntry, UserOperationLogRepo, user_log_target,
 };
 use crate::infra::db_err;
 
@@ -82,15 +82,20 @@ impl UserOperationLogRepo for PgUserOperationLogRepo {
 
         Ok(rows
             .into_iter()
-            .map(|r| UserOperationLogEntry {
-                log_id: r.log_id,
-                user_id: UserId(r.user_id),
-                user_display_name: r.display_name,
-                user_email: r.google_email,
-                logged_at: r.logged_at,
-                operation: r.operation,
-                operation_label: UserOperation::label_for(r.operation).to_string(),
-                operation_detail: r.operation_detail,
+            .map(|r| {
+                let target = user_log_target(r.operation, r.operation_detail.as_deref());
+                UserOperationLogEntry {
+                    log_id: r.log_id,
+                    user_id: UserId(r.user_id),
+                    user_display_name: r.display_name,
+                    user_email: r.google_email,
+                    logged_at: r.logged_at,
+                    operation: r.operation,
+                    operation_label: UserOperation::label_for(r.operation).to_string(),
+                    operation_detail: r.operation_detail,
+                    target_type: target.map(|t| t.target_type.to_string()),
+                    target_id: target.map(|t| t.target_id),
+                }
             })
             .collect())
     }

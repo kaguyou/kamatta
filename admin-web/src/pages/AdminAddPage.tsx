@@ -2,23 +2,29 @@
 import { useState } from "react";
 import { requestAddAdmin } from "../api/admins";
 import { ApiClientError } from "../api/client";
+import { DoneBanner } from "../components/Banner";
 import { countCodePoints } from "../utils/textLength";
 
 const MAX_ADMIN_NAME_CHARS = 100;
 const MAX_REQUEST_REASON_CHARS = 500;
 
 type AdminAddPageProps = {
-  onSuccess: (message: string) => void;
-  onCancel: () => void;
+  /** 申請できたとき(画面は追加画面にとどまり、完了の帯を出す: P2-Admin-Add-Done) */
+  onSuccess?: (message: string) => void;
+  /** 以前の「戻る」ボタン用。デザインに無いので使わない(サイドナビで戻る) */
+  onCancel?: () => void;
   onUnauthorized?: () => void;
 };
 
-export function AdminAddPage({ onSuccess, onCancel, onUnauthorized }: AdminAddPageProps) {
+type Submitted = { name: string; email: string };
+
+export function AdminAddPage({ onSuccess, onUnauthorized }: AdminAddPageProps) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState<Submitted | null>(null);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -45,9 +51,14 @@ export function AdminAddPage({ onSuccess, onCancel, onUnauthorized }: AdminAddPa
 
     setSubmitting(true);
     setError(null);
+    setSubmitted(null);
     try {
       await requestAddAdmin(trimmedName, trimmedEmail, trimmedReason);
-      onSuccess(
+      setSubmitted({ name: trimmedName, email: trimmedEmail });
+      setName("");
+      setEmail("");
+      setReason("");
+      onSuccess?.(
         `${trimmedName} (${trimmedEmail}) の追加を申請しました。他の管理者 2 名の承認後にすぐ追加されます。`,
       );
     } catch (err: unknown) {
@@ -70,64 +81,82 @@ export function AdminAddPage({ onSuccess, onCancel, onUnauthorized }: AdminAddPa
   }
 
   return (
-    <section>
-      <h2>管理者アカウント追加</h2>
-      <p className="muted">
-        追加は権限申請として登録され、他の管理者 2 名が承認した時点で自動的に追加されます。
-      </p>
-      <form onSubmit={handleSubmit} className="card stack-form narrow-form" noValidate>
-        <div>
-          <label>
-            名前
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={submitting}
-            />
-          </label>
-          <span className="muted">
-            {countCodePoints(name)} / {MAX_ADMIN_NAME_CHARS} 文字
-          </span>
-        </div>
-        <label>
-          メールアドレス (@g.neec.ac.jp)
+    <>
+      <h1>管理者アカウント追加</h1>
+      {submitted && (
+        <DoneBanner title="追加を申請しました。承認をお待ちください" className="w560">
+          {submitted.name}（{submitted.email}
+          ）の追加を申請しました。申請者以外の管理者2名が承認すると、ログインできるようになります。承認の状況は「権限申請閲覧」で確認できます。
+        </DoneBanner>
+      )}
+      <form
+        onSubmit={handleSubmit}
+        className="card"
+        style={{ boxSizing: "border-box", width: 560, padding: 24, gap: 16 }}
+        noValidate
+      >
+        <div className="fld">
+          <div className="row sp">
+            <label htmlFor="aa-name">名前</label>
+            <span className="mut">
+              {countCodePoints(name)} / {MAX_ADMIN_NAME_CHARS} 文字
+            </span>
+          </div>
           <input
+            id="aa-name"
+            className="in"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            disabled={submitting}
+          />
+        </div>
+        <div className="fld">
+          <label htmlFor="aa-mail">メールアドレス</label>
+          <input
+            id="aa-mail"
+            className="in"
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             disabled={submitting}
-            placeholder="example@g.neec.ac.jp"
           />
-        </label>
-        <div>
-          <label>
-            申請理由
-            <textarea
-              rows={4}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              disabled={submitting}
-            />
-          </label>
-          <span className="muted">
-            {countCodePoints(reason)} / {MAX_REQUEST_REASON_CHARS} 文字
-          </span>
+        </div>
+        <div className="fld">
+          <div className="row sp">
+            <label htmlFor="aa-why">
+              申請理由<span className="rq">（必須）</span>
+            </label>
+            <span className="mut">
+              {countCodePoints(reason)} / {MAX_REQUEST_REASON_CHARS} 文字
+            </span>
+          </div>
+          <textarea
+            id="aa-why"
+            className="in ta"
+            placeholder="例：学生課の担当者として、通報の確認とイベントの管理を行うため"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            disabled={submitting}
+          />
+        </div>
+        <div className="mut">
+          申請者以外の管理者2名が承認すると、このメールアドレスでログインできるようになります。
         </div>
         {error && (
-          <p role="alert" className="alert-error">
+          <div role="alert" className="t" style={{ color: "var(--danger-ink)" }}>
             {error}
-          </p>
+          </div>
         )}
-        <div className="button-row">
-          <button type="submit" className="btn-primary" disabled={submitting}>
-            {submitting ? "申請中..." : "追加を申請する"}
-          </button>
-          <button type="button" className="btn-secondary" onClick={onCancel} disabled={submitting}>
-            戻る
-          </button>
-        </div>
+        <button
+          type="submit"
+          className="btn"
+          style={{ alignSelf: "flex-start" }}
+          disabled={submitting}
+        >
+          {submitting ? "申請中..." : "追加を申請する"}
+        </button>
       </form>
-    </section>
+    </>
   );
 }

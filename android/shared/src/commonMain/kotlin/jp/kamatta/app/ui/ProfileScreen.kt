@@ -3,6 +3,7 @@ package jp.kamatta.app.ui
 // sd19 プロフィール画面(自分のプロフィール・投稿/イベント/共有タブ・投稿の本文編集・固定/解除・削除・設定・プロフィール編集・フォロー一覧)。
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,23 +14,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,9 +33,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_chevron_right_12
+import jp.kamatta.app.generated.resources.ic_edit_18
+import jp.kamatta.app.generated.resources.ic_shape_03f28
+import jp.kamatta.app.generated.resources.ic_shape_b1c8a
+import jp.kamatta.app.generated.resources.ic_shape_d14d0
+import jp.kamatta.app.generated.resources.ic_share_20
 import jp.kamatta.app.util.codePointLength
 import kotlinx.coroutines.launch
 
@@ -70,90 +72,50 @@ fun ProfileScreen(
         if (ui.sessionExpired) onSessionExpired()
     }
 
-    // sd19-25〜35: 投稿の本文編集ダイアログ
+    // sd19-25〜35: 投稿の本文編集ダイアログ(fragment_event_host_cancel.xml と同じ中央のダイアログ)
     if (ui.editingPostId != null) {
-        AlertDialog(
-            onDismissRequest = { presenter.cancelEditPost() },
-            title = { Text("投稿を編集", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = ui.editingBody,
-                        onValueChange = { presenter.updateEditingBody(it) },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3,
-                        maxLines = 6,
-                        placeholder = { Text("本文を入力してください") },
-                    )
-                    Text(
-                        text = "${ui.editingBody.trim().codePointLength()}/300",
-                        fontSize = 11.sp,
-                        color = KamattaColors.TextSecondary,
-                    )
-                    if (ui.editValidationError != null) {
-                        Text(
-                            text = ui.editValidationError.orEmpty(),
-                            fontSize = 12.sp,
-                            color = KamattaColors.Error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { scope.launch { presenter.submitEditPost() } },
-                    enabled = !ui.isSavingEdit,
-                ) {
-                    Text("保存", fontWeight = FontWeight.Bold, color = KamattaColors.OnPrimaryContainer)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { presenter.cancelEditPost() }) {
-                    Text("キャンセル")
-                }
-            },
-        )
+        KamattaDialog(
+            title = "投稿を編集",
+            onDismiss = { presenter.cancelEditPost() },
+            confirmText = "保存",
+            onConfirm = { scope.launch { presenter.submitEditPost() } },
+            confirmColor = KamattaColors.Primary,
+            confirmTextColor = KamattaColors.TextPrimary,
+            confirmEnabled = !ui.isSavingEdit,
+            dismissText = "キャンセル",
+        ) {
+            KamattaTextField(
+                value = ui.editingBody,
+                onValueChange = { presenter.updateEditingBody(it) },
+                placeholder = "本文を入力してください",
+                singleLine = false,
+                maxLines = 6,
+                minHeight = 110.dp,
+                isError = ui.editValidationError != null,
+            )
+            FieldHelper("${ui.editingBody.trim().codePointLength()}/300")
+            ui.editValidationError?.let { FieldError(it) }
+        }
     }
 
     Scaffold(
         containerColor = KamattaColors.Background,
         topBar = {
-            Column(modifier = Modifier.background(KamattaColors.Surface)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = onBack) {
-                            Text("戻る", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
-                        }
-                        Text(
-                            text = "プロフィール",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.TextPrimary,
-                        )
-                    }
-                    // sd19-50〜51: 設定ボタン
-                    TextButton(onClick = onOpenSettings) {
-                        Text("設定", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
-                    }
-                }
-                HorizontalDivider(color = KamattaColors.Border)
-            }
+            // fragment_profile.xml: 戻る(地なし)・「プロフィール」・設定の歯車
+            BackTopBar(
+                title = "プロフィール",
+                onBack = onBack,
+                backStyle = TopBarButtonStyle.Plain,
+                actions = {
+                    // sd19-50〜51: 設定ボタン(設定への導線はここだけ)
+                    TopBarIconButton(Res.drawable.ic_shape_03f28, "設定", onOpenSettings)
+                },
+            )
         },
     ) { innerPadding ->
         when {
             ui.isLoading && ui.profile == null -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
+                LoadingBox(Modifier.padding(innerPadding))
             }
             ui.profile != null -> {
                 val profile = ui.profile!!
@@ -176,16 +138,21 @@ fun ProfileScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(KamattaColors.PrimaryContainer)
-                                        .padding(16.dp),
+                                        .background(profileGradient())
+                                        .bottomBorder(KamattaColors.CD3E4F2)
+                                        .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 17.dp),
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        // bg_oval_avatar_line_white_2: 78dp・白線 3dp
                                         UserAvatar(
                                             iconUrl = profile.iconUrl,
                                             displayName = profile.displayName,
-                                            size = 68.dp,
-                                            fontSize = 24.sp,
+                                            size = 72.dp,
                                             contentDescription = "${profile.displayName.ifEmpty { "ユーザー" }}のアイコン",
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(KamattaColors.White)
+                                                .padding(3.dp),
                                         )
                                         Spacer(modifier = Modifier.width(14.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -195,26 +162,13 @@ fun ProfileScreen(
                                             ) {
                                                 Text(
                                                     text = profile.displayName,
-                                                    fontSize = 19.sp,
+                                                    fontSize = KamattaTextSize.T19,
                                                     fontWeight = FontWeight.Bold,
                                                     color = KamattaColors.TextPrimary,
                                                 )
                                                 if (profile.isStaff) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = KamattaColors.Surface,
-                                                    ) {
-                                                        Text(
-                                                            text = "教職員",
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = KamattaColors.OnPrimaryContainer,
-                                                            modifier = Modifier.padding(
-                                                                horizontal = 6.dp,
-                                                                vertical = 2.dp,
-                                                            ),
-                                                        )
-                                                    }
+                                                    // bg_r10_saturday_blue(fragment_profile_other_staff.xml と同じ)
+                                                    StatusBadge("教職員", KamattaColors.SaturdayBlue, KamattaColors.White)
                                                 }
                                             }
                                             if (!profile.isStaff) {
@@ -222,7 +176,7 @@ fun ProfileScreen(
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                     Text(
                                                         text = aff,
-                                                        fontSize = 12.sp,
+                                                        fontSize = KamattaTextSize.T12,
                                                         color = KamattaColors.TextSecondary,
                                                     )
                                                 }
@@ -230,10 +184,10 @@ fun ProfileScreen(
                                         }
                                     }
                                     if (!profile.bio.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Spacer(modifier = Modifier.height(12.dp))
                                         Text(
                                             text = profile.bio.orEmpty(),
-                                            fontSize = 14.sp,
+                                            fontSize = KamattaTextSize.T14,
                                             color = KamattaColors.TextPrimary,
                                         )
                                     }
@@ -241,6 +195,7 @@ fun ProfileScreen(
 
                                 // 投稿・フォロー・フォロワー件数(sd19-44〜45)
                                 Column(modifier = Modifier.padding(16.dp)) {
+                                    // bg_r14_clear_line_border: 白・border の線・角丸 14・高さ 60 の 3 列
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = KamattaColors.Surface,
@@ -255,7 +210,7 @@ fun ProfileScreen(
                                             )
                                             ProfileStatCell(
                                                 count = profile.followingCount.toString(),
-                                                label = "フォロー ›",
+                                                label = "フォロー",
                                                 modifier = Modifier.weight(1f),
                                                 onClick = {
                                                     onOpenFollowList(
@@ -266,7 +221,7 @@ fun ProfileScreen(
                                             )
                                             ProfileStatCell(
                                                 count = profile.followerCount.toString(),
-                                                label = "フォロワー ›",
+                                                label = "フォロワー",
                                                 modifier = Modifier.weight(1f),
                                                 onClick = {
                                                     onOpenFollowList(
@@ -283,109 +238,44 @@ fun ProfileScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        // sd19-46〜47: プロフィールを編集
-                                        Button(
+                                        // sd19-46〜47: プロフィールを編集(btn6: primary・角丸 12・高さ 44・14sp)
+                                        ProfilePrimaryButton(
+                                            text = "プロフィールを編集",
                                             onClick = onOpenProfileEdit,
                                             modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = KamattaColors.Primary,
-                                                contentColor = KamattaColors.TextPrimary,
-                                            ),
-                                        ) {
-                                            Text("プロフィールを編集", fontWeight = FontWeight.Bold)
-                                        }
-                                        // sd19-48〜49: プロフィールを共有
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = KamattaColors.PrimaryContainer,
-                                            modifier = Modifier.clickable {
-                                                presenter.showShareProfileNotice()
-                                            },
-                                        ) {
-                                            Text(
-                                                text = "共有",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = KamattaColors.OnPrimaryContainer,
-                                                modifier = Modifier.padding(
-                                                    horizontal = 14.dp,
-                                                    vertical = 12.dp,
-                                                ),
-                                            )
-                                        }
+                                        )
+                                        // sd19-48〜49: プロフィールを共有(btn7: 44dp・ic_share_20)
+                                        TopBarIconButton(
+                                            icon = Res.drawable.ic_share_20,
+                                            contentDescription = "プロフィールを共有",
+                                            onClick = { presenter.showShareProfileNotice() },
+                                            iconSize = 20.dp,
+                                        )
                                     }
                                 }
-                                HorizontalDivider(color = KamattaColors.Border)
                             }
                         }
                     }
 
-                    // 投稿 / イベント / 共有 タブ
+                    // 投稿 / イベント / 共有 タブ(fragment_profile.xml btn8〜10)
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(KamattaColors.SurfaceVariant)
-                                .padding(3.dp),
-                        ) {
-                            ProfileTab.entries.forEach { tab ->
-                                val selected = ui.selectedTab == tab
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (selected) KamattaColors.Surface else KamattaColors.SurfaceVariant,
-                                        )
-                                        .clickable { scope.launch { presenter.selectTab(tab) } }
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = tab.label,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) KamattaColors.TextPrimary else KamattaColors.TextSecondary,
-                                    )
-                                }
-                            }
-                        }
+                        SegmentedTabs(
+                            labels = ProfileTab.entries.map { it.label },
+                            selectedIndex = ProfileTab.entries.indexOf(ui.selectedTab),
+                            onSelect = { index -> scope.launch { presenter.selectTab(ProfileTab.entries[index]) } },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
                     }
 
                     if (ui.errorMessage != null) {
                         item {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                color = KamattaColors.ErrorContainer,
-                            ) {
-                                Text(
-                                    text = ui.errorMessage.orEmpty(),
-                                    fontSize = 12.sp,
-                                    color = KamattaColors.ErrorDark,
-                                    modifier = Modifier.padding(10.dp),
-                                )
-                            }
+                            ErrorBanner(ui.errorMessage.orEmpty(), Modifier.padding(horizontal = 16.dp))
                         }
                     }
 
                     if (ui.infoMessage != null) {
                         item {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                color = KamattaColors.PrimaryContainer,
-                            ) {
-                                Text(
-                                    text = ui.infoMessage.orEmpty(),
-                                    fontSize = 12.sp,
-                                    color = KamattaColors.OnPrimaryContainer,
-                                    modifier = Modifier.padding(10.dp),
-                                )
-                            }
+                            InfoBanner(ui.infoMessage.orEmpty(), Modifier.padding(horizontal = 16.dp))
                         }
                     }
 
@@ -397,21 +287,12 @@ fun ProfileScreen(
                                     modifier = Modifier.fillMaxWidth().padding(24.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    CircularProgressIndicator()
+                                    CircularProgressIndicator(color = KamattaColors.Primary)
                                 }
                             }
                         } else if (ui.events.isEmpty()) {
                             item {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "参加・主催するイベントはまだありません。",
-                                        fontSize = 13.sp,
-                                        color = KamattaColors.TextSecondary,
-                                    )
-                                }
+                                EmptyStateBox("参加・主催するイベントはまだありません。", Modifier.padding(horizontal = 16.dp))
                             }
                         } else {
                             items(ui.events, key = { "event-${it.eventId}" }) { ev ->
@@ -436,32 +317,33 @@ fun ProfileScreen(
                         }
                     } else if (displayedPosts.isEmpty()) {
                         item {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = if (ui.selectedTab == ProfileTab.SHARES) {
-                                        "共有した投稿はまだありません。"
-                                    } else {
-                                        "投稿はまだありません。"
-                                    },
-                                    fontSize = 13.sp,
-                                    color = KamattaColors.TextSecondary,
-                                )
-                            }
+                            EmptyStateBox(
+                                text = if (ui.selectedTab == ProfileTab.SHARES) {
+                                    "共有した投稿はまだありません。"
+                                } else {
+                                    "投稿はまだありません。"
+                                },
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
                         }
                     } else {
                         items(displayedPosts, key = { "${ui.selectedTab.name}-${it.postId}" }) { post ->
                             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 if (ui.selectedTab == ProfileTab.POSTS && post.isPinned) {
-                                    Text(
-                                        text = "固定した投稿",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KamattaColors.OnPrimaryContainer,
+                                    // fragment_profile.xml: ピン 12dp +「固定した投稿」11sp 太字
+                                    Row(
                                         modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
-                                    )
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        KamattaIcon(Res.drawable.ic_shape_d14d0, null, 12.dp, KamattaColors.OnPrimaryContainer)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "固定した投稿",
+                                            fontSize = KamattaTextSize.T11,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KamattaColors.OnPrimaryContainer,
+                                        )
+                                    }
                                 }
                                 PostCard(
                                     post = post,
@@ -480,29 +362,22 @@ fun ProfileScreen(
                                     onDeleteConfirmed = {
                                         scope.launch { presenter.deletePost(post.postId) }
                                     },
-                                    extraActions = if (ui.selectedTab == ProfileTab.POSTS) {
-                                        {
-                                            TextButton(onClick = { presenter.startEditPost(post) }) {
-                                                Text(
-                                                    text = "編集",
-                                                    fontSize = 12.sp,
-                                                    color = KamattaColors.OnPrimaryContainer,
-                                                )
-                                            }
-                                            TextButton(
-                                                onClick = {
-                                                    scope.launch { presenter.togglePinPost(post.postId) }
-                                                },
-                                            ) {
-                                                Text(
-                                                    text = if (post.isPinned) "固定解除" else "固定",
-                                                    fontSize = 12.sp,
-                                                    color = KamattaColors.OnPrimaryContainer,
-                                                )
-                                            }
-                                        }
+                                    // sd19-25・36: 自分の投稿の ⋯ から「固定する」「編集」(fragment_profile_menu.xml)
+                                    menuItems = if (ui.selectedTab == ProfileTab.POSTS) {
+                                        listOf(
+                                            PostMenuItem(
+                                                label = if (post.isPinned) "固定を外す" else "固定する",
+                                                icon = Res.drawable.ic_shape_b1c8a,
+                                                onClick = { scope.launch { presenter.togglePinPost(post.postId) } },
+                                            ),
+                                            PostMenuItem(
+                                                label = "編集",
+                                                icon = Res.drawable.ic_edit_18,
+                                                onClick = { presenter.startEditPost(post) },
+                                            ),
+                                        )
                                     } else {
-                                        null
+                                        emptyList()
                                     },
                                 )
                             }
@@ -511,26 +386,54 @@ fun ProfileScreen(
                 }
             }
             else -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = ui.errorMessage ?: "プロフィールを読み込めませんでした",
-                            color = KamattaColors.ErrorDark,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = { scope.launch { presenter.load() } }) {
-                            Text("再読込", color = KamattaColors.OnPrimaryContainer)
-                        }
-                    }
-                }
+                ErrorBanner(
+                    message = ui.errorMessage ?: "プロフィールを読み込めませんでした",
+                    onRetry = { scope.launch { presenter.load() } },
+                    modifier = Modifier.padding(innerPadding).padding(16.dp),
+                )
             }
         }
     }
 }
 
+/** プロフィール上部の地(bg_grad_edge_b: c_bfddf5 → c_eaf4fc の斜めのグラデーション)。 */
+internal fun profileGradient(): Brush =
+    Brush.linearGradient(listOf(KamattaColors.CBFDDF5, KamattaColors.CEAF4FC))
+
+/** プロフィールの主ボタン(fragment_profile.xml btn6: primary・角丸 12・高さ 44・14sp 太字)。 */
+@Composable
+internal fun ProfilePrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: KamattaButtonStyle = KamattaButtonStyle.Primary,
+) {
+    val (bg, fg) = when (style) {
+        KamattaButtonStyle.Secondary -> KamattaColors.PrimaryContainer to KamattaColors.OnPrimaryContainer
+        KamattaButtonStyle.Outlined -> KamattaColors.White to KamattaColors.TextPrimary
+        else -> KamattaColors.Primary to KamattaColors.C000000
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .then(
+                if (style == KamattaButtonStyle.Outlined) {
+                    Modifier.border(1.dp, KamattaColors.BorderStrong, RoundedCornerShape(12.dp))
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, fontSize = KamattaTextSize.T14, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+    }
+}
+
+/** 件数の 1 マス(fragment_profile.xml btn3〜5: 高さ 60・数 18sp 太字・ラベル 12sp + 押せるものは ›(ic_chevron_right_12))。 */
 @Composable
 internal fun ProfileStatCell(
     count: String,
@@ -540,20 +443,28 @@ internal fun ProfileStatCell(
 ) {
     Column(
         modifier = modifier
+            .heightIn(min = 60.dp)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Text(
             text = count,
-            fontSize = 18.sp,
+            fontSize = KamattaTextSize.T18,
             fontWeight = FontWeight.Bold,
             color = KamattaColors.TextPrimary,
         )
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = KamattaColors.TextSecondary,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = label,
+                fontSize = KamattaTextSize.T12,
+                color = KamattaColors.TextSecondary,
+            )
+            if (onClick != null) {
+                Spacer(Modifier.width(2.dp))
+                KamattaIcon(Res.drawable.ic_chevron_right_12, null, 12.dp, KamattaColors.TextSecondary)
+            }
+        }
     }
 }

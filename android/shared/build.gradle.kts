@@ -16,6 +16,8 @@ kotlin {
         }
         minSdk = 24
 
+        androidResources.enable = true
+
         withHostTestBuilder {}
     }
 
@@ -35,6 +37,7 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
             implementation(libs.compose.ui)
+            implementation(libs.compose.components.resources)
 
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.content.negotiation)
@@ -64,4 +67,10 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
     }
+}
+
+compose.resources {
+    publicResClass = false
+    packageOfResClass = "jp.kamatta.app.generated.resources"
+    generateResClass = auto
 }

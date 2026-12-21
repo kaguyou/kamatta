@@ -30,17 +30,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -58,6 +50,19 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_back
+import jp.kamatta.app.generated.resources.ic_back_20
+import jp.kamatta.app.generated.resources.ic_chevron_down_18
+import jp.kamatta.app.generated.resources.ic_chevron_right_20
+import jp.kamatta.app.generated.resources.ic_close_20
+import jp.kamatta.app.generated.resources.ic_delete
+import jp.kamatta.app.generated.resources.ic_delete_16
+import jp.kamatta.app.generated.resources.ic_edit
+import org.jetbrains.compose.resources.DrawableResource
 import jp.kamatta.app.data.CalendarEventItemDto
 import jp.kamatta.app.data.ScheduleCategoryOption
 import jp.kamatta.app.data.UserScheduleItemDto
@@ -121,217 +126,185 @@ fun CalendarScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(KamattaColors.Background)) {
-        // sd11 上部バー(fragment_calendar.xml: 戻る + 個人/全体カレンダー切替 + 予定を追加)
-        Surface(color = KamattaColors.Surface) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = onBack) {
-                        Text("戻る", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
+        // sd11 上部バー(fragment_calendar.xml: 戻る + 中央に個人/全体カレンダー切替 + 通知ベル)
+        KamattaTopBarContainer {
+            TopBarIconButton(Res.drawable.ic_back, "戻る", onBack)
+            // sd11-13: 個人カレンダー / 全体カレンダー切替プルダウン
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { modeMenuExpanded = true }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = state.mode.label,
+                            fontSize = KamattaTextSize.T18,
+                            fontWeight = FontWeight.Bold,
+                            color = KamattaColors.TextPrimary,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        KamattaIcon(Res.drawable.ic_chevron_down_18, null, 18.dp, KamattaColors.TextPrimary)
                     }
-                    // sd11-13: 個人カレンダー / 全体カレンダー切替プルダウン
-                    Box {
-                        OutlinedButton(
-                            onClick = { modeMenuExpanded = true },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, KamattaColors.Border),
-                        ) {
-                            Text(
-                                text = "${state.mode.label} ▼",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = KamattaColors.TextPrimary,
+                    KamattaDropdownMenu(
+                        expanded = modeMenuExpanded,
+                        onDismiss = { modeMenuExpanded = false },
+                    ) {
+                        CalendarMode.entries.forEach { mode ->
+                            KamattaMenuItem(
+                                label = mode.label,
+                                onClick = {
+                                    modeMenuExpanded = false
+                                    scope.launch { presenter.selectMode(mode) }
+                                },
                             )
                         }
-                        DropdownMenu(
-                            expanded = modeMenuExpanded,
-                            onDismissRequest = { modeMenuExpanded = false },
-                        ) {
-                            CalendarMode.entries.forEach { mode ->
-                                DropdownMenuItem(
-                                    text = { Text(mode.label) },
-                                    onClick = {
-                                        modeMenuExpanded = false
-                                        scope.launch { presenter.selectMode(mode) }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    Button(
-                        onClick = { onAddSchedule(state.selectedDate.toIsoDate()) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KamattaColors.Primary,
-                            contentColor = KamattaColors.TextPrimary,
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text("予定を追加", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                HorizontalDivider(color = KamattaColors.Border)
             }
+            Box(modifier = Modifier.size(44.dp)) { NotificationBellButton() }
         }
 
         // 月表示は画面全体を縦に動かす。週表示は時刻の列だけを動かし、詳細を下から出す(レイアウト fragment_calendar_week*.xml)
-        val contentScroll = rememberScrollState()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .then(if (isWeek) Modifier else Modifier.verticalScroll(contentScroll))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // sd11-19〜21: 月 / 週 切り替えセグメント
-            ViewTypeSegment(
-                selected = state.viewType,
-                onSelect = { vt -> scope.launch { presenter.selectViewType(vt) } },
-            )
-
-            // sd11-33〜35: カテゴリ絞り込みチップ(個人カレンダーのみ)
-            if (state.mode == CalendarMode.PERSONAL) {
-                CategoryFilterRow(
-                    selectedCategory = state.selectedCategory,
-                    onSelectCategory = { presenter.selectCategory(it) },
-                )
-            }
-
-            // カレンダー本体カード(月または週)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = KamattaColors.Surface,
-                border = BorderStroke(1.dp, KamattaColors.Border),
-                modifier = if (isWeek) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = if (isWeek) Modifier.fillMaxSize().padding(12.dp) else Modifier.padding(12.dp)) {
-                    CalendarPeriodHeader(
-                        state = state,
-                        onToday = { scope.launch { presenter.moveToday() } },
-                        onPrevious = { scope.launch { presenter.movePrevious() } },
-                        onNext = { scope.launch { presenter.moveNext() } },
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    if (state.viewType == CalendarViewType.MONTH) {
-                        MonthCalendarGrid(
-                            year = state.displayYear,
-                            month = state.displayMonth,
-                            today = today,
-                            selectedDate = state.selectedDate,
-                            categoryCodesForDate = { state.categoryCodesForDate(it) },
-                            onSelectDate = { d -> scope.launch { presenter.selectDate(d) } },
-                        )
-                    } else {
-                        // sd11-20: 縦長の週表示(8:00〜22:00 の時刻の列)
-                        WeekTimelineView(
-                            layout = state.weekTimelineLayout(),
-                            today = today,
-                            selectedDate = state.selectedDate,
-                            expandedScheduleId = state.expandedScheduleId,
-                            scrollState = timelineScroll,
-                            onSelectDate = { d -> scope.launch { presenter.selectDate(d) } },
-                            onTapSchedule = { id -> presenter.toggleScheduleDetail(id) },
-                            onTapEvent = { ev -> presenter.onEventTapped(ev, onOpenEventDetail) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // 読み込み・エラー・イベントタップ案内
-            if (state.isLoading) {
-                Box(modifier = Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                }
-            }
-            state.errorMessage?.let { msg ->
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = KamattaColors.ErrorContainer,
-                    modifier = Modifier.fillMaxWidth(),
+        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                val contentScroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .then(if (isWeek) Modifier else Modifier.verticalScroll(contentScroll))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(msg, color = KamattaColors.ErrorDark, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { scope.launch { presenter.load() } }) {
-                            Text("再読み込み", color = KamattaColors.ErrorDark, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
+                    // sd11-19〜21: 月 / 週 切り替えセグメント
+                    ViewTypeSegment(
+                        selected = state.viewType,
+                        onSelect = { vt -> scope.launch { presenter.selectViewType(vt) } },
+                    )
 
-            // sd11-32: 選択日の見出し + 予定一覧(月表示。週表示は時刻の列に日ごとに並ぶ)
-            if (!isWeek) {
-                DayScheduleSectionHeader(
-                    date = state.selectedDate,
-                    today = today,
-                    count = dayEntries.size,
-                    selectedCategory = if (state.mode == CalendarMode.PERSONAL) state.selectedCategory else null,
-                )
-
-                if (dayEntries.isEmpty() && !state.isLoading) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = KamattaColors.Surface,
-                        border = BorderStroke(1.dp, KamattaColors.Border),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "この日の予定はありません",
-                            color = KamattaColors.TextSecondary,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(16.dp),
+                    // sd11-33〜35: カテゴリ絞り込みチップ(個人カレンダーのみ)
+                    if (state.mode == CalendarMode.PERSONAL) {
+                        CategoryFilterRow(
+                            selectedCategory = state.selectedCategory,
+                            onSelectCategory = { presenter.selectCategory(it) },
                         )
                     }
-                } else {
-                    dayEntries.forEach { entry ->
-                        when (entry) {
-                            is CalendarDayEntry.Schedule -> {
-                                ScheduleItemCard(
-                                    item = entry.item,
-                                    isExpanded = state.expandedScheduleId == entry.item.scheduleId,
-                                    isDeleting = state.isDeleting,
-                                    onTap = { presenter.toggleScheduleDetail(entry.item.scheduleId) },
-                                    onEdit = { onEditSchedule(entry.item.scheduleId) },
-                                    onRequestDelete = { deleteTarget = entry.item },
+
+                    // カレンダー本体カード(月または週)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = KamattaColors.White,
+                        border = BorderStroke(1.dp, KamattaColors.Border),
+                        modifier = if (isWeek) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = if (isWeek) Modifier.fillMaxSize().padding(12.dp) else Modifier.padding(12.dp)) {
+                            CalendarPeriodHeader(
+                                state = state,
+                                onToday = { scope.launch { presenter.moveToday() } },
+                                onPrevious = { scope.launch { presenter.movePrevious() } },
+                                onNext = { scope.launch { presenter.moveNext() } },
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            if (state.viewType == CalendarViewType.MONTH) {
+                                MonthCalendarGrid(
+                                    year = state.displayYear,
+                                    month = state.displayMonth,
+                                    today = today,
+                                    selectedDate = state.selectedDate,
+                                    categoryCodesForDate = { state.categoryCodesForDate(it) },
+                                    onSelectDate = { d -> scope.launch { presenter.selectDate(d) } },
                                 )
-                            }
-                            is CalendarDayEntry.Event -> {
-                                EventItemCard(
-                                    item = entry.item,
-                                    onTap = { presenter.onEventTapped(entry.item, onOpenEventDetail) },
+                            } else {
+                                // sd11-20: 縦長の週表示(8:00〜22:00 の時刻の列)
+                                WeekTimelineView(
+                                    layout = state.weekTimelineLayout(),
+                                    today = today,
+                                    selectedDate = state.selectedDate,
+                                    expandedScheduleId = state.expandedScheduleId,
+                                    scrollState = timelineScroll,
+                                    onSelectDate = { d -> scope.launch { presenter.selectDate(d) } },
+                                    onTapSchedule = { id -> presenter.toggleScheduleDetail(id) },
+                                    onTapEvent = { ev -> presenter.onEventTapped(ev, onOpenEventDetail) },
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }
                     }
+
+                    // 読み込み・エラー・イベントタップ案内
+                    if (state.isLoading) {
+                        LoadingBox(modifier = Modifier.height(48.dp))
+                    }
+                    state.errorMessage?.let { msg ->
+                        ErrorBanner(msg, onRetry = { scope.launch { presenter.load() } })
+                    }
+
+                    // sd11-32: 選択日の見出し + 予定一覧(月表示。週表示は時刻の列に日ごとに並ぶ)
+                    if (!isWeek) {
+                        DayScheduleSectionHeader(
+                            date = state.selectedDate,
+                            today = today,
+                            count = dayEntries.size,
+                            selectedCategory = if (state.mode == CalendarMode.PERSONAL) state.selectedCategory else null,
+                        )
+
+                        if (dayEntries.isEmpty() && !state.isLoading) {
+                            EmptyStateBox("この日の予定はありません")
+                        } else {
+                            dayEntries.forEach { entry ->
+                                when (entry) {
+                                    is CalendarDayEntry.Schedule -> {
+                                        ScheduleItemCard(
+                                            item = entry.item,
+                                            isExpanded = state.expandedScheduleId == entry.item.scheduleId,
+                                            isDeleting = state.isDeleting,
+                                            onTap = { presenter.toggleScheduleDetail(entry.item.scheduleId) },
+                                            onEdit = { onEditSchedule(entry.item.scheduleId) },
+                                            onRequestDelete = { deleteTarget = entry.item },
+                                        )
+                                    }
+                                    is CalendarDayEntry.Event -> {
+                                        EventItemCard(
+                                            item = entry.item,
+                                            onTap = { presenter.onEventTapped(entry.item, onOpenEventDetail) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(FabBottomPadding))
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                // sd11-38: 週表示では、選んだ自分の予定の詳細を下から出す(fragment_calendar_week_detail.xml)
+                val sheetEntry = if (isWeek) state.expandedSchedule() else null
+                AnimatedVisibility(
+                    visible = sheetEntry != null,
+                    enter = slideInVertically(initialOffsetY = { it }),
+                    exit = slideOutVertically(targetOffsetY = { it }),
+                ) {
+                    sheetEntry?.let { entry ->
+                        WeekScheduleDetailSheet(
+                            item = entry.item,
+                            isDeleting = state.isDeleting,
+                            onClose = { presenter.toggleScheduleDetail(entry.item.scheduleId) },
+                            onEdit = { onEditSchedule(entry.item.scheduleId) },
+                            onRequestDelete = { deleteTarget = entry.item },
+                        )
+                    }
+                }
             }
-        }
-
-        // sd11-38: 週表示では、選んだ自分の予定の詳細を下から出す(fragment_calendar_week_detail.xml)
-        val sheetEntry = if (isWeek) state.expandedSchedule() else null
-        AnimatedVisibility(
-            visible = sheetEntry != null,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it }),
-        ) {
-            sheetEntry?.let { entry ->
-                WeekScheduleDetailSheet(
-                    item = entry.item,
-                    isDeleting = state.isDeleting,
-                    onClose = { presenter.toggleScheduleDetail(entry.item.scheduleId) },
-                    onEdit = { onEditSchedule(entry.item.scheduleId) },
-                    onRequestDelete = { deleteTarget = entry.item },
+            // 予定を追加する丸いボタン(fragment_calendar.xml btn46)。週表示の詳細を出している間は隠す
+            if (!(isWeek && state.expandedSchedule() != null)) {
+                KamattaFab(
+                    onClick = { onAddSchedule(state.selectedDate.toIsoDate()) },
+                    contentDescription = "予定を追加",
+                    modifier = Modifier.align(Alignment.BottomEnd),
                 )
             }
         }
@@ -339,69 +312,38 @@ fun CalendarScreen(
 
     // 削除確認ダイアログ(sd11-42〜49)
     deleteTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { if (!state.isDeleting) deleteTarget = null },
-            title = { Text("予定を削除") },
-            text = { Text("「${target.title}」を削除しますか？") },
-            confirmButton = {
-                TextButton(
-                    enabled = !state.isDeleting,
-                    onClick = {
-                        scope.launch {
-                            val ok = presenter.deleteSchedule(target.scheduleId)
-                            if (ok) deleteTarget = null
-                        }
-                    },
-                ) {
-                    Text("削除", color = KamattaColors.Error, fontWeight = FontWeight.Bold)
+        KamattaDialog(
+            title = "予定を削除しますか？",
+            message = "「${target.title}」を削除します。元に戻せません。",
+            icon = Res.drawable.ic_delete,
+            confirmText = "削除する",
+            confirmEnabled = !state.isDeleting,
+            onConfirm = {
+                scope.launch {
+                    val ok = presenter.deleteSchedule(target.scheduleId)
+                    if (ok) deleteTarget = null
                 }
             },
-            dismissButton = {
-                TextButton(
-                    enabled = !state.isDeleting,
-                    onClick = { deleteTarget = null },
-                ) {
-                    Text("キャンセル")
-                }
-            },
+            onDismiss = { if (!state.isDeleting) deleteTarget = null },
         )
     }
 }
 
+/** 月 / 週 の切り替え(fragment_calendar.xml btn4・btn5)。 */
 @Composable
 private fun ViewTypeSegment(
     selected: CalendarViewType,
     onSelect: (CalendarViewType) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(KamattaColors.SegmentBackground)
-            .padding(3.dp),
-    ) {
-        CalendarViewType.entries.forEach { vt ->
-            val isSelected = selected == vt
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (isSelected) KamattaColors.Surface else Color.Transparent)
-                    .clickable { onSelect(vt) }
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = vt.label,
-                    fontSize = 14.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isSelected) KamattaColors.TextPrimary else KamattaColors.TextSecondary,
-                )
-            }
-        }
-    }
+    val types = CalendarViewType.entries
+    InsetSegmentedTabs(
+        labels = types.map { it.label },
+        selectedIndex = types.indexOf(selected),
+        onSelect = { index -> onSelect(types[index]) },
+    )
 }
 
+/** カテゴリの絞り込み(fragment_calendar.xml btn6〜12: 高さ 36・角丸 18・13sp。「すべて」の選択中は text_primary の地)。 */
 @Composable
 private fun CategoryFilterRow(
     selectedCategory: Int?,
@@ -413,53 +355,60 @@ private fun CategoryFilterRow(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val allSelected = selectedCategory == null
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = if (allSelected) KamattaColors.TextPrimary else KamattaColors.Surface,
-            border = BorderStroke(
-                1.dp,
-                if (allSelected) KamattaColors.TextPrimary else KamattaColors.BorderStrong,
-            ),
-            modifier = Modifier.clickable { onSelectCategory(null) },
-        ) {
-            Text(
-                text = "すべて",
-                fontSize = 13.sp,
-                fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Normal,
-                color = if (allSelected) Color.White else KamattaColors.TextPrimary,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+        CategoryChip(
+            label = "すべて",
+            selected = selectedCategory == null,
+            selectedColor = KamattaColors.TextPrimary,
+            dotColor = null,
+            onClick = { onSelectCategory(null) },
+        )
+        ScheduleCategoryOption.entries.forEach { opt ->
+            val color = scheduleCategoryColor(opt.code)
+            CategoryChip(
+                label = opt.label,
+                selected = selectedCategory == opt.code,
+                selectedColor = color,
+                dotColor = color,
+                onClick = { onSelectCategory(opt.code) },
             )
         }
-        ScheduleCategoryOption.entries.forEach { opt ->
-            val isSelected = selectedCategory == opt.code
-            val dotColor = scheduleCategoryColor(opt.code)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = if (isSelected) dotColor else KamattaColors.Surface,
-                border = BorderStroke(1.dp, if (isSelected) dotColor else KamattaColors.BorderStrong),
-                modifier = Modifier.clickable { onSelectCategory(opt.code) },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) Color.White else dotColor),
-                    )
-                    Text(
-                        text = opt.label,
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSelected) Color.White else KamattaColors.TextPrimary,
-                    )
-                }
-            }
+    }
+}
+
+@Composable
+private fun CategoryChip(
+    label: String,
+    selected: Boolean,
+    selectedColor: Color,
+    dotColor: Color?,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .background(if (selected) selectedColor else KamattaColors.White)
+            .border(1.dp, if (selected) selectedColor else KamattaColors.CD5D9E3, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) KamattaColors.White else dotColor),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
         }
+        Text(
+            text = label,
+            fontSize = KamattaTextSize.T13,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) KamattaColors.White else KamattaColors.TextPrimary,
+        )
     }
 }
 
@@ -484,25 +433,42 @@ private fun CalendarPeriodHeader(
     ) {
         Text(
             text = title,
-            fontSize = 16.sp,
+            fontSize = if (state.viewType == CalendarViewType.MONTH) KamattaTextSize.T17 else KamattaTextSize.T16,
             fontWeight = FontWeight.Bold,
             color = KamattaColors.TextPrimary,
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedButton(
-                onClick = onToday,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, KamattaColors.Border),
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(KamattaColors.White)
+                    .border(1.dp, KamattaColors.Border, RoundedCornerShape(16.dp))
+                    .clickable(onClick = onToday)
+                    .padding(horizontal = 13.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Text("今日", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
+                Text("今日", fontSize = KamattaTextSize.T12, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
             }
-            TextButton(onClick = onPrevious) {
-                Text("<", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
-            }
-            TextButton(onClick = onNext) {
-                Text(">", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
-            }
+            val unit = if (state.viewType == CalendarViewType.MONTH) "月" else "週"
+            PeriodArrowButton(Res.drawable.ic_back_20, "前の$unit", onPrevious)
+            PeriodArrowButton(Res.drawable.ic_chevron_right_20, "次の$unit", onNext)
         }
+    }
+}
+
+/** 前・次の期間へ動かす 40×40 の矢印(ic_back_20 / ic_chevron_right_20)。 */
+@Composable
+private fun PeriodArrowButton(icon: DrawableResource, contentDescription: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        KamattaIcon(icon, null, 20.dp, KamattaColors.TextPrimary)
     }
 }
 
@@ -620,7 +586,7 @@ private fun WeekTimelineView(
                             fontSize = 14.sp,
                             fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
                             color = when {
-                                isSelected -> Color.White
+                                isSelected -> KamattaColors.White
                                 isToday -> KamattaColors.OnPrimaryContainer
                                 dow == 0 -> KamattaColors.Error
                                 dow == 6 -> KamattaColors.SaturdayBlue
@@ -809,71 +775,103 @@ private fun WeekScheduleDetailSheet(
     val catColor = scheduleCategoryColor(item.category)
     Surface(
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        color = KamattaColors.Surface,
-        border = BorderStroke(1.dp, KamattaColors.Border),
+        color = KamattaColors.White,
         shadowElevation = 8.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp)) {
+            SheetHandle(modifier = Modifier.align(Alignment.CenterHorizontally))
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.Top,
             ) {
                 Box(
                     modifier = Modifier
                         .width(4.dp)
-                        .height(36.dp)
+                        .height(49.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(catColor),
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
                     Text(
                         text = item.title,
-                        fontSize = 16.sp,
+                        fontSize = KamattaTextSize.T18,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 4.dp),
                     )
-                    Text(
-                        text = item.categoryLabel,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = catColor,
-                    )
+                    StatusBadge(item.categoryLabel, catColor.copy(alpha = 0.14f), catColor)
                 }
-                TextButton(onClick = onClose) {
-                    Text("閉じる", fontSize = 13.sp, color = KamattaColors.TextSecondary)
+                Box(
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(KamattaColors.Divider)
+                        .clickable(onClick = onClose)
+                        .semantics { contentDescription = "閉じる" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KamattaIcon(Res.drawable.ic_close_20, null, 20.dp, KamattaColors.TextPrimary)
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            DetailRow("日時", formatJstScheduleRange(item.startsAt, item.endsAt, item.allDay))
-            item.place?.takeIf { it.isNotBlank() }?.let { DetailRow("場所", it) }
-            item.memo?.takeIf { it.isNotBlank() }?.let { DetailRow("メモ", it) }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(KamattaColors.Background)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                OutlinedButton(
-                    onClick = onEdit,
-                    enabled = !isDeleting,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("編集", fontSize = 13.sp, color = KamattaColors.TextPrimary)
-                }
-                OutlinedButton(
-                    onClick = onRequestDelete,
-                    enabled = !isDeleting,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, KamattaColors.Error),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("削除", fontSize = 13.sp, color = KamattaColors.Error)
-                }
+                DetailRow("日時", formatJstScheduleRange(item.startsAt, item.endsAt, item.allDay))
+                item.place?.takeIf { it.isNotBlank() }?.let { DetailRow("場所", it) }
+                item.memo?.takeIf { it.isNotBlank() }?.let { DetailRow("メモ", it) }
             }
+            ScheduleActionButtons(
+                isDeleting = isDeleting,
+                onEdit = onEdit,
+                onRequestDelete = onRequestDelete,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
+    }
+}
+
+/** 予定の「編集」(primary・ic_edit)と「削除」(白地・border の線・ic_delete_16・error_dark)を横に並べる。 */
+@Composable
+private fun ScheduleActionButtons(
+    isDeleting: Boolean,
+    onEdit: () -> Unit,
+    onRequestDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KamattaButton(
+            text = "編集",
+            onClick = onEdit,
+            enabled = !isDeleting,
+            icon = Res.drawable.ic_edit,
+            size = KamattaButtonSize.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        val shape = RoundedCornerShape(10.dp)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 40.dp)
+                .clip(shape)
+                .background(KamattaColors.White)
+                .border(1.dp, KamattaColors.Border, shape)
+                .clickable(enabled = !isDeleting, onClick = onRequestDelete),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val color = if (isDeleting) KamattaColors.TextHint else KamattaColors.ErrorDark
+            KamattaIcon(Res.drawable.ic_delete_16, null, 16.dp, color)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("削除", fontSize = KamattaTextSize.T14, fontWeight = FontWeight.Bold, color = color)
         }
     }
 }
@@ -899,7 +897,7 @@ private fun CalendarDayCell(
         else -> Color.Transparent
     }
     val textColor = when {
-        isSelected -> Color.White
+        isSelected -> KamattaColors.White
         isToday -> KamattaColors.OnPrimaryContainer
         else -> defaultTextColor
     }
@@ -1022,18 +1020,7 @@ private fun ScheduleItemCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = catColor.copy(alpha = 0.14f),
-                        ) {
-                            Text(
-                                text = item.categoryLabel,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = catColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
+                        StatusBadge(item.categoryLabel, catColor.copy(alpha = 0.14f), catColor)
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -1067,29 +1054,12 @@ private fun ScheduleItemCard(
                 item.memo?.takeIf { it.isNotBlank() }?.let {
                     DetailRow("メモ", it)
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedButton(
-                        onClick = onEdit,
-                        enabled = !isDeleting,
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text("編集", fontSize = 13.sp, color = KamattaColors.TextPrimary)
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = onRequestDelete,
-                        enabled = !isDeleting,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, KamattaColors.Error),
-                    ) {
-                        Text("削除", fontSize = 13.sp, color = KamattaColors.Error)
-                    }
-                }
+                ScheduleActionButtons(
+                    isDeleting = isDeleting,
+                    onEdit = onEdit,
+                    onRequestDelete = onRequestDelete,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
             }
         }
     }
@@ -1138,31 +1108,9 @@ private fun EventItemCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = KamattaColors.CategoryEvent.copy(alpha = 0.16f),
-                    ) {
-                        Text(
-                            text = "イベント",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.OnPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+                    StatusBadge("イベント", KamattaColors.PrimaryContainer, KamattaColors.OnPrimaryContainer)
                     if (isCanceled) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = KamattaColors.ErrorContainer,
-                        ) {
-                            Text(
-                                text = "中止",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = KamattaColors.ErrorDark,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
+                        StatusBadge("中止", KamattaColors.Error, KamattaColors.White, cornerRadius = 8.dp)
                     }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
@@ -1187,23 +1135,24 @@ private fun EventItemCard(
     }
 }
 
+/** 詳細の 1 行(見出し 40dp 幅・12sp text_secondary、値 14sp)。 */
 @Composable
 private fun DetailRow(label: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = KamattaTextSize.T12,
             color = KamattaColors.TextSecondary,
-            modifier = Modifier.width(40.dp),
+            modifier = Modifier.width(40.dp).padding(top = 2.dp),
         )
         Text(
             text = value,
-            fontSize = 13.sp,
+            fontSize = KamattaTextSize.T14,
             color = KamattaColors.TextPrimary,
+            lineHeight = 21.sp,
             modifier = Modifier.weight(1f),
         )
     }
