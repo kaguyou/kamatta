@@ -208,74 +208,80 @@ private fun RestoreChoiceScreen(
     onCancel: () -> Unit,
 ) {
     var restore by remember(pending) { mutableStateOf(true) }
+    // 上の部分だけ縦に流し、確定ボタン・注記・キャンセルは画面の下に置く(PostComposerScreen と同じ形)
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(KamattaColors.Background)
-            .verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, top = 40.dp, end = 24.dp, bottom = 28.dp),
+            .padding(start = 24.dp, end = 24.dp, bottom = 28.dp),
     ) {
-        // bg_r18_primary 64dp + ic_shape_03761 34dp
-        Box(
-            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(KamattaColors.Primary),
-            contentAlignment = Alignment.Center,
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 40.dp),
         ) {
-            KamattaIcon(Res.drawable.ic_shape_03761, null, 34.dp, KamattaColors.TextPrimary)
-        }
-        Text(
-            text = "以前のアカウントが見つかりました",
-            fontSize = KamattaTextSize.T20,
-            fontWeight = FontWeight.Bold,
-            color = KamattaColors.TextPrimary,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-        Text(
-            text = restoreIntroText(pending.deletedAt),
-            fontSize = KamattaTextSize.T13,
-            lineHeight = 21.sp,
-            color = KamattaColors.TextSecondary,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        restoreDeadlineLabel(pending.restoreDeadline)?.let { label ->
-            // bg_r13_primary_container の札
+            // bg_r18_primary 64dp + ic_shape_03761 34dp
+            Box(
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(KamattaColors.Primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                KamattaIcon(Res.drawable.ic_shape_03761, null, 34.dp, KamattaColors.TextPrimary)
+            }
             Text(
-                text = label,
-                fontSize = KamattaTextSize.T12,
+                text = "以前のアカウントが見つかりました",
+                fontSize = KamattaTextSize.T20,
                 fontWeight = FontWeight.Bold,
-                color = KamattaColors.OnPrimaryContainer,
-                modifier = Modifier
-                    .padding(top = 16.dp)
-                    .clip(RoundedCornerShape(13.5.dp))
-                    .background(KamattaColors.PrimaryContainer)
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                color = KamattaColors.TextPrimary,
+                modifier = Modifier.padding(top = 16.dp),
             )
-        }
-        if (message != null) {
-            ErrorBanner(message = message, modifier = Modifier.padding(top = 16.dp))
-        }
-        Column(modifier = Modifier.padding(top = 16.dp).selectableGroup()) {
-            RestoreOptionCard(
-                title = "アカウントを復元する",
-                description = AnnotatedString("投稿・いいね・フォロー・フォロワー・イベント・予定・DMなど、すべて削除前の状態に戻します"),
-                selected = restore,
-                enabled = !isLoading,
-                onClick = { restore = true },
+            Text(
+                text = restoreIntroText(pending.deletedAt),
+                fontSize = KamattaTextSize.T13,
+                lineHeight = 21.sp,
+                color = KamattaColors.TextSecondary,
+                modifier = Modifier.padding(top = 6.dp),
             )
-            Spacer(Modifier.height(10.dp))
-            RestoreOptionCard(
-                title = "1から作り直す",
-                description = buildAnnotatedString {
-                    append("まっさらな状態で始めます。")
-                    withStyle(SpanStyle(color = KamattaColors.Error)) {
-                        append("以前のデータはすべて完全に削除され、元に戻せなくなります")
-                    }
-                },
-                selected = !restore,
-                enabled = !isLoading,
-                onClick = { restore = false },
-            )
+            restoreDeadlineLabel(pending.restoreDeadline)?.let { label ->
+                // bg_r13_primary_container の札
+                Text(
+                    text = label,
+                    fontSize = KamattaTextSize.T12,
+                    fontWeight = FontWeight.Bold,
+                    color = KamattaColors.OnPrimaryContainer,
+                    modifier = Modifier
+                        .padding(top = 16.dp)
+                        .clip(RoundedCornerShape(13.5.dp))
+                        .background(KamattaColors.PrimaryContainer)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                )
+            }
+            if (message != null) {
+                ErrorBanner(message = message, modifier = Modifier.padding(top = 16.dp))
+            }
+            Column(modifier = Modifier.padding(top = 16.dp).selectableGroup()) {
+                RestoreOptionCard(
+                    title = "アカウントを復元する",
+                    description = AnnotatedString("投稿・いいね・フォロー・フォロワー・イベント・予定・DMなど、すべて削除前の状態に戻します"),
+                    selected = restore,
+                    enabled = !isLoading,
+                    onClick = { restore = true },
+                )
+                Spacer(Modifier.height(10.dp))
+                RestoreOptionCard(
+                    title = "1から作り直す",
+                    description = buildAnnotatedString {
+                        append("まっさらな状態で始めます。")
+                        withStyle(SpanStyle(color = KamattaColors.Error)) {
+                            append("以前のデータはすべて完全に削除され、元に戻せなくなります")
+                        }
+                    },
+                    selected = !restore,
+                    enabled = !isLoading,
+                    onClick = { restore = false },
+                )
+            }
         }
-        Spacer(Modifier.weight(1f))
         KamattaButton(
             text = restoreSubmitLabel(restore),
             onClick = { onSubmit(restore) },
