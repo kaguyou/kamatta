@@ -637,6 +637,8 @@ fun App(
                             presenter = presenter,
                             // プロフィールの歯車から開くので、開いたプロフィールへ戻る
                             onBack = { screen = current.returnTo },
+                            // fragment_settings.xml btn2: アカウント欄からプロフィール編集へ(戻る・保存でプロフィールへ)
+                            onOpenProfileEdit = { screen = AppScreen.ProfileEdit },
                             onLoggedOutOrDeleted = {
                                 campusMapPresenter.reset()
                                 timelinePresenter.reset()
