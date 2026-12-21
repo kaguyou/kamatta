@@ -128,6 +128,9 @@ fi
 # 計画・ADR に書いたファイルの場所があるか(AGENTS.md §9「説明・計画と中身の食い違い」のうち機械で見られる所)と、そのテスト
 ./scripts/check-doc-paths.sh || status=1
 ./scripts/test-doc-paths.sh || status=1
+# 画面に置いた上限(MAX_…)が、backend か ADR にあるか(業務ルールは backend: ARCHITECTURE.md §2・ADR-0101)と、そのテスト
+./scripts/check-client-limits.sh || status=1
+./scripts/test-client-limits.sh || status=1
 
 # 停止時フックのふるまい(検査が落ちていれば差し戻す、飛ばした知らせは 1 セッションに 1 回)。
 # 仮の git と make で動かすので、本物の検査は回らない

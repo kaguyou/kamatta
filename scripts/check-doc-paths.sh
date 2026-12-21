@@ -14,7 +14,8 @@ status=0
 
 # 基準から変えた行が「- 状態:」の行だけなら真
 status_only() {
-  ! git -c core.quotePath=false diff -U0 "$1" -- "$2" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' | grep -qvE '^[-+]- 状態:'
+  # 見出し(--- a/… と +++ b/…)は最初の @@ より前にだけあるので、@@ より後の行だけを見る
+  ! git -c core.quotePath=false diff -U0 "$1" -- "$2" | awk '/^@@/ { h = 1; next } h && /^[-+]/' | grep -qvE '^[-+]- 状態:'
 }
 
 list() {
