@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,14 +33,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.EventDetailDto
 import jp.kamatta.app.data.EventQuestionDto
 import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_add_14
 import jp.kamatta.app.generated.resources.ic_announce
 import jp.kamatta.app.generated.resources.ic_cancel
 import jp.kamatta.app.generated.resources.ic_cancel_20
@@ -49,9 +55,8 @@ import jp.kamatta.app.generated.resources.ic_delete_18
 import jp.kamatta.app.generated.resources.ic_edit_18
 import jp.kamatta.app.generated.resources.ic_flag
 import jp.kamatta.app.generated.resources.ic_more
-import jp.kamatta.app.generated.resources.ic_send
-import jp.kamatta.app.util.formatJstMonthDayTime
-import jp.kamatta.app.util.formatJstTime
+import jp.kamatta.app.generated.resources.ic_question_18
+import jp.kamatta.app.generated.resources.ic_reply
 import jp.kamatta.app.util.formatRelativeTime
 import kotlinx.coroutines.launch
 
@@ -67,11 +72,12 @@ fun EventDetailScreen(
 ) {
     val ui by presenter.state.collectAsState()
     val scope = rememberCoroutineScope()
-    var menuOpen by remember { mutableStateOf(false) }
     var confirmCancelParticipation by remember { mutableStateOf(false) }
     var showCancelEventDialog by remember { mutableStateOf(false) }
     var confirmDeleteEvent by remember { mutableStateOf(false) }
     var deleteQuestionId by remember { mutableStateOf<Long?>(null) }
+    // sd08-66・88・106: お知らせの投稿・質問する・返信するを押すと、画面下に入力の帯を開く
+    var composer by remember { mutableStateOf<EventComposerTarget?>(null) }
 
     LaunchedEffect(presenter) { presenter.load() }
     LaunchedEffect(ui.sessionExpired) { if (ui.sessionExpired) onSessionExpired() }
@@ -92,10 +98,10 @@ fun EventDetailScreen(
         )
     }
     // sd08-146〜147: 中止の確認と中止理由の入力欄(fragment_event_host_cancel.xml)
-    if (showCancelEventDialog) {
+    if (showCancelEventDialog && ev != null) {
         KamattaDialog(
             title = "イベントを中止しますか？",
-            message = "参加している人に中止のお知らせが届きます。中止は取り消せません。",
+            message = cancelEventDialogMessage(ev.participantCount),
             icon = Res.drawable.ic_cancel,
             iconBackground = KamattaColors.CFFF1DC,
             iconTint = KamattaColors.C9A5B00,
@@ -121,7 +127,12 @@ fun EventDetailScreen(
             if (error != null) {
                 FieldError(error)
             } else {
-                FieldHelper("入力した理由は、参加者への通知とイベント詳細に表示されます")
+                Text(
+                    "入力した理由は、参加者への通知とイベント詳細に表示されます",
+                    fontSize = KamattaTextSize.T12,
+                    color = KamattaColors.TextSecondary,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
             }
         }
     }
@@ -151,51 +162,12 @@ fun EventDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(KamattaColors.Background)) {
-        // fragment_event_detail.xml: 地なしの戻る + 「イベント詳細」 + 通知ベル(主催者の画面はベルなし)
+        // fragment_event_detail.xml: 地なしの戻る + 「イベント詳細」 + 通知ベル(主催者の画面はベルなし)。⋯ はカードの題の行へ
         BackTopBar(
             title = "イベント詳細",
             onBack = onBack,
             backStyle = TopBarButtonStyle.Plain,
             showBell = ev?.isOrganizer != true,
-            actions = {
-                if (ev != null) {
-                    Box {
-                        TopBarIconButton(
-                            icon = Res.drawable.ic_more,
-                            contentDescription = "イベントのメニュー",
-                            onClick = { menuOpen = true },
-                            style = TopBarButtonStyle.Plain,
-                            tint = KamattaColors.TextSecondary,
-                            iconSize = 18.dp,
-                        )
-                        KamattaDropdownMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
-                            if (ev.isOrganizer) {
-                                // sd08-20: 編集・中止・削除(中止した場合は削除だけ)
-                                if (!ev.isCanceled) {
-                                    KamattaMenuItem("編集", icon = Res.drawable.ic_edit_18, onClick = {
-                                        menuOpen = false
-                                        onOpenEditor(ev.eventId)
-                                    })
-                                    KamattaMenuItem("中止", icon = Res.drawable.ic_cancel, onClick = {
-                                        menuOpen = false
-                                        showCancelEventDialog = true
-                                    })
-                                }
-                                KamattaMenuItem("削除", icon = Res.drawable.ic_delete_18, danger = true, onClick = {
-                                    menuOpen = false
-                                    confirmDeleteEvent = true
-                                })
-                            } else {
-                                // sd08-22・141〜142: 通報画面(sd06)へ遷移する
-                                KamattaMenuItem("このイベントを通報", icon = Res.drawable.ic_flag, onClick = {
-                                    menuOpen = false
-                                    presenter.reportEvent(onReportEvent)
-                                })
-                            }
-                        }
-                    }
-                }
-            },
         )
 
         when {
@@ -216,19 +188,65 @@ fun EventDetailScreen(
                     modifier = Modifier.padding(16.dp),
                 )
             }
-            else -> EventDetailBody(
-                ui = ui,
-                ev = ev,
-                presenter = presenter,
-                onJoin = { scope.launch { presenter.join() } },
-                onCancelParticipation = { confirmCancelParticipation = true },
-                onPostAnnouncement = { scope.launch { presenter.postAnnouncement() } },
-                onPostQuestion = { scope.launch { presenter.postQuestion() } },
-                onPostReply = { qid -> scope.launch { presenter.postReply(qid) } },
-                onDeleteQuestion = { qid -> deleteQuestionId = qid },
-                onReportQuestion = { qid -> presenter.reportQuestion(qid, onReportQuestion) },
-                onDismissMessages = { presenter.dismissMessages() },
-            )
+            else -> {
+                EventDetailBody(
+                    ui = ui,
+                    ev = ev,
+                    presenter = presenter,
+                    replyingTo = (composer as? EventComposerTarget.Reply)?.questionId,
+                    onJoin = { scope.launch { presenter.join() } },
+                    onCancelParticipation = { confirmCancelParticipation = true },
+                    onEdit = { onOpenEditor(ev.eventId) },
+                    onCancelEvent = { showCancelEventDialog = true },
+                    onDeleteEvent = { confirmDeleteEvent = true },
+                    onReportEvent = { presenter.reportEvent(onReportEvent) },
+                    onOpenComposer = { target ->
+                        presenter.dismissMessages()
+                        composer = target
+                    },
+                    onDeleteQuestion = { qid -> deleteQuestionId = qid },
+                    onReportQuestion = { qid -> presenter.reportQuestion(qid, onReportQuestion) },
+                    onDismissMessages = { presenter.dismissMessages() },
+                    modifier = Modifier.weight(1f),
+                )
+                val target = composer
+                if (target != null && ui.canInteract) {
+                    val (title, placeholder) = eventComposerTexts(target)
+                    val value = when (target) {
+                        EventComposerTarget.Announcement -> ui.announcementInput
+                        EventComposerTarget.Question -> ui.questionInput
+                        is EventComposerTarget.Reply -> ui.replyInputs[target.questionId].orEmpty()
+                    }
+                    EventComposerBar(
+                        title = title,
+                        placeholder = placeholder,
+                        value = value,
+                        onValueChange = { text ->
+                            when (target) {
+                                EventComposerTarget.Announcement -> presenter.updateAnnouncementInput(text)
+                                EventComposerTarget.Question -> presenter.updateQuestionInput(text)
+                                is EventComposerTarget.Reply -> presenter.updateReplyInput(target.questionId, text)
+                            }
+                        },
+                        error = ui.validationError,
+                        sendEnabled = !ui.isSubmitting,
+                        onSend = {
+                            scope.launch {
+                                val sent = when (target) {
+                                    EventComposerTarget.Announcement -> presenter.postAnnouncement()
+                                    EventComposerTarget.Question -> presenter.postQuestion()
+                                    is EventComposerTarget.Reply -> presenter.postReply(target.questionId)
+                                }
+                                if (sent) composer = null
+                            }
+                        },
+                        onClose = {
+                            presenter.dismissMessages()
+                            composer = null
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -238,128 +256,107 @@ private fun EventDetailBody(
     ui: EventDetailUiState,
     ev: EventDetailDto,
     presenter: EventDetailPresenter,
+    replyingTo: Long?,
     onJoin: () -> Unit,
     onCancelParticipation: () -> Unit,
-    onPostAnnouncement: () -> Unit,
-    onPostQuestion: () -> Unit,
-    onPostReply: (Long) -> Unit,
+    onEdit: () -> Unit,
+    onCancelEvent: () -> Unit,
+    onDeleteEvent: () -> Unit,
+    onReportEvent: () -> Unit,
+    onOpenComposer: (EventComposerTarget) -> Unit,
     onDeleteQuestion: (Long) -> Unit,
     onReportQuestion: (Long) -> Unit,
     onDismissMessages: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        val message = ui.errorMessage ?: ui.validationError ?: ui.infoMessage
+    Column(modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        val message = ui.errorMessage ?: ui.infoMessage
         if (message != null) {
-            val isError = ui.errorMessage != null || ui.validationError != null
-            val dismiss = Modifier.clickable(onClick = onDismissMessages)
-            if (isError) ErrorBanner(message, modifier = dismiss) else InfoBanner(message, modifier = dismiss)
+            val dismiss = Modifier.padding(bottom = 12.dp).clickable(onClick = onDismissMessages)
+            if (ui.errorMessage != null) ErrorBanner(message, modifier = dismiss) else InfoBanner(message, modifier = dismiss)
         }
-        // sd08-16: 中止したことと中止理由
+        // sd08-16: 中止したことと中止理由(主催者には通知した人数と片付け方も)
         if (ev.isCanceled) {
-            CanceledBanner(ev.cancelReason)
+            CanceledBanner(ev.cancelReason, eventCanceledNotes(ev))
+            Spacer(Modifier.height(12.dp))
         }
 
-        // イベント情報のカード(bg_r16_white_line_border・内側 15)
-        KamattaCard {
-            Column(modifier = Modifier.padding(15.dp)) {
-                if (ev.hasCoverImage) {
-                    KamattaAsyncImage(
-                        rawUrl = ev.coverImageUrl,
-                        contentDescription = "${ev.title}のカバー画像",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(200.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(KamattaColors.SurfaceVariant),
-                        fallbackText = "カバー画像を読み込めませんでした",
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-                Text(ev.title, fontSize = KamattaTextSize.T18, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
+        EventInfoCard(
+            ev = ev,
+            onEdit = onEdit,
+            onCancelEvent = onCancelEvent,
+            onDeleteEvent = onDeleteEvent,
+            onReportEvent = onReportEvent,
+        )
 
-                val time = buildString {
-                    append(formatJstMonthDayTime(ev.startsAt))
-                    append("〜")
-                    append(formatJstTime(ev.endsAt))
-                    ev.doorsOpenAt?.let { append("（${formatJstTime(it)} 開場）") }
-                }
-                InfoRow("日時", time)
-                InfoRow("場所", ev.venueSummary())
-                InfoRow("主催", ev.organizerDisplayName)
-                if (ev.hasCapacity && ev.capacity != null) {
-                    InfoRow("定員", "${ev.capacity}名" + (ev.remainingCapacity?.let { "（残り${it}名）" } ?: ""))
-                }
-                InfoRow("申込締切", ev.entryDeadline?.let(::formatJstMonthDayTime) ?: "開始日時まで")
-                ev.description?.takeIf { it.isNotBlank() }?.let {
-                    Text(
-                        it,
-                        fontSize = KamattaTextSize.T14,
-                        color = KamattaColors.TextPrimary,
-                        lineHeight = 24.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .topBorder(KamattaColors.Border)
-                            .padding(top = 11.dp),
+        // sd08-17〜19: 参加希望・参加中と取り消し・受付終了
+        val join = joinSection(ui)
+        if (join.primary != JoinPrimary.NONE) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                when (join.primary) {
+                    JoinPrimary.JOIN -> KamattaButton(
+                        text = "参加希望",
+                        onClick = onJoin,
+                        enabled = !ui.isSubmitting,
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                    JoinPrimary.JOINED -> JoinedIndicator()
+                    JoinPrimary.CLOSED -> KamattaButton(
+                        text = "受付終了",
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    JoinPrimary.NONE -> Unit
                 }
-                Row(modifier = Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AvatarStack(ev.participantCount.coerceAtMost(3L).toInt())
-                    if (ev.participantCount > 0) Spacer(Modifier.width(8.dp))
+                if (join.showNoCapacityNote) {
                     Text(
-                        participantLabel(ev.hasCapacity, ev.capacity, ev.participantCount),
+                        "人数制限はありません。いつでも取り消せます",
                         fontSize = KamattaTextSize.T12,
                         color = KamattaColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    )
+                }
+                if (join.showCancelLink) {
+                    // sd08-52: 取り消しボタン(fragment_event_detail_joined.xml btn5: 文字だけ・13sp・text_secondary・高さ 36)
+                    PlainTextButton(
+                        text = "参加を取り消す",
+                        onClick = onCancelParticipation,
+                        enabled = !ui.isSubmitting,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
                 }
             }
         }
 
-        // sd08-17〜19: 参加希望・取り消し・受付終了
-        when (ui.joinButton) {
-            JoinButtonState.JOIN -> KamattaButton(
-                text = "参加希望",
-                onClick = onJoin,
-                enabled = !ui.isSubmitting,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            JoinButtonState.CANCEL -> KamattaButton(
-                text = "参加を取り消す",
-                onClick = onCancelParticipation,
-                enabled = !ui.isSubmitting,
-                style = KamattaButtonStyle.Neutral,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            JoinButtonState.CLOSED -> KamattaButton(
-                text = "受付終了",
-                onClick = {},
-                enabled = false,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            JoinButtonState.HIDDEN -> Unit
-        }
-
         // sd08-23・86〜87: お知らせ(最新 1 件。すべて見るで全件)
-        SectionTitle("お知らせ", "${ev.announcements.size}件")
-        if (ev.isOrganizer && ui.canInteract) {
-            // sd08-20・66: 主催者だけお知らせを投稿できる
-            InputWithSend(
-                value = ui.announcementInput,
-                onValueChange = presenter::updateAnnouncementInput,
-                label = "お知らせを入力",
-                enabled = !ui.isSubmitting,
-                onSend = onPostAnnouncement,
-            )
-        }
+        SectionTitle(
+            title = "お知らせ",
+            count = if (ev.announcements.isEmpty()) "" else "${ev.announcements.size}件",
+            trailing = {
+                if (ev.isOrganizer && ui.canInteract) {
+                    // sd08-20・66: 主催者だけお知らせの投稿ボタン(fragment_event_detail_host.xml btn3)
+                    PostPillButton(onClick = { onOpenComposer(EventComposerTarget.Announcement) })
+                }
+            },
+        )
         val announcements = if (ui.showAllAnnouncements) ev.announcements else ev.announcements.take(1)
         if (announcements.isEmpty()) {
-            EmptyStateBox("お知らせはまだありません")
+            EventEmptyBox(
+                text = if (ev.isOrganizer && ui.canInteract) "参加者全員にお知らせを送れます" else "お知らせはまだありません",
+                padding = 15.dp,
+                color = KamattaColors.TextHint,
+                modifier = Modifier.padding(top = 12.dp),
+            )
         }
-        announcements.forEach { a ->
-            AnnouncementRow(author = a.authorDisplayName, postedAt = a.postedAt, body = a.body)
+        announcements.forEachIndexed { index, a ->
+            AnnouncementRow(
+                author = a.authorDisplayName,
+                postedAt = a.postedAt,
+                body = a.body,
+                modifier = Modifier.padding(top = if (index == 0) 12.dp else 8.dp),
+            )
         }
         if (!ui.showAllAnnouncements && ev.announcements.size > 1) {
             SeeAllButton("すべて見る（${ev.announcements.size}件）", onClick = presenter::showAllAnnouncements)
@@ -370,40 +367,176 @@ private fun EventDetailBody(
             count = "${ev.questions.size}件",
             trailing = {
                 if (ev.isOrganizer && ev.unansweredQuestionCount > 0) {
-                    StatusBadge("未回答 ${ev.unansweredQuestionCount}件", KamattaColors.ErrorContainer, KamattaColors.Error)
+                    EventTitleBadge("未回答 ${ev.unansweredQuestionCount}件", KamattaColors.ErrorContainer to KamattaColors.Error)
                 }
             },
         )
         if (!ev.isOrganizer && ui.canInteract) {
-            // sd08-22・88: 主催者以外は質問できる
-            InputWithSend(
-                value = ui.questionInput,
-                onValueChange = presenter::updateQuestionInput,
-                label = "質問する",
-                enabled = !ui.isSubmitting,
-                onSend = onPostQuestion,
-            )
+            // sd08-22・88: 主催者以外は質問するボタン(fragment_event_detail.xml btn6)
+            AskQuestionButton(onClick = { onOpenComposer(EventComposerTarget.Question) })
         }
         if (ev.questions.isEmpty()) {
-            EmptyStateBox("質問はまだありません")
+            EventEmptyBox(
+                text = "まだ質問はありません",
+                padding = 25.dp,
+                color = KamattaColors.TextSecondary,
+                modifier = Modifier.padding(top = 12.dp),
+            )
         }
         ev.questions.forEach { q ->
             QuestionBlock(
                 q = q,
                 ui = ui,
-                isOrganizerView = ev.isOrganizer,
+                highlighted = (ev.isOrganizer && q.replies.none { it.isOrganizer }) || replyingTo == q.questionId,
                 presenter = presenter,
-                onPostReply = onPostReply,
+                onReply = { onOpenComposer(EventComposerTarget.Reply(q.questionId, q.authorDisplayName)) },
                 onDeleteQuestion = onDeleteQuestion,
                 onReportQuestion = onReportQuestion,
+                modifier = Modifier.padding(top = 12.dp),
             )
+        }
+    }
+}
+
+/**
+ * イベント情報のカード(bg_r16_white_line_border・内側 15)。カバー画像は上端いっぱい(高さ 200)、
+ * 題の行に「あなたが主催」/「中止」の札と主催者の ⋯、参加者の行の右に主催者以外の通報の旗。
+ */
+@Composable
+private fun EventInfoCard(
+    ev: EventDetailDto,
+    onEdit: () -> Unit,
+    onCancelEvent: () -> Unit,
+    onDeleteEvent: () -> Unit,
+    onReportEvent: () -> Unit,
+) {
+    KamattaCard {
+        if (ev.hasCoverImage) {
+            KamattaAsyncImage(
+                rawUrl = ev.coverImageUrl,
+                contentDescription = "${ev.title}のカバー画像",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
+                    .background(KamattaColors.SurfaceVariant),
+                fallbackText = "カバー画像を読み込めませんでした",
+            )
+        }
+        Column(modifier = Modifier.padding(start = 15.dp, top = if (ev.hasCoverImage) 12.dp else 15.dp, end = 15.dp, bottom = 15.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    // 中止したら題を text_secondary の取り消し線にする(fragment_event_detail_host_canceled.xml)
+                    Text(
+                        ev.title,
+                        fontSize = KamattaTextSize.T18,
+                        fontWeight = FontWeight.Bold,
+                        color = if (ev.isCanceled) KamattaColors.TextSecondary else KamattaColors.TextPrimary,
+                        textDecoration = if (ev.isCanceled) TextDecoration.LineThrough else null,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    when {
+                        ev.isCanceled -> {
+                            Spacer(Modifier.width(8.dp))
+                            EventTitleBadge("中止", EventBadgeColors.Canceled)
+                        }
+                        ev.isOrganizer -> {
+                            Spacer(Modifier.width(8.dp))
+                            EventTitleBadge("あなたが主催", EventBadgeColors.Host)
+                        }
+                    }
+                }
+                if (ev.isOrganizer) {
+                    EventMenuButton(ev.isCanceled, onEdit, onCancelEvent, onDeleteEvent)
+                }
+            }
+
+            val info = eventInfoRows(ev)
+            info.rows.forEach { row -> InfoRow(row, info.labelWidthDp.dp) }
+
+            ev.description?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    it,
+                    fontSize = KamattaTextSize.T14,
+                    color = KamattaColors.TextPrimary,
+                    lineHeight = 24.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .topBorder(KamattaColors.Border)
+                        .padding(top = 11.dp),
+                )
+            }
+            Row(modifier = Modifier.padding(top = 10.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
+                AvatarStack(ev.participantCount.coerceAtMost(3L).toInt())
+                if (ev.participantCount > 0) Spacer(Modifier.width(8.dp))
+                Text(
+                    eventParticipantText(ev),
+                    fontSize = KamattaTextSize.T12,
+                    color = KamattaColors.TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!ev.isOrganizer) {
+                    // sd08-22・141〜142: 通報画面(sd06)へ遷移する(fragment_event_detail.xml btn3: 40×36 の旗)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(width = 40.dp, height = 36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button, onClick = onReportEvent)
+                            .semantics { contentDescription = "このイベントを通報" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KamattaIcon(Res.drawable.ic_flag, null, 18.dp, KamattaColors.TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** sd08-20: 主催者の ⋯(編集・中止・削除。中止した場合は削除だけ。fragment_event_detail_host.xml btn2: 40×36)。 */
+@Composable
+private fun EventMenuButton(
+    canceled: Boolean,
+    onEdit: () -> Unit,
+    onCancelEvent: () -> Unit,
+    onDeleteEvent: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(width = 40.dp, height = 36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(role = Role.Button) { menuOpen = true }
+                .semantics { contentDescription = "イベントのメニュー" },
+            contentAlignment = Alignment.Center,
+        ) {
+            KamattaIcon(Res.drawable.ic_more, null, 18.dp, KamattaColors.TextSecondary)
+        }
+        KamattaDropdownMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
+            if (!canceled) {
+                KamattaMenuItem("編集", icon = Res.drawable.ic_edit_18, onClick = {
+                    menuOpen = false
+                    onEdit()
+                })
+                KamattaMenuItem("中止", icon = Res.drawable.ic_cancel, onClick = {
+                    menuOpen = false
+                    onCancelEvent()
+                })
+            }
+            KamattaMenuItem("削除", icon = Res.drawable.ic_delete_18, danger = true, onClick = {
+                menuOpen = false
+                onDeleteEvent()
+            })
         }
     }
 }
 
 /** 中止のお知らせ(fragment_event_detail_host_canceled.xml: error_container の地・c_f5c2bc の線・角丸 16・内側 15)。 */
 @Composable
-private fun CanceledBanner(reason: String?) {
+private fun CanceledBanner(reason: String?, notes: List<String>) {
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = Modifier
@@ -442,15 +575,18 @@ private fun CanceledBanner(reason: String?) {
                 Text(reason, fontSize = KamattaTextSize.T14, color = KamattaColors.TextPrimary, lineHeight = 22.5.sp)
             }
         }
+        notes.forEach { note ->
+            Text(note, fontSize = KamattaTextSize.T12, color = KamattaColors.C7A1C12, modifier = Modifier.padding(top = 8.dp))
+        }
     }
 }
 
 /** お知らせ 1 件(白地・border の線・角丸 14・内側 13。34dp の丸に ic_announce、投稿者 12sp 太字と相対時刻)。 */
 @Composable
-private fun AnnouncementRow(author: String, postedAt: String, body: String) {
+private fun AnnouncementRow(author: String, postedAt: String, body: String, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(14.dp)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(KamattaColors.White)
@@ -479,14 +615,15 @@ private fun AnnouncementRow(author: String, postedAt: String, body: String) {
     }
 }
 
-/** 「すべて見る（N件）」(13sp 太字 on_primary_container + ic_chevron_right 14dp・高さ 36)。 */
+/** 「すべて見る（N件）」(13sp 太字 on_primary_container + ic_chevron_right 14dp・高さ 36・上 6)。 */
 @Composable
 private fun SeeAllButton(text: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
+            .padding(top = 6.dp)
             .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -496,22 +633,85 @@ private fun SeeAllButton(text: String, onClick: () -> Unit) {
     }
 }
 
+/** お知らせの「投稿」(fragment_event_detail_host.xml btn3: primary_container の地・角丸 18・高さ 36・ic_add_14 + 13sp 太字)。 */
+@Composable
+private fun PostPillButton(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(KamattaColors.PrimaryContainer)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "お知らせを投稿" }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        KamattaIcon(Res.drawable.ic_add_14, null, 14.dp, KamattaColors.OnPrimaryContainer)
+        Spacer(Modifier.width(4.dp))
+        Text("投稿", fontSize = KamattaTextSize.T13, fontWeight = FontWeight.Bold, color = KamattaColors.OnPrimaryContainer)
+    }
+}
+
+/** 「質問する」(fragment_event_detail.xml btn6: 白地・primary の線・角丸 12・高さ 44・ic_question_18 + 14sp 太字)。 */
+@Composable
+private fun AskQuestionButton(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .padding(top = 12.dp)
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(KamattaColors.White)
+            .border(1.dp, KamattaColors.Primary, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        KamattaIcon(Res.drawable.ic_question_18, null, 18.dp, KamattaColors.OnPrimaryContainer)
+        Spacer(Modifier.width(6.dp))
+        Text("質問する", fontSize = KamattaTextSize.T14, fontWeight = FontWeight.Bold, color = KamattaColors.OnPrimaryContainer)
+    }
+}
+
+/** 文字だけのボタン(「参加を取り消す」: 13sp・text_secondary・高さ 36・左右 8)。 */
+@Composable
+private fun PlainTextButton(text: String, onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, fontSize = KamattaTextSize.T13, color = if (enabled) KamattaColors.TextSecondary else KamattaColors.TextHint)
+    }
+}
+
 @Composable
 private fun QuestionBlock(
     q: EventQuestionDto,
     ui: EventDetailUiState,
-    isOrganizerView: Boolean,
+    highlighted: Boolean,
     presenter: EventDetailPresenter,
-    onPostReply: (Long) -> Unit,
+    onReply: () -> Unit,
     onDeleteQuestion: (Long) -> Unit,
     onReportQuestion: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val replies = q.replies
     val waiting = replies.none { it.isOrganizer }
-    // 主催者の画面では、未回答の質問を primary の線で目立たせる(fragment_event_detail_host.xml)
+    val canReply = q.canReply && ui.canInteract
+    val isOrganizerView = ui.event?.isOrganizer == true
+    // 主催者の画面の未回答の質問と、返信を入力中の質問は primary の線(fragment_event_detail_host.xml・_host_reply.xml)
     KamattaCard(
+        modifier = modifier,
         cornerRadius = 14.dp,
-        borderColor = if (isOrganizerView && waiting) KamattaColors.Primary else KamattaColors.Border,
+        borderColor = if (highlighted) KamattaColors.Primary else KamattaColors.Border,
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(start = 13.dp, top = 13.dp, end = 13.dp, bottom = 7.dp)) {
             MessageLine(
@@ -528,19 +728,16 @@ private fun QuestionBlock(
             // sd08-24・126〜127: 回答が 4 件以上なら最初と最新の 1 件だけ出してたたむ
             val expanded = q.questionId in ui.expandedQuestionIds
             val visible = if (!expanded && replies.size >= 4) listOf(replies.first(), replies.last()) else replies
-            if (waiting) {
+            if (waiting && !isOrganizerView) {
                 Text(
                     "主催者の回答を待っています",
                     fontSize = KamattaTextSize.T12,
                     color = KamattaColors.TextHint,
-                    modifier = Modifier.padding(start = 38.dp, top = 8.dp, bottom = 6.dp),
+                    modifier = Modifier.padding(start = 38.dp, top = 8.dp, bottom = 8.dp),
                 )
             }
             if (visible.isNotEmpty()) {
-                Column(
-                    modifier = Modifier.padding(start = 38.dp, top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Column(modifier = Modifier.padding(start = 38.dp, top = 8.dp)) {
                     visible.forEachIndexed { index, r ->
                         MessageLine(
                             author = r.authorDisplayName,
@@ -552,30 +749,47 @@ private fun QuestionBlock(
                             canReport = !r.isMine,
                             onDelete = { onDeleteQuestion(r.questionId) },
                             onReport = { onReportQuestion(r.questionId) },
+                            modifier = Modifier.padding(top = if (index == 0) 0.dp else 6.dp),
                         )
                         if (!expanded && replies.size >= 4 && index == 0) {
-                            KamattaTextButton(
-                                text = "返信をさらに表示（${replies.size - 2}件）",
-                                onClick = { presenter.expandReplies(q.questionId) },
-                                color = KamattaColors.TextSecondary,
-                                fontSize = KamattaTextSize.T12,
-                            )
+                            // 「返信をさらに表示（N件）」(12sp 太字 text_secondary・高さ 32)
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .heightIn(min = 32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button) { presenter.expandReplies(q.questionId) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "返信をさらに表示（${replies.size - 2}件）",
+                                    fontSize = KamattaTextSize.T12,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KamattaColors.TextSecondary,
+                                )
+                            }
                         }
                     }
                 }
             }
-            // sd08-21・106: 主催者か質問者は返信できる(中止したら出さない)
-            if (q.canReply && ui.canInteract) {
-                InputWithSend(
-                    value = ui.replyInputs[q.questionId].orEmpty(),
-                    onValueChange = { presenter.updateReplyInput(q.questionId, it) },
-                    label = "返信を入力",
-                    enabled = !ui.isSubmitting,
-                    onSend = { onPostReply(q.questionId) },
-                    modifier = Modifier.padding(start = 38.dp, top = 6.dp),
-                )
+            if (canReply) {
+                // sd08-21・106: 主催者か質問者は返信するを押すと入力の帯が開く(中止したら出さない)
+                Row(
+                    modifier = Modifier
+                        .padding(start = 38.dp, top = 6.dp)
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClick = onReply)
+                        .semantics { contentDescription = "${q.authorDisplayName}さんの質問に返信する" },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KamattaIcon(Res.drawable.ic_reply, null, 16.dp, KamattaColors.OnPrimaryContainer)
+                    Spacer(Modifier.width(4.dp))
+                    Text("返信する", fontSize = KamattaTextSize.T13, fontWeight = FontWeight.Bold, color = KamattaColors.OnPrimaryContainer)
+                }
+            } else if (visible.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -594,6 +808,7 @@ private fun MessageLine(
     canReport: Boolean,
     onDelete: () -> Unit,
     onReport: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val avatarSize = if (isReply) 20.dp else 30.dp
@@ -608,7 +823,7 @@ private fun MessageLine(
     } else {
         Modifier.fillMaxWidth()
     }
-    Column(modifier = container) {
+    Column(modifier = modifier.then(container)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
@@ -645,8 +860,10 @@ private fun MessageLine(
                         modifier = Modifier
                             .size(width = 36.dp, height = 32.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { menuOpen = true }
-                            .semantics { contentDescription = "${author}さんの投稿のメニュー" },
+                            .clickable(role = Role.Button) { menuOpen = true }
+                            .semantics {
+                                contentDescription = if (isReply) "${author}さんの返信のメニュー" else "${author}さんの質問のメニュー"
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         KamattaIcon(Res.drawable.ic_more, null, 18.dp, KamattaColors.TextSecondary)
@@ -678,20 +895,36 @@ private fun MessageLine(
     }
 }
 
-/** 情報の 1 行(見出し 52dp 幅・12sp text_secondary、値 14sp)。 */
+/** 情報の 1 行(見出し 36 / 52dp 幅・12sp text_secondary、値 14sp、右に「締切済み」の札)。 */
 @Composable
-private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.padding(top = 10.dp)) {
-        Text(label, fontSize = KamattaTextSize.T12, color = KamattaColors.TextSecondary, modifier = Modifier.width(52.dp))
+private fun InfoRow(row: EventInfoRow, labelWidth: Dp) {
+    Row(modifier = Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(row.label, fontSize = KamattaTextSize.T12, color = KamattaColors.TextSecondary, modifier = Modifier.width(labelWidth))
         Spacer(Modifier.width(8.dp))
-        Text(value, fontSize = KamattaTextSize.T14, color = KamattaColors.TextPrimary, modifier = Modifier.weight(1f))
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(row.value, fontSize = KamattaTextSize.T14, color = KamattaColors.TextPrimary, modifier = Modifier.weight(1f, fill = false))
+            row.badge?.let {
+                Spacer(Modifier.width(6.dp))
+                // fragment_event_detail_closed.xml「締切済み」(bg_r7_surface_variant・11sp 太字・左右 8)
+                Text(
+                    it,
+                    fontSize = KamattaTextSize.T11,
+                    fontWeight = FontWeight.Bold,
+                    color = EventBadgeColors.Closed.second,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(EventBadgeColors.Closed.first)
+                        .padding(horizontal = 8.dp, vertical = 1.dp),
+                )
+            }
+        }
     }
 }
 
-/** 区切りの見出し(15sp 太字 + 件数 12sp、右端に [trailing])。 */
+/** 区切りの見出し(上 18・15sp 太字 + 件数 12sp、右端に [trailing])。 */
 @Composable
 private fun SectionTitle(title: String, count: String, trailing: @Composable () -> Unit = {}) {
-    Row(modifier = Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = KamattaTextSize.T15, fontWeight = FontWeight.Bold, color = KamattaColors.TextPrimary)
         if (count.isNotEmpty()) {
             Spacer(Modifier.width(8.dp))
@@ -699,44 +932,5 @@ private fun SectionTitle(title: String, count: String, trailing: @Composable () 
         }
         Spacer(Modifier.weight(1f))
         trailing()
-    }
-}
-
-/** 入力欄と丸い送信ボタン(fragment_event_detail_host_reply.xml: 入力欄 高さ 44・送信 44dp の primary の丸に ic_send)。 */
-@Composable
-private fun InputWithSend(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    enabled: Boolean,
-    onSend: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        KamattaTextField(
-            value = value,
-            onValueChange = onValueChange,
-            placeholder = label,
-            minHeight = 44.dp,
-            contentDescription = label,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(if (enabled) KamattaColors.Primary else KamattaColors.Border)
-                .clickable(enabled = enabled, onClick = onSend)
-                .semantics { contentDescription = "送信" },
-            contentAlignment = Alignment.Center,
-        ) {
-            KamattaIcon(
-                Res.drawable.ic_send,
-                null,
-                20.dp,
-                if (enabled) KamattaColors.TextPrimary else KamattaColors.TextSecondary,
-            )
-        }
     }
 }
