@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 data class SearchUiState(
     val queryInput: String = "",
@@ -29,6 +31,8 @@ data class SearchUiState(
     val recentKeywords: List<String> = emptyList(),
     val trending: List<TrendingKeyword> = emptyList(),
     val nextSchedule: NextScheduleItem? = null,
+    /** 話題を読み込んだ時刻(エポック秒)。fragment_search_discover.xml の「11:20 更新」に出す。まだ読んでいなければ null。 */
+    val discoverLoadedAtEpochSeconds: Long? = null,
     val facilities: List<SearchFacilityItem> = emptyList(),
     val posts: List<PostItem> = emptyList(),
     val users: List<SearchUserItem> = emptyList(),
@@ -43,10 +47,13 @@ data class SearchUiState(
 }
 
 /** sd15 検索画面(検索前・検索結果・リアクション連携)の Presenter。 */
+@OptIn(ExperimentalTime::class)
 class SearchPresenter(
     private val searchApi: SearchApi,
     private val postApi: PostApi,
     private val tokenStorage: TokenStorage,
+    /** 今の時刻(エポック秒)。テストでは固定の値を渡す。 */
+    private val nowEpochSeconds: () -> Long = { Clock.System.now().epochSeconds },
 ) {
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
@@ -80,6 +87,7 @@ class SearchPresenter(
                         recentKeywords = res.recentKeywords,
                         trending = res.trending,
                         nextSchedule = res.nextSchedule,
+                        discoverLoadedAtEpochSeconds = nowEpochSeconds(),
                         errorMessage = null,
                     )
                 }
