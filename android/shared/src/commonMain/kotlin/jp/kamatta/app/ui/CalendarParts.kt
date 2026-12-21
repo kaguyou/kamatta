@@ -480,3 +480,17 @@ internal fun KamattaTimePickerDialog(
         },
     )
 }
+
+/** 学内マップで端末の戻るを押したときにすること。 */
+internal enum class MapBackAction { CloseMenu, CloseSheet, None }
+
+/**
+ * 学内マップの端末の戻る(Android の戻るボタン・ジェスチャー)の行き先。
+ * 長押しのメニューが開いていればメニューだけを閉じ、建物・屋外のシートが開いていればシートを閉じる。
+ * どちらも無ければ [MapBackAction.None](受けずに、アプリの既定の戻るに任せる)。
+ */
+internal fun mapBackAction(menuOpen: Boolean, selection: MapSelection): MapBackAction = when {
+    menuOpen -> MapBackAction.CloseMenu
+    selection != MapSelection.None -> MapBackAction.CloseSheet
+    else -> MapBackAction.None
+}

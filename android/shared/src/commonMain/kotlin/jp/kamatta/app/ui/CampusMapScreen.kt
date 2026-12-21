@@ -64,6 +64,7 @@ import jp.kamatta.app.generated.resources.Res
 import jp.kamatta.app.generated.resources.ic_close_22
 import jp.kamatta.app.generated.resources.ic_delete_20
 import jp.kamatta.app.generated.resources.ic_edit_20
+import jp.kamatta.app.platform.SystemBackHandler
 import jp.kamatta.app.util.JstDate
 import jp.kamatta.app.util.todayJstDate
 import kotlinx.coroutines.launch
@@ -121,6 +122,16 @@ fun CampusMapScreen(
     LaunchedEffect(state.sessionExpired) {
         if (state.sessionExpired) {
             onSessionExpired()
+        }
+    }
+
+    // 端末の戻るで、長押しのメニュー → シートの順に閉じる(Activity を終わらせない)
+    val backAction = mapBackAction(menuOpen = menuEvent != null, selection = state.selection)
+    SystemBackHandler(enabled = backAction != MapBackAction.None) {
+        when (backAction) {
+            MapBackAction.CloseMenu -> menuEvent = null
+            MapBackAction.CloseSheet -> presenter.closeSheet()
+            MapBackAction.None -> Unit
         }
     }
 

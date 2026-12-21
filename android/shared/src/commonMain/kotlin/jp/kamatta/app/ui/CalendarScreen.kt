@@ -71,6 +71,7 @@ import jp.kamatta.app.generated.resources.ic_close_20
 import jp.kamatta.app.generated.resources.ic_delete
 import jp.kamatta.app.generated.resources.ic_delete_16
 import jp.kamatta.app.generated.resources.ic_edit
+import jp.kamatta.app.platform.SystemBackHandler
 import jp.kamatta.app.util.JstDate
 import jp.kamatta.app.util.formatJstScheduleRange
 import jp.kamatta.app.util.formatJstTime
@@ -305,6 +306,11 @@ fun CalendarScreen(
                     contentDescription = "予定を追加",
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
+            }
+
+            // 週表示の詳細を出している間は、端末の戻るで詳細だけを閉じる
+            SystemBackHandler(enabled = sheetEntry != null) {
+                sheetEntry?.let { presenter.toggleScheduleDetail(it.item.scheduleId) }
             }
 
             // sd11-38: 週表示では、選んだ自分の予定の詳細を下から重ねる(fragment_calendar_week_detail.xml)

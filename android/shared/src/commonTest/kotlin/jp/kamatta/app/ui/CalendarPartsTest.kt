@@ -163,4 +163,13 @@ class CalendarPartsTest {
         assertEquals("やや混雑", congestionBadgeLabel("やや混雑"))
         assertEquals("未集計", congestionBadgeLabel(null))
     }
+
+    @Test
+    fun マップの端末の戻るはメニューを先に閉じ次にシートを閉じる() {
+        assertEquals(MapBackAction.CloseMenu, mapBackAction(menuOpen = true, selection = MapSelection.Building(1)))
+        assertEquals(MapBackAction.CloseSheet, mapBackAction(menuOpen = false, selection = MapSelection.Building(1)))
+        assertEquals(MapBackAction.CloseSheet, mapBackAction(menuOpen = false, selection = MapSelection.Outdoor))
+        // 何も開いていなければ受けない(アプリの既定の戻る)
+        assertEquals(MapBackAction.None, mapBackAction(menuOpen = false, selection = MapSelection.None))
+    }
 }
