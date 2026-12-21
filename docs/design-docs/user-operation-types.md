@@ -50,3 +50,4 @@
 - **ユーザーID は必ず入れる(NULL 不可)。** マイグレーション 0005 で `user_id NOT NULL` を付けている
 - **一度割り当てた番号は変えない。** 既存のログ行と意味がずれるため、新しい操作は末尾に足す
 - **操作内容(`operation_detail`)は任意。** 補助情報があるときだけ入れ、不要なら `NULL` にする
+- **ログ閲覧(sd29)の「対象」は操作内容から読み取る。** `backend/src/domain/user_operation_log.rs` の `user_log_target` が、上の表の書き方の操作内容から対象の種類(`post`・`event`・`user`・`facility`・`facility_use_plan`・`question`・`direct_message`・`schedule`)と ID を読み取り、一覧の応答の `target_type`・`target_id` に入れる。操作内容の書き方を変えたら、この関数とテストも直す

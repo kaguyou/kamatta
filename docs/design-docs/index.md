@@ -7,6 +7,7 @@
 | [classdiag/](classdiag/README.md) | 詳細クラス図の PlantUML(**正**)。エンティティ 42・DM 32・ctl 41・画面 40。描画は `make gen-classdiag` → `docs/generated/classdiag/` |
 | [er-diagram.md](er-diagram.md) | ER 図(**正**)。表 44 の列・型・キー・制約を Mermaid の図と表で。migrations(#28)の元 |
 | [テーブル一覧](../generated/table-layout/table-list.md)・[テーブルレイアウト](../generated/table-layout/table-layout.md) | ER 図から自動で作った、表の一覧と表ごとの列の詳細(手で直さない) |
+| [admin-web-design-map.md](admin-web-design-map.md) | 管理 Web の画面・状態と、デザイン(P2-Admin-*)の対応表。合わせた/一部と、違うところの理由 |
 | [admin-operation-log-targets.md](admin-operation-log-targets.md) | 管理者操作ログの操作種別(1〜13)と、それぞれの対象(どの表の ID を入れるか)。シーケンス図の記録の場面から洗い出した |
 | [user-operation-types.md](user-operation-types.md) | ユーザー操作ログの操作種別(`user_operation_logs.operation`)の番号一覧。sd01 から順に実装と揃えて追記する |
 | [reviews/classdiag-review-2026-12-03.md](reviews/classdiag-review-2026-12-03.md) | 詳細クラス図(4 層・36 エンティティ)のレビュー。DM の戻り値・引数の欠落、重複メソッド、主キーの欠落、シーケンス図との食い違いと実装への対応表 |
@@ -16,6 +17,7 @@
 ## ADR 一覧(新しいものを上に追記)
 | 番号 | 題名 | 状態 | 日付 |
 |---|---|---|---|
+| 0108 | [管理 Web の見た目はデザインの値を CSS 変数にし、アイコンは自作のインライン SVG にする](adr/0108-管理Webの見た目はデザインの値をCSS変数にしアイコンは自作のインラインSVGにする.md) | 採用 | 2026-12-21 |
 | 0100 | [DM の過去メッセージ取得は before_id カーソルと has_more で行う](adr/0100-DMの過去メッセージ取得はbefore_idカーソルとhas_moreで行う.md) | 採用 | 2026-12-20 |
 | 0096 | [イベントの他機能向け読み取りを EventQueryRepo にまとめる](adr/0096-イベントの他機能向け読み取りをEventQueryRepoにまとめる.md) | 採用 | 2026-12-20 |
 | 0095 | [アプリの画像表示に Coil 3 と Ktor 連携を使う](adr/0095-アプリの画像表示にCoil-3とKtor連携を使う.md) | 採用 | 2026-12-18 |

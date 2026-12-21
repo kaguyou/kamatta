@@ -1,7 +1,7 @@
 // sd26 通報詳細画面
 import { useEffect, useState } from "react";
 import { deleteEventByAdmin } from "../api/adminEvents";
-import { ApiClientError } from "../api/client";
+import { ApiClientError, resolveAdminMediaUrl } from "../api/client";
 import {
   closeReport,
   deletePostByAdmin,
@@ -11,8 +11,12 @@ import {
   targetTypeLabel,
   userStateLabel,
   type ReportDetail,
+  type ReportTargetType,
 } from "../api/reports";
-import { formatDateTime } from "../routes";
+import { DoneBanner, ErrorBanner } from "../components/Banner";
+import { Dialog } from "../components/Dialog";
+import { KeyValue } from "../components/KeyValue";
+import { formatDateTime, formatEventPeriod } from "../utils/dateFormat";
 
 const MAX_SUSPEND_REASON_CHARS = 500;
 
@@ -30,6 +34,7 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
   const [notice, setNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [suspendReason, setSuspendReason] = useState("");
+  const [suspendOpen, setSuspendOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   // この画面で管理者が sd41 / sd40 で消した通報ID(開いた時点で本人が消していた対象と区別する)
   const [deletedByAdminReportId, setDeletedByAdminReportId] = useState<number | null>(null);
@@ -204,6 +209,7 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
             }
           : prev,
       );
+      setSuspendOpen(false);
       setNotice("アカウントを利用停止にし、通報を対応済みにしました。");
     } catch (e: unknown) {
       handleActionError(e, "アカウントの利用停止に失敗しました。");
@@ -212,289 +218,300 @@ export function ReportDetailPage({ reportId, onBack, onUnauthorized }: ReportDet
     }
   }
 
+  const target = detail?.target;
+  const userSuspended = detail?.target_user_state === "suspended";
+
   return (
-    <section>
-      <div className="section-header">
-        <h2>通報詳細 #{reportId}</h2>
-        <button type="button" className="btn-secondary" onClick={onBack}>
+    <>
+      <div className="row sp">
+        <div className="row">
+          <h1>通報詳細</h1>
+          {detail && (
+            <span className={detail.status === "pending" ? "pill r" : "pill"}>
+              {detail.status === "pending" ? "未対応" : "対応済み"}
+            </span>
+          )}
+        </div>
+        <button type="button" className="btn s m" onClick={onBack}>
           一覧に戻る
         </button>
       </div>
 
-      {notice && (
-        <p role="status" className="alert-info">
-          {notice}
-        </p>
-      )}
-      {loadError && (
-        <p role="alert" className="alert-error">
-          {loadError}
-        </p>
-      )}
-      {actionError && (
-        <p role="alert" className="alert-error">
-          {actionError}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+      {notice && <DoneBanner>{notice}</DoneBanner>}
+      {loadError && <ErrorBanner>{loadError}</ErrorBanner>}
+      {actionError && !suspendOpen && <ErrorBanner>{actionError}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
 
-      {!loading && !loadError && detail && (
-        <div className="stack-sections">
-          <div className="card">
-            <h3>通報情報</h3>
-            <dl className="detail-list">
-              <dt>状態</dt>
-              <dd>
-                <span
-                  className={
-                    detail.status === "pending" ? "badge badge-pending" : "badge badge-executed"
-                  }
-                >
-                  {detail.status === "pending" ? "未対応" : "対応済み"}
-                </span>
-                {detail.action_detail && `（${detail.action_detail}）`}
-              </dd>
-              <dt>通報対象</dt>
-              <dd>
-                {targetTypeLabel(detail.target_type)} #{detail.target_id}
-              </dd>
-              <dt>理由</dt>
-              <dd>{detail.reason_label}</dd>
-              <dt>詳細</dt>
-              <dd>{detail.detail ?? "—"}</dd>
-              <dt>通報者</dt>
-              <dd>
-                {detail.reporter.display_name ?? "（表示名なし）"}（{detail.reporter.email}）
-              </dd>
-              <dt>通報日時</dt>
-              <dd>{formatDateTime(detail.reported_at)}</dd>
-              <dt>対象ユーザーの状態</dt>
-              <dd>
-                ユーザー #{detail.target_user_id}：{userStateLabel(detail.target_user_state)}
-              </dd>
-            </dl>
-          </div>
+      {!loading && !loadError && detail && target && (
+        <>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+              gap: 16,
+            }}
+          >
+            <div className="card" style={{ gap: 12 }}>
+              <div className="row sp">
+                <div className="b">{targetHeading(detail.target_type)}</div>
+                {"is_deleted" in target && target.is_deleted && (
+                  <span className="pl n">削除済み</span>
+                )}
+              </div>
 
-          <div className="card">
-            <h3>通報された対象の内容</h3>
-            {detail.target.kind === "post" && (
-              <dl className="detail-list">
-                <dt>投稿ID</dt>
-                <dd>
-                  #{detail.target.post_id}
-                  {detail.target.reply_to_id != null &&
-                    `（投稿 #${detail.target.reply_to_id} へのコメント）`}
-                </dd>
-                <dt>投稿者</dt>
-                <dd>
-                  {detail.target.author_display_name ?? "（表示名なし）"}（ID:{" "}
-                  {detail.target.author_id}）
-                </dd>
-                <dt>公開範囲</dt>
-                <dd>
-                  {detail.target.visibility === "selected_departments"
-                    ? "選んだ学科だけ"
-                    : "学内全体"}
-                </dd>
-                <dt>投稿日時</dt>
-                <dd>
-                  {formatDateTime(detail.target.posted_at)}
-                  {detail.target.is_edited && "（編集済み）"}
-                </dd>
-                <dt>本文</dt>
-                <dd className="preserve-lines">{detail.target.body}</dd>
-                <dt>削除状態</dt>
-                <dd>{detail.target.is_deleted ? "削除済み" : "公開中"}</dd>
-                {detail.target.media.length > 0 && (
-                  <>
-                    <dt>添付</dt>
-                    <dd>
-                      {detail.target.media.map((m) => (
-                        <div key={m.sort_order}>
-                          <a href={m.url} target="_blank" rel="noreferrer">
-                            {m.file_kind === "video" ? "動画" : `写真 ${m.sort_order}`}
-                          </a>
-                        </div>
+              {target.kind === "post" && (
+                <>
+                  <div className="row">
+                    <div className="av" />
+                    <div>
+                      <div className="b">{target.author_display_name ?? "（表示名なし）"}</div>
+                      <div className="mut">
+                        投稿 #{target.post_id}・{formatDateTime(target.posted_at)}
+                        {target.is_edited && "（編集済み）"}
+                        {target.reply_to_id != null && `・投稿 #${target.reply_to_id} へのコメント`}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="t pre">{target.body}</div>
+                  {target.media.length > 0 && (
+                    <div className="row" style={{ flexWrap: "wrap" }}>
+                      {target.media.map((m) => (
+                        <a
+                          key={m.sort_order}
+                          className="mut"
+                          href={resolveAdminMediaUrl(m.url)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {m.file_kind === "video" ? "動画" : `写真 ${m.sort_order}`}
+                        </a>
                       ))}
-                    </dd>
-                  </>
-                )}
-              </dl>
-            )}
+                    </div>
+                  )}
+                </>
+              )}
 
-            {detail.target.kind === "event" && (
-              <dl className="detail-list">
-                <dt>イベント名</dt>
-                <dd>{detail.target.event_title}</dd>
-                <dt>主催者</dt>
-                <dd>
-                  {detail.target.organizer_display_name}（ID: {detail.target.organizer_id}）
-                </dd>
-                <dt>日時</dt>
-                <dd>
-                  {formatDateTime(detail.target.starts_at)} 〜{" "}
-                  {formatDateTime(detail.target.ends_at)}
-                </dd>
-                <dt>場所</dt>
-                <dd>{detail.target.place_display}</dd>
-                <dt>説明</dt>
-                <dd className="preserve-lines">{detail.target.description ?? "—"}</dd>
-                <dt>状態</dt>
-                <dd>
-                  {detail.target.is_deleted
-                    ? "削除済み"
-                    : detail.target.event_status === 2
-                      ? `中止（${detail.target.cancel_reason ?? ""}）`
-                      : "開催予定"}
-                </dd>
-              </dl>
-            )}
+              {target.kind === "event" && (
+                <>
+                  <div className="row">
+                    <div className="av" />
+                    <div>
+                      <div className="b">{target.event_title}</div>
+                      <div className="mut">
+                        イベント #{target.event_id}・主催：{target.organizer_display_name}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="kv">
+                    <KeyValue label="日時">
+                      {formatEventPeriod(target.starts_at, target.ends_at)}
+                    </KeyValue>
+                    <KeyValue label="場所">{target.place_display}</KeyValue>
+                    <KeyValue label="状態">
+                      {target.is_deleted
+                        ? "削除済み"
+                        : target.event_status === 2
+                          ? `中止（${target.cancel_reason ?? ""}）`
+                          : "開催予定"}
+                    </KeyValue>
+                  </div>
+                  <div className="t pre">{target.description ?? "（説明なし）"}</div>
+                </>
+              )}
 
-            {detail.target.kind === "user" && (
-              <dl className="detail-list">
-                <dt>表示名</dt>
-                <dd>{detail.target.display_name ?? "（表示名なし）"}</dd>
-                <dt>メール / 学籍番号</dt>
-                <dd>
-                  {detail.target.email}
-                  {detail.target.student_number ? ` / ${detail.target.student_number}` : ""}
-                </dd>
-                <dt>区分 / 所属</dt>
-                <dd>
-                  {detail.target.user_type === "staff" ? "教職員" : "学生"}
-                  {detail.target.department_name
-                    ? `（${detail.target.college ?? ""} ${detail.target.department_name}${detail.target.grade != null ? ` ${detail.target.grade}年` : ""}）`
-                    : ""}
-                </dd>
-                <dt>状態</dt>
-                <dd>{userStateLabel(detail.target.state)}</dd>
-                {detail.target.suspend_reason && (
-                  <>
-                    <dt>停止理由</dt>
-                    <dd>{detail.target.suspend_reason}</dd>
-                  </>
-                )}
-              </dl>
-            )}
+              {target.kind === "user" && (
+                <>
+                  <div className="row">
+                    <div className="av" />
+                    <div>
+                      <div className="b">{target.display_name ?? "（表示名なし）"}</div>
+                      <div className="mut">
+                        {target.email}
+                        {target.student_number ? `・${target.student_number}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="kv">
+                    <KeyValue label="区分">
+                      {target.user_type === "staff" ? "教職員" : "学生"}
+                      {target.department_name
+                        ? `（${[target.college, target.department_name, target.grade != null ? `${target.grade}年` : null].filter(Boolean).join("・")}）`
+                        : ""}
+                    </KeyValue>
+                    <KeyValue label="状態">{userStateLabel(target.state)}</KeyValue>
+                    {target.suspend_reason && (
+                      <KeyValue label="停止理由">{target.suspend_reason}</KeyValue>
+                    )}
+                  </div>
+                </>
+              )}
 
-            {detail.target.kind === "question" && (
-              <dl className="detail-list">
-                <dt>対象イベント</dt>
-                <dd>
-                  {detail.target.event_title}（ID: {detail.target.event_id}）
-                </dd>
-                <dt>投稿者</dt>
-                <dd>
-                  {detail.target.author_display_name ?? "（表示名なし）"}（ID:{" "}
-                  {detail.target.author_id}）
-                </dd>
-                <dt>投稿日時</dt>
-                <dd>{formatDateTime(detail.target.posted_at)}</dd>
-                <dt>内容</dt>
-                <dd className="preserve-lines">{detail.target.body}</dd>
-                <dt>削除状態</dt>
-                <dd>{detail.target.is_deleted ? "削除済み" : "公開中"}</dd>
-              </dl>
-            )}
+              {target.kind === "question" && (
+                <>
+                  <div className="row">
+                    <div className="av" />
+                    <div>
+                      <div className="b">{target.author_display_name ?? "（表示名なし）"}</div>
+                      <div className="mut">
+                        イベント「{target.event_title}」の質問・{formatDateTime(target.posted_at)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="t pre">{target.body}</div>
+                </>
+              )}
 
-            {detail.target.kind === "direct_message" && (
-              <dl className="detail-list">
-                <dt>ルームID</dt>
-                <dd>#{detail.target.room_id}</dd>
-                <dt>送信者</dt>
-                <dd>
-                  {detail.target.sender_display_name ?? "（表示名なし）"}（ID:{" "}
-                  {detail.target.sender_id}）
-                </dd>
-                <dt>送信日時</dt>
-                <dd>{formatDateTime(detail.target.sent_at)}</dd>
-                <dt>本文</dt>
-                <dd className="preserve-lines">{detail.target.body ?? "（添付のみ）"}</dd>
-                <dt>削除状態</dt>
-                <dd>{detail.target.is_deleted ? "削除済み" : "表示中"}</dd>
-              </dl>
-            )}
+              {target.kind === "direct_message" && (
+                <>
+                  <div className="row">
+                    <div className="av" />
+                    <div>
+                      <div className="b">{target.sender_display_name ?? "（表示名なし）"}</div>
+                      <div className="mut">
+                        DM ルーム #{target.room_id}・{formatDateTime(target.sent_at)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="t pre">{target.body ?? "（添付のみ）"}</div>
+                </>
+              )}
+            </div>
+
+            <div className="card" style={{ gap: 12 }}>
+              <div className="b">通報の内容</div>
+              <div className="kv">
+                <KeyValue label="理由">{detail.reason_label}</KeyValue>
+                <KeyValue label="通報者">
+                  {detail.reporter.display_name ?? "（表示名なし）"}（{detail.reporter.email}）
+                </KeyValue>
+                <KeyValue label="通報日時">{formatDateTime(detail.reported_at)}</KeyValue>
+                <KeyValue label="詳細">{detail.detail ?? "なし"}</KeyValue>
+                <KeyValue label="対象">
+                  {targetTypeLabel(detail.target_type)} #{detail.target_id}・
+                  {userStateLabel(detail.target_user_state)}
+                </KeyValue>
+                {detail.action_detail && <KeyValue label="対応">{detail.action_detail}</KeyValue>}
+              </div>
+            </div>
           </div>
 
           {detail.status === "pending" && (
-            <div className="card">
-              <h3>対応操作</h3>
-
-              {detail.target.kind === "post" && (
-                <div className="action-block">
-                  <button
-                    type="button"
-                    className="btn-danger"
-                    disabled={busyAction !== null}
-                    onClick={() => void handleDeletePost()}
-                  >
-                    {busyAction === "delete-post"
-                      ? "処理中..."
-                      : detail.target.is_deleted
-                        ? "対応済みにする（投稿は削除済み）"
-                        : "投稿を削除"}
-                  </button>
-                </div>
+            <div className="row">
+              {target.kind === "post" && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleDeletePost()}
+                >
+                  {busyAction === "delete-post"
+                    ? "処理中..."
+                    : target.is_deleted
+                      ? "対応済みにする（投稿は削除済み）"
+                      : "投稿を削除"}
+                </button>
               )}
-
-              {detail.target.kind === "event" && (
-                <div className="action-block">
-                  <button
-                    type="button"
-                    className={
-                      detail.target.is_deleted && !deletedByAdmin ? "btn-secondary" : "btn-danger"
-                    }
-                    disabled={busyAction !== null}
-                    onClick={() => void handleDeleteEvent()}
-                  >
-                    {busyAction === "delete-event"
-                      ? "処理中..."
-                      : detail.target.is_deleted && !deletedByAdmin
-                        ? "対応済みにする（イベントは削除済み）"
-                        : detail.target.is_deleted
-                          ? "対応済みにする（イベントを削除）"
-                          : "イベントを削除"}
-                  </button>
-                </div>
+              {target.kind === "event" && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleDeleteEvent()}
+                >
+                  {busyAction === "delete-event"
+                    ? "処理中..."
+                    : target.is_deleted && !deletedByAdmin
+                      ? "対応済みにする（イベントは削除済み）"
+                      : target.is_deleted
+                        ? "対応済みにする（イベントを削除）"
+                        : "イベントを削除"}
+                </button>
               )}
-
-              <div className="action-block stack-form narrow-form">
-                <label>
-                  停止理由（500 文字以内・必須）
-                  <textarea
-                    rows={3}
-                    value={suspendReason}
-                    onChange={(e) => setSuspendReason(e.target.value)}
-                    disabled={busyAction !== null || detail.target_user_state === "suspended"}
-                  />
-                </label>
-                <div className="button-row">
-                  <button
-                    type="button"
-                    className="btn-danger"
-                    disabled={busyAction !== null || detail.target_user_state === "suspended"}
-                    onClick={() => void handleSuspendUser()}
-                  >
-                    {busyAction === "suspend"
-                      ? "停止中..."
-                      : detail.target_user_state === "suspended"
-                        ? "対象アカウントは停止済み"
-                        : "アカウントを停止"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={busyAction !== null}
-                    onClick={() => void handleClose()}
-                  >
-                    {busyAction === "close" ? "処理中..." : "問題なしとして閉じる"}
-                  </button>
-                </div>
-              </div>
+              <button
+                type="button"
+                className="btn s"
+                disabled={busyAction !== null || userSuspended}
+                onClick={() => {
+                  setActionError(null);
+                  setSuspendOpen(true);
+                }}
+              >
+                {userSuspended ? "対象アカウントは停止済み" : "アカウントを停止"}
+              </button>
+              <button
+                type="button"
+                className="btn s"
+                disabled={busyAction !== null}
+                onClick={() => void handleClose()}
+              >
+                {busyAction === "close" ? "処理中..." : "問題なしとして閉じる"}
+              </button>
             </div>
           )}
-        </div>
+        </>
       )}
-    </section>
+
+      {suspendOpen && detail && (
+        // sd26-26〜37: 停止理由を書いて停止する(デザインの停止申請ダイアログと同じ形)
+        <Dialog
+          title="このアカウントを停止しますか？"
+          onClose={busyAction === "suspend" ? undefined : () => setSuspendOpen(false)}
+        >
+          <div className="t" style={{ color: "var(--sub)" }}>
+            ユーザー #{detail.target_user_id} を利用停止にし、この通報を対応済みにします。
+          </div>
+          <div className="fld" style={{ marginTop: 8 }}>
+            <label htmlFor="rd-suspend-reason">
+              停止理由<span className="rq">（必須・500 文字以内）</span>
+            </label>
+            <textarea
+              id="rd-suspend-reason"
+              className="in ta"
+              value={suspendReason}
+              onChange={(e) => setSuspendReason(e.target.value)}
+              disabled={busyAction !== null}
+            />
+          </div>
+          {actionError && (
+            <div className="t" role="alert" style={{ color: "var(--danger-ink)" }}>
+              {actionError}
+            </div>
+          )}
+          <div className="row acts">
+            <button
+              type="button"
+              className="btn s"
+              disabled={busyAction !== null}
+              onClick={() => setSuspendOpen(false)}
+            >
+              キャンセル
+            </button>
+            <button
+              type="button"
+              className="btn x"
+              disabled={busyAction !== null || userSuspended}
+              onClick={() => void handleSuspendUser()}
+            >
+              {busyAction === "suspend" ? "停止中..." : "停止する"}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </>
   );
+}
+
+function targetHeading(type: ReportTargetType): string {
+  switch (type) {
+    case "post":
+      return "通報された投稿";
+    case "event":
+      return "通報されたイベント";
+    case "user":
+      return "通報されたアカウント";
+    case "question":
+      return "通報された質問";
+    case "direct_message":
+      return "通報されたメッセージ";
+  }
 }

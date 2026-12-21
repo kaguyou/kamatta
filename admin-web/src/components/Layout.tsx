@@ -1,67 +1,72 @@
-import type { ReactNode } from "react";
-import type { AdminProfile } from "../api/profile";
+// 認証後の共通レイアウト。P2-Admin-* のサイドナビ(.sb)と本文(.ct)
+import { useState, type ReactNode } from "react";
 import type { AdminRoute } from "../routes";
+import { LogoutDialog } from "./LogoutDialog";
 
 type LayoutProps = {
   currentRoute: AdminRoute;
-  profile: AdminProfile | null;
   onNavigate: (route: AdminRoute) => void;
+  /** sd34-11〜15 でログアウトしたあと(ログイン画面へ戻す) */
+  onLoggedOut: () => void;
   children: ReactNode;
 };
 
+// デザインのサイドナビの順と文言
 const NAV_ITEMS: { route: AdminRoute; label: string }[] = [
-  { route: "logs", label: "ログ閲覧" },
-  { route: "admins", label: "管理者一覧" },
-  { route: "admins-new", label: "管理者追加" },
-  { route: "suspended-users", label: "停止済みアカウント" },
-  { route: "permission-requests", label: "権限申請閲覧" },
-  { route: "facilities", label: "学内マップ（施設状況）" },
-  { route: "profile", label: "プロフィール" },
-  { route: "reports", label: "通報対象閲覧" },
   { route: "search", label: "検索" },
   { route: "timeline", label: "タイムライン" },
   { route: "events", label: "イベント" },
+  { route: "facilities", label: "学内マップ（施設状況）" },
   { route: "event-calendar", label: "イベントカレンダー" },
+  { route: "logs", label: "ログ閲覧" },
+  { route: "reports", label: "通報対象閲覧" },
+  { route: "admins", label: "管理者一覧" },
+  { route: "admins-new", label: "管理者アカウント追加" },
+  { route: "suspended-users", label: "停止済みアカウント" },
+  { route: "permission-requests", label: "権限申請閲覧" },
+  { route: "profile", label: "管理者プロフィール" },
 ];
 
-export function Layout({ currentRoute, profile, onNavigate, children }: LayoutProps) {
+function isActive(item: AdminRoute, current: AdminRoute): boolean {
   return (
-    <div className="admin-shell">
-      <aside className="admin-sidebar">
-        <div className="admin-brand">
-          <h1>kamatta 管理</h1>
-          {profile && (
-            <p className="admin-user-summary">
-              <strong>{profile.admin_name}</strong>
-              <br />
-              <span>{profile.admin_email}</span>
-            </p>
-          )}
-        </div>
-        <nav aria-label="管理者メニュー">
-          <ul className="admin-nav-list">
-            {NAV_ITEMS.map((item) => {
-              const active =
-                currentRoute === item.route ||
-                (item.route === "profile" && currentRoute === "profile-edit") ||
-                (item.route === "reports" && currentRoute === "report-detail");
-              return (
-                <li key={item.route}>
-                  <button
-                    type="button"
-                    className={active ? "nav-button active" : "nav-button"}
-                    aria-current={active ? "page" : undefined}
-                    onClick={() => onNavigate(item.route)}
-                  >
-                    {item.label}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+    item === current ||
+    (item === "profile" && current === "profile-edit") ||
+    (item === "reports" && current === "report-detail")
+  );
+}
+
+export function Layout({ currentRoute, onNavigate, onLoggedOut, children }: LayoutProps) {
+  const [confirmLogout, setConfirmLogout] = useState(false);
+
+  return (
+    <div className="ad">
+      <aside className="sb">
+        <h2>学内SNS 管理</h2>
+        <nav aria-label="管理者メニュー" className="sb-nav">
+          {NAV_ITEMS.map((item) => {
+            const active = isActive(item.route, currentRoute);
+            return (
+              <button
+                key={item.route}
+                type="button"
+                className={active ? "nv on" : "nv"}
+                aria-current={active ? "page" : undefined}
+                onClick={() => onNavigate(item.route)}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </nav>
+        {/* sd34-9: ログアウトを押す(デザインはサイドナビの下端) */}
+        <button type="button" className="nv lo" onClick={() => setConfirmLogout(true)}>
+          ログアウト
+        </button>
       </aside>
-      <main className="admin-main">{children}</main>
+      <main className="ct">{children}</main>
+      {confirmLogout && (
+        <LogoutDialog onCancel={() => setConfirmLogout(false)} onLoggedOut={onLoggedOut} />
+      )}
     </div>
   );
 }
