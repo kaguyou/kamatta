@@ -1,6 +1,6 @@
 package jp.kamatta.app.ui
 
-// sd05 投稿詳細画面(本文・編集済み表示・コメント一覧・コメント送信・リアクション・削除)。
+// sd05 投稿詳細画面(本文・編集済み表示・コメント一覧・コメント送信・リアクション・削除)。fragment_post_detail.xml。
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -112,13 +112,13 @@ fun PostDetailScreen(
             }
             ui.post != null -> {
                 val mainPost = ui.post!!
+                // fragment_post_detail.xml: 投稿のカード → 「コメント N件」(上 12) → コメントの小さいカード(最初は上 12、以降は 6)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (ui.errorMessage != null) {
-                        item { ErrorBanner(message = ui.errorMessage.orEmpty()) }
+                        item { ErrorBanner(message = ui.errorMessage.orEmpty(), modifier = Modifier.padding(bottom = 10.dp)) }
                     }
 
                     item {
@@ -139,17 +139,17 @@ fun PostDetailScreen(
                             fontSize = KamattaTextSize.T13,
                             fontWeight = FontWeight.Bold,
                             color = KamattaColors.TextPrimary,
-                            modifier = Modifier.padding(start = 2.dp, top = 8.dp, end = 2.dp),
+                            modifier = Modifier.padding(start = 2.dp, top = 14.dp, end = 2.dp),
                         )
                     }
 
                     if (ui.comments.isEmpty()) {
                         item {
-                            EmptyStateBox(text = "まだコメントはありません。")
+                            EmptyStateBox(text = "まだコメントはありません。", modifier = Modifier.padding(top = 12.dp))
                         }
                     } else {
-                        items(ui.comments, key = { it.postId }) { comment ->
-                            PostCard(
+                        itemsIndexed(ui.comments, key = { _, c -> c.postId }) { index, comment ->
+                            CommentCard(
                                 post = comment,
                                 onToggleLike = { scope.launch { presenter.toggleLike(comment.postId) } },
                                 onToggleShare = { scope.launch { presenter.toggleShare(comment.postId) } },
@@ -158,6 +158,7 @@ fun PostDetailScreen(
                                 },
                                 onClickAuthor = onOpenUserProfile,
                                 onReport = onReportPost?.let { report -> { report(comment.postId) } },
+                                modifier = Modifier.padding(top = if (index == 0) 12.dp else 6.dp),
                             )
                         }
                     }
