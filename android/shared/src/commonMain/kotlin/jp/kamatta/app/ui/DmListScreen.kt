@@ -12,18 +12,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,9 +31,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import jp.kamatta.app.data.DmRoomSummary
-import jp.kamatta.app.util.formatJstMonthDayTime
+import jp.kamatta.app.util.formatRelativeTime
 import kotlinx.coroutines.launch
 
 @Composable
@@ -63,70 +58,38 @@ fun DmListScreen(
         if (state.sessionExpired) onSessionExpired()
     }
 
+    // トップバー(丸いプロフィール・「DM」・通知ベル)は HomePlaceholderScreen が出す(fragment_dm.xml)
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(KamattaColors.Background),
     ) {
         state.errorMessage?.let { msg ->
-            Surface(
-                color = KamattaColors.ErrorContainer,
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = msg,
-                        color = KamattaColors.ErrorDark,
-                        fontSize = 13.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { scope.launch { presenter.load() } }) {
-                        Text("再試行", fontSize = 12.sp)
-                    }
-                }
-            }
+            ErrorBanner(
+                message = msg,
+                onRetry = { scope.launch { presenter.load() } },
+                retryText = "再試行",
+                modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
+            )
         }
 
         if (state.isLoading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+            LoadingBox()
         } else if (state.rooms.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "ダイレクトメッセージはまだありません",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "検索タブのユーザー検索から相手を選んでトークを始められます。",
-                        fontSize = 13.sp,
-                        color = KamattaColors.TextSecondary,
-                    )
-                }
+            Column(modifier = Modifier.padding(16.dp)) {
+                EmptyStateBox(text = "ダイレクトメッセージはまだありません\n検索タブのユーザー検索から相手を選んでトークを始められます。")
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(state.rooms, key = { it.roomId }) { room ->
                     DmRoomRow(room = room, onClick = { onOpenRoom(room.roomId) })
-                    HorizontalDivider(color = KamattaColors.Border)
                 }
             }
         }
     }
 }
 
+/** DM 一覧の 1 行(fragment_dm.xml btn3: 白・下に border の線・高さ 68 以上・アバター 40dp)。 */
 @Composable
 private fun DmRoomRow(
     room: DmRoomSummary,
@@ -135,18 +98,19 @@ private fun DmRoomRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 68.dp)
             .background(KamattaColors.Surface)
+            .bottomBorder(KamattaColors.Border)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         UserAvatar(
             iconUrl = room.partner.iconUrl,
             displayName = room.partner.displayName,
-            size = 42.dp,
-            fontSize = 16.sp,
+            size = 40.dp,
         )
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -154,60 +118,54 @@ private fun DmRoomRow(
             ) {
                 Text(
                     text = room.partner.displayName.ifEmpty { "利用者" },
-                    fontSize = 14.sp,
+                    fontSize = KamattaTextSize.T14,
                     fontWeight = FontWeight.Bold,
                     color = KamattaColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 if (room.partner.isStaff) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = KamattaColors.PrimaryContainer,
-                    ) {
-                        Text(
-                            text = "教職員",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.OnPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
+                    StatusBadge("教職員", KamattaColors.PrimaryContainer, KamattaColors.OnPrimaryContainer)
                 }
                 room.partner.inactiveStatusLabel()?.let { label ->
-                    Text(text = "($label)", fontSize = 11.sp, color = KamattaColors.TextSecondary)
+                    Text(text = "($label)", fontSize = KamattaTextSize.T11, color = KamattaColors.TextSecondary)
                 }
             }
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = room.previewText(),
-                fontSize = 12.sp,
+                fontSize = KamattaTextSize.T12,
                 color = KamattaColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End) {
             room.lastMessageAt?.let { ts ->
+                // fragment_dm.xml: 「10分前」「1時間前」「昨日」
                 Text(
-                    text = formatJstMonthDayTime(ts),
-                    fontSize = 11.sp,
+                    text = formatRelativeTime(ts, yesterdayLabel = true),
+                    fontSize = KamattaTextSize.T12,
                     color = KamattaColors.TextSecondary,
                 )
             }
             if (room.unreadCount > 0) {
-                Spacer(modifier = Modifier.height(4.dp))
+                // 未読数(bg_oval_primary: 高さ 20・左右 6・12sp 太字)
                 Box(
                     modifier = Modifier
+                        .padding(top = 4.dp)
+                        .height(20.dp)
+                        .widthIn(min = 20.dp)
                         .clip(CircleShape)
                         .background(KamattaColors.Primary)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                        .padding(horizontal = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = room.unreadCount.toString(),
-                        fontSize = 11.sp,
+                        fontSize = KamattaTextSize.T12,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
                     )

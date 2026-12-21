@@ -606,6 +606,25 @@ class SocialPresentersTest {
     }
 
     @Test
+    fun sd20ProfileEditPresenterKeepsUnsavedEditsWhenReentered() = runTest {
+        val api = FakeSocialApi()
+        val presenter = ProfileEditPresenter(api, InMemorySocialTokenStorage(), FakeSocialMediaPicker(MediaPickResult.Cancelled))
+        presenter.loadIfNeeded()
+        val loadedName = presenter.state.value.displayName
+
+        // 通知画面へ行って戻ると、画面は同じ Presenter でもう一度 loadIfNeeded を呼ぶ。未保存の編集は残る
+        presenter.updateDisplayName("${loadedName}(編集中)")
+        presenter.updateBio("書きかけ")
+        presenter.loadIfNeeded()
+        assertEquals("${loadedName}(編集中)", presenter.state.value.displayName)
+        assertEquals("書きかけ", presenter.state.value.bio)
+
+        // 明示の load は今までどおり読み直す
+        presenter.load()
+        assertEquals(loadedName, presenter.state.value.displayName)
+    }
+
+    @Test
     fun sd20ProfileEditPresenterCountsEmojiAsOneCharacterLikeBackend() = runTest {
         val api = FakeSocialApi()
         val presenter = ProfileEditPresenter(api, InMemorySocialTokenStorage(), FakeSocialMediaPicker(MediaPickResult.Cancelled))

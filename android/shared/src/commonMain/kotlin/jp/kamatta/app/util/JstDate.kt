@@ -341,3 +341,53 @@ fun splitJstDateTime(raw: String): Pair<String, String>? {
     if (JstDate.parse(parts[0]) == null || parseHourMinute(parts[1]) == null) return null
     return parts[0] to parts[1]
 }
+
+/**
+ * 投稿・通知・DM などの相対時刻(デザインの「10分前」「1時間前」「3日前」)。
+ * 1 分未満は「たった今」、1 時間未満は「N分前」、24 時間未満は「N時間前」、7 日未満は「N日前」、
+ * それより前は日本時間の日付(今年なら `M/d`、違う年なら `yyyy/M/d`)。
+ * [yesterdayLabel] が true の画面(DM 一覧の「昨日」)は、24 時間以上前の日付を日本時間の暦日の差で数える:
+ * 前日なら「昨日」、2〜6 日前なら「N日前」、7 日以上前なら日付。経過時間で数えると、前日の 0:30 が「昨日」なのに
+ * 前々日の 23:30 が「1日前」になり、古いほうが新しく見えるため(並びの順と表示の順を揃える)。
+ * 未来の時刻(端末の時計のずれ)は「たった今」。読めない文字列はそのまま返す。テストでは [nowEpochSeconds] を渡す。
+ */
+@OptIn(ExperimentalTime::class)
+fun formatRelativeTime(
+    iso: String,
+    nowEpochSeconds: Long = Clock.System.now().epochSeconds,
+    yesterdayLabel: Boolean = false,
+): String {
+    val then = isoToEpochSeconds(iso) ?: return iso
+    val diff = nowEpochSeconds - then
+    return when {
+        diff < 60 -> "たった今"
+        diff < 3600 -> "${diff / 60}分前"
+        diff < SECONDS_PER_DAY -> "${diff / 3600}時間前"
+        yesterdayLabel -> {
+            val calendarDays = todayJstDate(nowEpochSeconds).toEpochDay() - todayJstDate(then).toEpochDay()
+            when {
+                calendarDays <= 1L -> "昨日"
+                calendarDays < 7L -> "${calendarDays}日前"
+                else -> formatJstShortDate(then, nowEpochSeconds)
+            }
+        }
+        diff < 7 * SECONDS_PER_DAY -> "${diff / SECONDS_PER_DAY}日前"
+        else -> formatJstShortDate(then, nowEpochSeconds)
+    }
+}
+
+/** 相対時刻の古いほう: 日本時間の日付(今年なら `M/d`、違う年なら `yyyy/M/d`)。 */
+private fun formatJstShortDate(epochSeconds: Long, nowEpochSeconds: Long): String {
+    val date = todayJstDate(epochSeconds)
+    return if (date.year == todayJstDate(nowEpochSeconds).year) {
+        "${date.month}/${date.day}"
+    } else {
+        "${date.year}/${date.month}/${date.day}"
+    }
+}
+
+/** イベントの日時を日本時間の `M/d (曜) HH:mm` にする(fragment_events.xml の「11/14 (金) 17:00」)。読めなければそのまま返す。 */
+fun formatJstEventDateTime(iso: String): String {
+    val dt = parseIsoToJstDateTime(iso) ?: return iso
+    return "${dt.date.month}/${dt.date.day} (${dt.date.dayOfWeekLabel()}) ${dt.timeText()}"
+}
