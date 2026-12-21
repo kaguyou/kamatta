@@ -72,6 +72,52 @@ fun notificationKindLabel(kind: Int): String = when (kind) {
     else -> "お知らせ"
 }
 
+/**
+ * 通知の 1 行に出す文(fragment_notifications.xml)。
+ * [actorName] があれば太字で頭に出し、[joiner](「さんが」か「さん: 」)でつなぐ。[quote] は見出しの下の箱の 2 行目に出す補足。
+ */
+data class NotificationText(
+    val actorName: String?,
+    val joiner: String,
+    val message: String,
+    val quote: String?,
+)
+
+/** イベントの中止の通知(10)の本文は「「題」は中止しました: 理由」(backend/src/app/events.rs)。 */
+private const val CANCEL_MARKER = "」は中止しました: "
+
+/**
+ * 通知の本文(backend が作る `detail`)から、レイアウトの見出しの形を作る。
+ * - いいね・共有・フォロー(1・2・4): 「名前さんがあなたの投稿にいいねしました」(本文のまま)
+ * - 返信(3): 「名前さんがあなたの投稿に返信しました」(返信の本文は reply_body で下に出すので見出しに入れない)
+ * - イベントの中止(10): 「参加中のイベントが中止になりました」と、箱の 2 行目に「理由：…」
+ * - そのほか(「接頭: 中身」の形): 見出しは接頭、中身はイベントの題・引用と同じでなければ箱の 2 行目に出す
+ */
+fun notificationText(item: NotificationItem): NotificationText {
+    val actor = item.actor?.displayName?.ifBlank { null }
+    val kind = item.notificationKind
+    if (kind == 10) {
+        val reason = item.detail.substringAfter(CANCEL_MARKER, missingDelimiterValue = "").trim()
+        return NotificationText(
+            actorName = null,
+            joiner = "",
+            message = "参加中のイベントが中止になりました",
+            quote = reason.ifEmpty { null }?.let { "理由：$it" },
+        )
+    }
+    val joiner = if (kind in 1..4) "さんが" else "さん: "
+    if (kind == 3) {
+        return NotificationText(actor, joiner, "あなたの投稿に返信しました", null)
+    }
+    val separator = item.detail.indexOf(": ")
+    if (separator < 0) return NotificationText(actor, joiner, item.detail, null)
+    val head = item.detail.substring(0, separator)
+    val rest = item.detail.substring(separator + 2).trim()
+    val duplicated = rest.isEmpty() ||
+        listOfNotNull(item.eventTitle, item.targetPostPreview).any { it.startsWith(rest) || rest.startsWith(it) }
+    return NotificationText(actor, joiner, head, if (duplicated) null else rest)
+}
+
 @Composable
 fun NotificationsScreen(
     presenter: NotificationsPresenter,
@@ -183,15 +229,17 @@ private fun NotificationRow(item: NotificationItem, onClick: () -> Unit) {
             }
         }
         Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+            val text = notificationText(item)
+            // 見出し: 太字の名前 + 「さんが…しました」 + 小さい相対時刻(notifications_t06 の <b> と <small>)
             Text(
                 text = buildAnnotatedString {
-                    if (actorName != null) {
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(actorName) }
-                        append(" さん: ")
+                    if (text.actorName != null) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text.actorName) }
+                        append(text.joiner)
                     }
-                    append(item.detail)
+                    append(text.message)
                     withStyle(SpanStyle(color = KamattaColors.TextSecondary, fontSize = KamattaTextSize.T12)) {
-                        append("  ")
+                        append(" ")
                         append(formatRelativeTime(item.createdAt))
                     }
                 },
@@ -199,14 +247,15 @@ private fun NotificationRow(item: NotificationItem, onClick: () -> Unit) {
                 lineHeight = 22.sp,
                 color = KamattaColors.TextPrimary,
             )
-            // sd16-9: 返信の通知は自分の投稿を引用の箱で出し、返信の内容を出す
+            // sd16-9: 投稿の通知は自分の投稿を引用の箱で出す(返信のときは 1 行、ほかは 3 行まで)
             item.targetPostPreview?.let { preview ->
-                NotificationQuoteBox(alert = false) {
+                NotificationQuoteBox(style = QuoteStyle.Post) {
                     Text(
                         text = preview,
                         fontSize = KamattaTextSize.T13,
+                        lineHeight = 19.5.sp,
                         color = KamattaColors.TextSecondary,
-                        maxLines = 3,
+                        maxLines = if (item.replyBody != null) 1 else 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -215,35 +264,69 @@ private fun NotificationRow(item: NotificationItem, onClick: () -> Unit) {
                 Text(
                     text = reply,
                     fontSize = KamattaTextSize.T14,
+                    lineHeight = 21.sp,
                     color = KamattaColors.TextPrimary,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = 14.dp),
                 )
             }
-            item.eventTitle?.let { title ->
-                NotificationQuoteBox(alert = alert) {
-                    Text(
-                        text = title,
-                        fontSize = KamattaTextSize.T13,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
-                    )
+            // イベントの通知: 題(太字)と補足(中止は理由)の箱。中止・変更・削除は赤い箱
+            if (item.eventTitle != null || (item.targetPostPreview == null && text.quote != null)) {
+                NotificationQuoteBox(style = if (alert) QuoteStyle.Alert else QuoteStyle.Event) {
+                    Column {
+                        item.eventTitle?.let { title ->
+                            Text(
+                                text = title,
+                                fontSize = KamattaTextSize.T13,
+                                fontWeight = FontWeight.Bold,
+                                color = KamattaColors.TextPrimary,
+                            )
+                        }
+                        text.quote?.let { quote ->
+                            Text(
+                                text = quote,
+                                fontSize = KamattaTextSize.T13,
+                                lineHeight = 19.5.sp,
+                                color = if (alert) KamattaColors.C7A1C12 else KamattaColors.TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/** 引用の箱(角丸 12・線 border。中止などは error_container の地と淡い赤の線)。 */
+/** 引用の箱の地と線。 */
+private enum class QuoteStyle {
+    /** 投稿の引用(bg_r12_background_line_border)。 */
+    Post,
+
+    /** イベント(bg_r12_clear_line_border: 地なし・線だけ)。 */
+    Event,
+
+    /** 中止・変更・削除(bg_r12_error_container_line_c_f5c2bc)。 */
+    Alert,
+}
+
+/** 引用の箱(角丸 12・内側 13/9。地と線は [style])。 */
 @Composable
-private fun NotificationQuoteBox(alert: Boolean, content: @Composable () -> Unit) {
+private fun NotificationQuoteBox(style: QuoteStyle, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = Modifier
             .padding(top = 6.dp)
             .fillMaxWidth()
             .clip(shape)
-            .background(if (alert) KamattaColors.ErrorContainer else KamattaColors.Background)
-            .border(1.dp, if (alert) KamattaColors.CF5C2BC else KamattaColors.Border, shape)
+            .then(
+                when (style) {
+                    QuoteStyle.Post -> Modifier.background(KamattaColors.Background)
+                    QuoteStyle.Event -> Modifier
+                    QuoteStyle.Alert -> Modifier.background(KamattaColors.ErrorContainer)
+                },
+            )
+            .border(1.dp, if (style == QuoteStyle.Alert) KamattaColors.CF5C2BC else KamattaColors.Border, shape)
             .padding(horizontal = 13.dp, vertical = 9.dp),
     ) {
         content()
