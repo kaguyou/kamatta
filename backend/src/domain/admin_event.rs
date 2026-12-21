@@ -163,6 +163,10 @@ pub struct AdminEventCalendarItem {
     pub ends_at: DateTime<Utc>,
     pub venue_type: i32,
     pub place_display: String,
+    /// 右欄の「56 / 60人」(管理 Web のデザイン P2-Admin-Calendar)。数え方は一覧(sd36)と同じ
+    pub has_capacity: bool,
+    pub capacity: Option<i32>,
+    pub participant_count: i64,
     pub event_status: i32,
     pub display_status: AdminEventDisplayStatus,
     pub cancel_reason: Option<String>,

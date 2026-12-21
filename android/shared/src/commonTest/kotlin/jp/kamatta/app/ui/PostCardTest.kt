@@ -2,6 +2,8 @@ package jp.kamatta.app.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 class PostCardTest {
     @Test
@@ -13,5 +15,22 @@ class PostCardTest {
         assertEquals("1/1 08:05", formatPostedAt("2026-12-31T23:05:00Z"))
         // 読めないものはそのまま
         assertEquals("不明", formatPostedAt("不明"))
+    }
+
+    @Test
+    fun 押す先が無い投稿詳細ではコメントは押せない数だけの表示にする() {
+        // 投稿詳細の本体とコメントは onClickComment も onClick も渡さない。
+        // 以前は空の処理 {} を付けて、押しても何も起きないボタンを TalkBack が押せると読んでいた
+        assertNull(commentActionClick(onClickComment = null, onClick = null))
+    }
+
+    @Test
+    fun コメントの押す先はコメント用を先にしカードの押す先で補う() {
+        val openComments: () -> Unit = {}
+        val openPost: () -> Unit = {}
+        // タイムライン・検索: コメント用を渡している
+        assertSame(openComments, commentActionClick(onClickComment = openComments, onClick = openPost))
+        // プロフィール: カードの押す先(投稿詳細)だけ
+        assertSame(openPost, commentActionClick(onClickComment = null, onClick = openPost))
     }
 }

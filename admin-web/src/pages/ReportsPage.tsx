@@ -8,7 +8,8 @@ import {
   type ReportListItem,
   type ReportStatusFilter,
 } from "../api/reports";
-import { formatDateTime } from "../routes";
+import { ErrorBanner } from "../components/Banner";
+import { formatDateTime } from "../utils/dateFormat";
 
 type ReportsPageProps = {
   onSelectReport: (reportId: number) => void;
@@ -55,27 +56,27 @@ export function ReportsPage({ onSelectReport, onUnauthorized }: ReportsPageProps
   }, [statusFilter, onUnauthorized]);
 
   return (
-    <section>
-      <h2>通報対象閲覧</h2>
+    <>
+      <h1>通報対象閲覧</h1>
 
       {counts && (
-        <div className="summary-grid" aria-label="管理ダッシュボード件数">
-          <div className="card summary-card">
-            <span className="muted">未対応の通報</span>
-            <strong className="summary-value">{counts.pending_reports} 件</strong>
+        <div className="st" aria-label="管理ダッシュボード件数">
+          <div className="card">
+            <span className="mut">未対応の通報</span>
+            <b>{counts.pending_reports} 件</b>
           </div>
-          <div className="card summary-card">
-            <span className="muted">停止済みアカウント</span>
-            <strong className="summary-value">{counts.suspended_users} 件</strong>
+          <div className="card">
+            <span className="mut">停止済みアカウント</span>
+            <b>{counts.suspended_users} 件</b>
           </div>
-          <div className="card summary-card">
-            <span className="muted">承認待ちの権限申請</span>
-            <strong className="summary-value">{counts.pending_permission_requests} 件</strong>
+          <div className="card">
+            <span className="mut">承認待ちの権限申請</span>
+            <b>{counts.pending_permission_requests} 件</b>
           </div>
         </div>
       )}
 
-      <div className="tab-bar" role="tablist" aria-label="通報の状態フィルタ">
+      <div className="tb" role="tablist" aria-label="通報の状態フィルタ">
         {(
           [
             { key: "pending", label: "未対応" },
@@ -88,7 +89,7 @@ export function ReportsPage({ onSelectReport, onUnauthorized }: ReportsPageProps
             type="button"
             role="tab"
             aria-selected={statusFilter === tab.key}
-            className={statusFilter === tab.key ? "tab-button active" : "tab-button"}
+            className={statusFilter === tab.key ? "on" : undefined}
             onClick={() => selectStatus(tab.key)}
           >
             {tab.label}
@@ -96,77 +97,68 @@ export function ReportsPage({ onSelectReport, onUnauthorized }: ReportsPageProps
         ))}
       </div>
 
-      {loadError && (
-        <p role="alert" className="alert-error">
-          {loadError}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+      {loadError && <ErrorBanner>{loadError}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
 
       {!loading && !loadError && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>種別</th>
-              <th>対象の概要</th>
-              <th>通報理由</th>
-              <th>通報日時</th>
-              <th>状態</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reports.length === 0 ? (
+        <div className="card">
+          <table>
+            <thead>
               <tr>
-                <td colSpan={7} className="empty-cell">
-                  該当する通報はありません。
-                </td>
+                <th>通報</th>
+                <th>種別</th>
+                <th>対象</th>
+                <th>理由</th>
+                <th>通報日時</th>
+                <th>状態</th>
+                <th></th>
               </tr>
-            ) : (
-              reports.map((report) => (
-                <tr key={report.report_id}>
-                  <td>#{report.report_id}</td>
-                  <td>
-                    <span className="badge badge-self">{targetTypeLabel(report.target_type)}</span>
-                  </td>
-                  <td>
-                    <div>{report.target_summary || "（内容なし）"}</div>
-                    <span className="muted">
-                      対象ユーザー:{" "}
-                      {report.target_user_display_name ?? `ID:${report.target_user_id}`}
-                    </span>
-                  </td>
-                  <td>
-                    <div>{report.reason_label}</div>
-                    {report.detail && <span className="muted">{report.detail}</span>}
-                  </td>
-                  <td>{formatDateTime(report.reported_at)}</td>
-                  <td>
-                    <span
-                      className={
-                        report.status === "pending" ? "badge badge-pending" : "badge badge-executed"
-                      }
-                    >
-                      {report.status === "pending" ? "未対応" : "対応済み"}
-                    </span>
-                    {report.action_detail && <div className="muted">{report.action_detail}</div>}
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={() => onSelectReport(report.report_id)}
-                    >
-                      詳細
-                    </button>
+            </thead>
+            <tbody>
+              {reports.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="empty">
+                    該当する通報はありません。
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                reports.map((report) => (
+                  <tr key={report.report_id}>
+                    <td className="nw">#{report.report_id}</td>
+                    <td className="nw">{targetTypeLabel(report.target_type)}</td>
+                    <td>
+                      <div>{report.target_summary || "（内容なし）"}</div>
+                      <div className="mut">
+                        {report.target_user_display_name ?? `ユーザー #${report.target_user_id}`}
+                      </div>
+                    </td>
+                    <td>
+                      <div>{report.reason_label}</div>
+                      {report.detail && <div className="mut">{report.detail}</div>}
+                    </td>
+                    <td className="nw">{formatDateTime(report.reported_at)}</td>
+                    <td>
+                      <span className={report.status === "pending" ? "pill r" : "pill"}>
+                        {report.status === "pending" ? "未対応" : "対応済み"}
+                      </span>
+                      {report.action_detail && <div className="mut">{report.action_detail}</div>}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn s m"
+                        onClick={() => onSelectReport(report.report_id)}
+                      >
+                        詳細
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
-    </section>
+    </>
   );
 }

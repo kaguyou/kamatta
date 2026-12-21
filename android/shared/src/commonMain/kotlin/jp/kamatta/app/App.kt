@@ -1,7 +1,11 @@
 package jp.kamatta.app
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -66,6 +72,10 @@ import jp.kamatta.app.ui.FollowListTab
 import jp.kamatta.app.ui.HomePlaceholderScreen
 import jp.kamatta.app.ui.HomeTab
 import jp.kamatta.app.ui.KamattaTheme
+import jp.kamatta.app.ui.ProvideTopBarActions
+import jp.kamatta.app.ui.KamattaToast
+import jp.kamatta.app.ui.KamattaColors
+import jp.kamatta.app.ui.KamattaBottomNav
 import jp.kamatta.app.ui.LocalApiBaseUrl
 import jp.kamatta.app.ui.LoginPresenter
 import jp.kamatta.app.ui.LoginScreen
@@ -98,8 +108,9 @@ import jp.kamatta.app.ui.UserProfilePresenter
 import jp.kamatta.app.ui.UserProfileScreen
 import jp.kamatta.app.ui.UserProfileTab
 import kotlinx.coroutines.launch
+import kotlin.reflect.KClass
 
-private sealed interface AppScreen {
+internal sealed interface AppScreen {
     data object CheckingSession : AppScreen
     data class Login(val initialMessage: String? = null) : AppScreen
     data object Register : AppScreen
@@ -116,10 +127,12 @@ private sealed interface AppScreen {
         val returnTo: AppScreen,
         val initialTab: UserProfileTab = UserProfileTab.POSTS,
     ) : AppScreen
-    data object Notifications : AppScreen
+    /** sd16 通知。returnTo は通知ベルを押した画面(戻るでそこへ帰る)。 */
+    data class Notifications(val returnTo: AppScreen = Home()) : AppScreen
     data class Report(val kind: ReportTargetKind, val targetId: Long, val returnTo: AppScreen) : AppScreen
     data class Filter(val tab: TimelineTab, val initialFilter: PostFilter) : AppScreen
-    data object Settings : AppScreen
+    /** sd23 設定。プロフィールの歯車から開くので、戻る先は開いたプロフィール。 */
+    data class Settings(val returnTo: AppScreen = Profile()) : AppScreen
     /** sd08 イベント詳細。returnTo は「戻る」で戻る画面。 */
     data class EventDetail(val eventId: Long, val returnTo: AppScreen) : AppScreen
     /** sd09 イベント投稿・編集。eventId が null なら新規。 */
@@ -147,6 +160,124 @@ private sealed interface AppScreen {
         val initialDate: String,
         val returnTo: AppScreen = AppScreen.Calendar(),
     ) : AppScreen
+}
+
+/** 通知ベルで開く通知画面。戻る先はベルを押した画面。通知画面の上で押したときはそのまま。 */
+internal fun notificationsFrom(current: AppScreen): AppScreen =
+    if (current is AppScreen.Notifications) current else AppScreen.Notifications(returnTo = current)
+
+/** 画面の「戻る」先。決まった戻る先を持たない画面(ホーム・ログインなど)は null。 */
+internal fun AppScreen.returnTarget(): AppScreen? = when (this) {
+    is AppScreen.PostDetail -> returnTo
+    is AppScreen.FollowList -> returnTo
+    is AppScreen.UserProfile -> returnTo
+    is AppScreen.Notifications -> returnTo
+    is AppScreen.Report -> returnTo
+    is AppScreen.Settings -> returnTo
+    is AppScreen.EventDetail -> returnTo
+    is AppScreen.EventEditor -> returnTo
+    is AppScreen.Calendar -> returnTo
+    is AppScreen.DmChat -> returnTo
+    is AppScreen.ScheduleEditor -> returnTo
+    else -> null
+}
+
+/** [screen] から戻る先をたどって [target] に着くか([screen] 自身も含む)。 */
+internal fun returnChainContains(screen: AppScreen, target: AppScreen): Boolean {
+    var cursor: AppScreen? = screen
+    while (cursor != null) {
+        if (cursor == target) return true
+        cursor = cursor.returnTarget()
+    }
+    return false
+}
+
+/** 画面を離れるときに読み直すもの(戻る・下部ナビで同じものを使う)。 */
+internal enum class LeaveRefresh {
+    /** タイムライン(投稿詳細から離れたとき)。 */
+    TIMELINE,
+
+    /** イベント一覧(イベント詳細から離れたとき)。 */
+    EVENT_LIST,
+
+    /** DM 一覧(DM トークから離れたとき)。 */
+    DM_LIST,
+
+    /** 学内マップの予定(マップに着いたとき)。 */
+    MAP_SCHEDULES,
+
+    /** カレンダー(カレンダーに着いたとき)。 */
+    CALENDAR,
+
+    /** 検索の発見(検索に着いたとき。結果を出している間は読み直さない)。 */
+    SEARCH_DISCOVER,
+}
+
+/**
+ * 下部ナビで [from] からタブ [tab] へ移るときの読み直し。戻るボタンでの後始末(投稿詳細はタイムライン、イベント詳細は
+ * イベント一覧、DM トークは DM 一覧)と、着いた先の読み直し(マップの予定・検索の発見)を同じにする。
+ * ホームのタブどうしの切り替えは今までどおり何もしない。
+ */
+internal fun bottomNavRefreshes(from: AppScreen, tab: HomeTab): Set<LeaveRefresh> {
+    if (from is AppScreen.Home) return emptySet()
+    return leaveRefreshes(from, AppScreen.Home(tab))
+}
+
+/** [from] を離れて [dest] に着くときの読み直し。イベント詳細の「戻る」(backFromDetail)と下部ナビで使う。 */
+internal fun leaveRefreshes(from: AppScreen, dest: AppScreen): Set<LeaveRefresh> = buildSet {
+    when (from) {
+        is AppScreen.PostDetail -> add(LeaveRefresh.TIMELINE)
+        is AppScreen.EventDetail -> add(LeaveRefresh.EVENT_LIST)
+        is AppScreen.DmChat -> add(LeaveRefresh.DM_LIST)
+        else -> Unit
+    }
+    when {
+        dest == AppScreen.Home(HomeTab.MAP) -> add(LeaveRefresh.MAP_SCHEDULES)
+        dest is AppScreen.Calendar -> add(LeaveRefresh.CALENDAR)
+        dest == AppScreen.Home(HomeTab.SEARCH) -> add(LeaveRefresh.SEARCH_DISCOVER)
+    }
+}
+
+/**
+ * 通知ベルで離れた画面の Presenter を、画面ごとに預かる。通知画面から戻ったとき、同じ Presenter を使い直して
+ * 入力中の文字(DM・コメント)や未保存の編集(プロフィール編集)を残す。
+ * ベルを何度たどっても(DM トーク → ベル → 通知 → 投稿詳細 → ベル)、戻る道が残っている画面の分は残す。
+ * 預けた画面が戻る先のどこにも無くなったら(下部ナビで別のタブへ移った・戻って通り過ぎたなど)、その分だけ捨てる。
+ */
+internal class ParkedPresenters {
+    private var active: Pair<AppScreen, Any>? = null
+    private val parked = mutableMapOf<AppScreen, Any>()
+
+    /** いま表示している画面とその Presenter を覚える。 */
+    fun setActive(screen: AppScreen, presenter: Any) {
+        active = screen to presenter
+    }
+
+    /** [current] を離れる前に、その Presenter を預ける(覚えている画面が [current] でなければ何も預けない)。 */
+    fun park(current: AppScreen) {
+        val (screen, presenter) = active?.takeIf { it.first == current } ?: return
+        parked[screen] = presenter
+    }
+
+    /** [screen] に預けた [type] の Presenter があれば取り出す(取り出したらその画面の預かりは空になる)。 */
+    fun <T : Any> take(screen: AppScreen, type: KClass<T>): T? {
+        val presenter = parked[screen] ?: return null
+        if (!type.isInstance(presenter)) return null
+        parked.remove(screen)
+        @Suppress("UNCHECKED_CAST")
+        return presenter as T
+    }
+
+    /** 預けた画面のうち、[current] から戻る先をたどって着けないものを捨てる。 */
+    fun discardUnreachable(current: AppScreen) {
+        parked.keys.removeAll { key -> !returnChainContains(current, key) }
+    }
+
+    /** ログイン・ログアウトで全部捨てる。 */
+    fun clear() {
+        active = null
+        parked.clear()
+    }
 }
 
 @OptIn(ExperimentalCoilApi::class)
@@ -209,6 +340,8 @@ fun App(
     }
     var dmRefreshSignal by remember { mutableIntStateOf(0) }
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.CheckingSession) }
+    // sd03-9: 未読の DM の目印(下部ナビの DM の赤い丸)。タイムラインと DM 一覧の取得結果で更新する
+    var hasUnreadDm by remember { mutableStateOf(false) }
     // sd06-28: 通報を受け付けたことを元の画面の上に短く出す
     var toastMessage by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toastMessage) {
@@ -218,6 +351,24 @@ fun App(
         }
     }
     val scope = rememberCoroutineScope()
+    // 通知ベルで離れた画面の Presenter(戻ったときに入力中の文字などを残す)
+    val parkedPresenters = remember { ParkedPresenters() }
+    LaunchedEffect(screen) { parkedPresenters.discardUnreachable(screen) }
+    // 画面を離れるときの読み直し(イベント詳細の戻る・下部ナビ)
+    val runLeaveRefreshes: (Set<LeaveRefresh>) -> Unit = { refreshes ->
+        if (LeaveRefresh.TIMELINE in refreshes) timelineRefreshSignal++
+        if (LeaveRefresh.EVENT_LIST in refreshes) eventListRefreshSignal++
+        if (LeaveRefresh.DM_LIST in refreshes) dmRefreshSignal++
+        if (LeaveRefresh.MAP_SCHEDULES in refreshes) {
+            scope.launch { campusMapPresenter.refreshCurrentSchedules() }
+        }
+        if (LeaveRefresh.CALENDAR in refreshes) {
+            scope.launch { calendarPresenter.refresh() }
+        }
+        if (LeaveRefresh.SEARCH_DISCOVER in refreshes && !searchPresenter.state.value.isShowingResults) {
+            scope.launch { searchPresenter.loadDiscover() }
+        }
+    }
 
     LaunchedEffect(accountApi, tokenStorage) {
         val presenter = SessionPresenter(accountApi, tokenStorage)
@@ -229,8 +380,21 @@ fun App(
 
     CompositionLocalProvider(LocalApiBaseUrl provides apiBaseUrl) {
         KamattaTheme {
-        Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-            Box(modifier = Modifier.fillMaxSize()) {
+        ProvideTopBarActions(
+            // sd19-1: 左上の丸いプロフィールボタン / sd16-1: 右上の通知ベル
+            onOpenProfile = { screen = AppScreen.Profile() },
+            onOpenNotifications = {
+                parkedPresenters.park(screen)
+                screen = notificationsFrom(screen)
+            },
+        ) {
+        Surface(
+            color = KamattaColors.Background,
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        ) {
+            val nav = bottomNavFor(screen)
+            Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 when (val current = screen) {
                     AppScreen.CheckingSession -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -253,6 +417,7 @@ fun App(
                                 searchPresenter.reset()
                                 dmListPresenter.reset()
                                 calendarPresenter.reset()
+                                parkedPresenters.clear()
                                 screen = AppScreen.Home()
                             },
                             onNavigateToRegister = { screen = AppScreen.Register },
@@ -274,6 +439,7 @@ fun App(
                                 searchPresenter.reset()
                                 dmListPresenter.reset()
                                 calendarPresenter.reset()
+                                parkedPresenters.clear()
                                 screen = AppScreen.Home()
                             },
                             onBackToLogin = { screen = AppScreen.Login() },
@@ -281,16 +447,14 @@ fun App(
                     }
                     is AppScreen.Home -> {
                         HomePlaceholderScreen(
+                            selectedTab = current.initialTab,
                             timelinePresenter = timelinePresenter,
                             timelineRefreshSignal = timelineRefreshSignal,
-                            onOpenSettings = { screen = AppScreen.Settings },
                             onOpenFilter = { tab, filter -> screen = AppScreen.Filter(tab, filter) },
                             onOpenComposer = { screen = AppScreen.PostComposer },
                             onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId) },
                             onSessionExpired = { screen = AppScreen.Login() },
-                            initialTab = current.initialTab,
-                            onOpenProfile = { screen = AppScreen.Profile() },
-                            onOpenNotifications = { screen = AppScreen.Notifications },
+                            onUnreadDmChanged = { hasUnreadDm = it },
                             onOpenUserProfile = { userId ->
                                 screen = AppScreen.UserProfile(userId, AppScreen.Home(HomeTab.TIMELINE))
                             },
@@ -300,6 +464,9 @@ fun App(
                                     postId,
                                     AppScreen.Home(HomeTab.TIMELINE),
                                 )
+                            },
+                            onOpenCalendar = {
+                                screen = AppScreen.Calendar(returnTo = AppScreen.Home(HomeTab.EVENTS))
                             },
                             mapTabContent = {
                                 CampusMapScreen(
@@ -345,9 +512,6 @@ fun App(
                                     },
                                     onOpenEditor = { id ->
                                         screen = AppScreen.EventEditor(id, AppScreen.Home(HomeTab.EVENTS))
-                                    },
-                                    onOpenCalendar = {
-                                        screen = AppScreen.Calendar(returnTo = AppScreen.Home(HomeTab.EVENTS))
                                     },
                                     onReportEvent = { id ->
                                         screen = AppScreen.Report(
@@ -437,8 +601,10 @@ fun App(
                     }
                     is AppScreen.PostDetail -> {
                         val presenter = remember(current.postId) {
-                            PostDetailPresenter(current.postId, postApi, tokenStorage)
+                            parkedPresenters.take(current, PostDetailPresenter::class)
+                                ?: PostDetailPresenter(current.postId, postApi, tokenStorage)
                         }
+                        SideEffect { parkedPresenters.setActive(current, presenter) }
                         PostDetailScreen(
                             presenter = presenter,
                             onBack = {
@@ -466,13 +632,14 @@ fun App(
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
-                    AppScreen.Settings -> {
+                    is AppScreen.Settings -> {
                         val presenter = remember {
                             SettingsPresenter(accountApi, tokenStorage)
                         }
                         SettingsScreen(
                             presenter = presenter,
-                            onBack = { screen = AppScreen.Home() },
+                            // プロフィールの歯車から開くので、開いたプロフィールへ戻る
+                            onBack = { screen = current.returnTo },
                             onLoggedOutOrDeleted = {
                                 campusMapPresenter.reset()
                                 timelinePresenter.reset()
@@ -480,27 +647,20 @@ fun App(
                                 searchPresenter.reset()
                                 dmListPresenter.reset()
                                 calendarPresenter.reset()
+                                parkedPresenters.clear()
                                 screen = AppScreen.Login()
                             },
                         )
                     }
                     is AppScreen.EventDetail -> {
                         val presenter = remember(current.eventId) {
-                            EventDetailPresenter(current.eventId, eventApi, tokenStorage)
+                            parkedPresenters.take(current, EventDetailPresenter::class)
+                                ?: EventDetailPresenter(current.eventId, eventApi, tokenStorage)
                         }
+                        SideEffect { parkedPresenters.setActive(current, presenter) }
                         val backFromDetail: () -> Unit = {
-                            eventListRefreshSignal++
                             screen = current.returnTo
-                            if (current.returnTo == AppScreen.Home(HomeTab.MAP)) {
-                                scope.launch { campusMapPresenter.refreshCurrentSchedules() }
-                            } else if (current.returnTo is AppScreen.Calendar) {
-                                scope.launch { calendarPresenter.refresh() }
-                            } else if (
-                                current.returnTo == AppScreen.Home(HomeTab.SEARCH) &&
-                                !searchPresenter.state.value.isShowingResults
-                            ) {
-                                scope.launch { searchPresenter.loadDiscover() }
-                            }
+                            runLeaveRefreshes(leaveRefreshes(current, current.returnTo))
                         }
                         EventDetailScreen(
                             presenter = presenter,
@@ -636,7 +796,7 @@ fun App(
                     }
                     is AppScreen.DmChat -> {
                         val presenter = remember(current.roomId, current.partnerUserId) {
-                            DmChatPresenter(
+                            parkedPresenters.take(current, DmChatPresenter::class) ?: DmChatPresenter(
                                 initialRoomId = current.roomId,
                                 initialPartnerUserId = current.partnerUserId,
                                 api = dmApi,
@@ -644,6 +804,7 @@ fun App(
                                 mediaPicker = mediaPicker,
                             )
                         }
+                        SideEffect { parkedPresenters.setActive(current, presenter) }
                         DmChatScreen(
                             presenter = presenter,
                             onBack = {
@@ -697,7 +858,7 @@ fun App(
                             presenter = presenter,
                             refreshSignal = 0,
                             onBack = { screen = AppScreen.Home() },
-                            onOpenSettings = { screen = AppScreen.Settings },
+                            onOpenSettings = { screen = AppScreen.Settings(returnTo = profileReturnTarget()) },
                             onOpenProfileEdit = { screen = AppScreen.ProfileEdit },
                             onOpenFollowList = { userId, tab ->
                                 screen = AppScreen.FollowList(userId, tab, profileReturnTarget())
@@ -729,7 +890,11 @@ fun App(
                         )
                     }
                     AppScreen.ProfileEdit -> {
-                        val presenter = remember { ProfileEditPresenter(socialApi, tokenStorage, mediaPicker) }
+                        val presenter = remember {
+                            parkedPresenters.take(current, ProfileEditPresenter::class)
+                                ?: ProfileEditPresenter(socialApi, tokenStorage, mediaPicker)
+                        }
+                        SideEffect { parkedPresenters.setActive(current, presenter) }
                         ProfileEditScreen(
                             presenter = presenter,
                             onBack = { screen = AppScreen.Profile() },
@@ -818,19 +983,20 @@ fun App(
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
-                    AppScreen.Notifications -> {
+                    is AppScreen.Notifications -> {
                         val presenter = remember { NotificationsPresenter(socialApi, tokenStorage) }
                         NotificationsScreen(
                             presenter = presenter,
-                            onBack = { screen = AppScreen.Home() },
+                            // ベルを押した画面へ戻る(預けた Presenter があればその画面で使い直す)
+                            onBack = { screen = current.returnTo },
                             onOpenPostDetail = { postId ->
-                                screen = AppScreen.PostDetail(postId, AppScreen.Notifications)
+                                screen = AppScreen.PostDetail(postId, current)
                             },
                             onOpenUserProfile = { userId ->
-                                screen = AppScreen.UserProfile(userId, AppScreen.Notifications)
+                                screen = AppScreen.UserProfile(userId, current)
                             },
                             onOpenEventDetail = { eventId ->
-                                screen = AppScreen.EventDetail(eventId, AppScreen.Notifications)
+                                screen = AppScreen.EventDetail(eventId, current)
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
@@ -851,20 +1017,65 @@ fun App(
                     }
                 }
                 toastMessage?.let { message ->
-                    Surface(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        color = androidx.compose.ui.graphics.Color(0xE61B1F2A),
-                    ) {
-                        Text(
-                            text = message,
-                            color = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
-                    }
+                    // sd06-28(fragment_report_done.xml): 元の画面の上に短く出す
+                    KamattaToast(
+                        message = message,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp),
+                    )
                 }
+            }
+            // キーボードが出ている間は下部ナビを隠す(入力欄とキーボードの間に挟まらないように)
+            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            if (nav.visible && !imeVisible) {
+                KamattaBottomNav(
+                    selected = nav.selected,
+                    hasUnreadDm = hasUnreadDm,
+                    onSelect = { tab ->
+                        // 戻るボタンと同じ後始末をしてからタブへ移る
+                        val refreshes = bottomNavRefreshes(screen, tab)
+                        screen = AppScreen.Home(tab)
+                        runLeaveRefreshes(refreshes)
+                    },
+                )
+            }
             }
         }
         }
+        }
+    }
+}
+
+/** 画面ごとの下部ナビの出し方(レイアウト XML の「選択中のタブ」コメント)。 */
+internal data class BottomNavVisibility(val visible: Boolean, val selected: HomeTab?)
+
+private val HiddenNav = BottomNavVisibility(visible = false, selected = null)
+
+/**
+ * 下部ナビを出す画面と選択中のタブ。入力中心の画面(投稿作成・イベント投稿・予定の追加・通報・絞り込み・施設の投稿・ログイン)は出さない。
+ * プロフィール・設定・通知・フォロー一覧・ユーザープロフィールは出すがどれも選択しない(「選択中のタブ: なし」)。
+ * 投稿詳細・イベント詳細・カレンダー・DM トークは開いた元のタブを選ぶ(元がタブでなければレイアウトのタブ)。
+ */
+internal fun bottomNavFor(screen: AppScreen): BottomNavVisibility {
+    fun from(returnTo: AppScreen?, default: HomeTab): BottomNavVisibility = when (returnTo) {
+        is AppScreen.Home -> BottomNavVisibility(true, returnTo.initialTab)
+        is AppScreen.Profile, AppScreen.ProfileEdit, is AppScreen.FollowList, is AppScreen.UserProfile,
+        is AppScreen.Notifications, is AppScreen.Settings,
+        -> BottomNavVisibility(true, null)
+        is AppScreen.Calendar -> from(returnTo.returnTo, default)
+        is AppScreen.EventDetail -> from(returnTo.returnTo, default)
+        is AppScreen.PostDetail -> from(returnTo.returnTo, default)
+        is AppScreen.DmChat -> from(returnTo.returnTo, default)
+        else -> BottomNavVisibility(true, default)
+    }
+    return when (screen) {
+        is AppScreen.Home -> BottomNavVisibility(true, screen.initialTab)
+        is AppScreen.PostDetail -> from(screen.returnTo, HomeTab.TIMELINE)
+        is AppScreen.EventDetail -> from(screen.returnTo, HomeTab.EVENTS)
+        is AppScreen.Calendar -> from(screen.returnTo, HomeTab.EVENTS)
+        is AppScreen.DmChat -> from(screen.returnTo, HomeTab.DM)
+        is AppScreen.Profile, AppScreen.ProfileEdit, is AppScreen.FollowList, is AppScreen.UserProfile,
+        is AppScreen.Notifications, is AppScreen.Settings,
+        -> BottomNavVisibility(true, null)
+        else -> HiddenNav
     }
 }

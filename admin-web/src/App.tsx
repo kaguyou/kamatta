@@ -26,7 +26,6 @@ export function App() {
   const [selectedReportId, setSelectedReportId] = useState<number | null>(() =>
     parseReportIdFromHash(window.location.hash),
   );
-  const [adminListFlash, setAdminListFlash] = useState<string | null>(null);
 
   const navigate = useCallback((next: AdminRoute) => {
     setRoute(next);
@@ -95,34 +94,24 @@ export function App() {
 
   if (!profile) {
     return (
-      <main className="login-container">
-        <p>セッションを確認しています...</p>
+      <main className="lg-wrap">
+        <p className="loading">セッションを確認しています...</p>
       </main>
     );
   }
 
   return (
-    <Layout currentRoute={route} profile={profile} onNavigate={navigate}>
+    <Layout currentRoute={route} onNavigate={navigate} onLoggedOut={handleUnauthorized}>
       {route === "logs" && <LogsPage onUnauthorized={handleUnauthorized} />}
       {route === "admins" && (
         <AdminListPage
-          flashMessage={adminListFlash}
-          onNavigateAdd={() => {
-            setAdminListFlash(null);
-            navigate("admins-new");
-          }}
+          onNavigateAdd={() => navigate("admins-new")}
           onUnauthorized={handleUnauthorized}
         />
       )}
       {route === "admins-new" && (
-        <AdminAddPage
-          onSuccess={(message) => {
-            setAdminListFlash(message);
-            navigate("admins");
-          }}
-          onCancel={() => navigate("admins")}
-          onUnauthorized={handleUnauthorized}
-        />
+        // 申請後は追加画面にとどまり、完了の帯を出す(P2-Admin-Add-Done)
+        <AdminAddPage onUnauthorized={handleUnauthorized} />
       )}
       {route === "suspended-users" && <SuspendedUsersPage onUnauthorized={handleUnauthorized} />}
       {route === "permission-requests" && (
@@ -132,7 +121,7 @@ export function App() {
       {route === "profile" && (
         <AdminProfilePage
           onNavigateEdit={() => navigate("profile-edit")}
-          onLoggedOut={handleUnauthorized}
+          onUnauthorized={handleUnauthorized}
           onProfileLoaded={setProfile}
         />
       )}

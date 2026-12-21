@@ -14,7 +14,16 @@ declare global {
           }) => void;
           renderButton: (
             parent: HTMLElement,
-            options: { theme?: string; size?: string; width?: number },
+            options: {
+              type?: string;
+              theme?: string;
+              size?: string;
+              text?: string;
+              shape?: string;
+              logo_alignment?: string;
+              width?: number;
+              locale?: string;
+            },
           ) => void;
         };
       };
@@ -26,7 +35,13 @@ type AdminLoginPageProps = {
   onLoginSuccess: () => void;
   googleClientId?: string;
   devAuthEnabled?: boolean;
+  /** GIS のスクリプトを待つ時間。過ぎても使えなければ読み込めなかったと出す */
+  gisLoadTimeoutMs?: number;
 };
+
+const GIS_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
+const GIS_LOAD_ERROR =
+  "Google ログインを読み込めませんでした。通信や拡張機能の設定を確かめて、再読み込みしてください。";
 
 // backend/seed/dev.sql の管理者 3 名と、backend/AGENTS.md の `dev:admin1:dev-admin@g.neec.ac.jp` に合わせる。
 // 管理者は最初のログインの sub に結び付くので、ここが文書・seed とずれると curl で先にログインした後は
@@ -41,8 +56,10 @@ export function AdminLoginPage({
   onLoginSuccess,
   googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "",
   devAuthEnabled = import.meta.env.DEV,
+  gisLoadTimeoutMs = 10_000,
 }: AdminLoginPageProps) {
   const gisButtonRef = useRef<HTMLDivElement | null>(null);
+  const [gisFailed, setGisFailed] = useState(false);
   const [devSub, setDevSub] = useState(DEV_PRESETS[0].sub);
   const [devEmail, setDevEmail] = useState(DEV_PRESETS[0].email);
   const [loading, setLoading] = useState(false);
@@ -82,10 +99,23 @@ export function AdminLoginPage({
   useEffect(() => {
     if (!googleClientId || !gisButtonRef.current) return;
     const target = gisButtonRef.current;
+    let done = false;
+
+    // 読み込めなかったときは黙らずに知らせる(広告ブロック・通信の失敗。ADR-0108 の追記)
+    const fail = () => {
+      if (done) return;
+      done = true;
+      setGisFailed(true);
+    };
 
     const initGis = () => {
+      if (done) return;
       const gis = window.google?.accounts?.id;
-      if (!gis) return;
+      if (!gis) {
+        fail();
+        return;
+      }
+      done = true;
       gis.initialize({
         client_id: googleClientId,
         callback: (response) => {
@@ -97,7 +127,18 @@ export function AdminLoginPage({
         },
       });
       target.innerHTML = "";
-      gis.renderButton(target, { theme: "outline", size: "large", width: 280 });
+      // Google の公式ボタンをそのまま見える形で出す(ブランドの決まりとキーボード操作のため。ADR-0108 の追記)。
+      // 幅はデザインのボタンと同じ 376px(カード 440 - 余白 32×2)、文言は「Google でログイン」
+      gis.renderButton(target, {
+        type: "standard",
+        theme: "outline",
+        size: "large",
+        text: "signin_with",
+        shape: "rectangular",
+        logo_alignment: "center",
+        width: 376,
+        locale: "ja",
+      });
     };
 
     if (window.google?.accounts?.id) {
@@ -105,23 +146,34 @@ export function AdminLoginPage({
       return;
     }
 
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://accounts.google.com/gsi/client"]',
-    );
-    if (existing) {
-      existing.addEventListener("load", initGis);
-      return () => existing.removeEventListener("load", initGis);
-    }
+    const timer = window.setTimeout(() => {
+      if (!window.google?.accounts?.id) fail();
+    }, gisLoadTimeoutMs);
 
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.defer = true;
-    script.addEventListener("load", initGis);
-    document.head.appendChild(script);
-    return () => script.removeEventListener("load", initGis);
+    let script = document.querySelector<HTMLScriptElement>(`script[src="${GIS_SCRIPT_SRC}"]`);
+    if (!script) {
+      script = document.createElement("script");
+      script.src = GIS_SCRIPT_SRC;
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+    const el = script;
+    const onError = () => {
+      // 次にこの画面を開いたときに読み込み直せるよう、失敗したタグは外す
+      el.remove();
+      fail();
+    };
+    el.addEventListener("load", initGis);
+    el.addEventListener("error", onError);
+    return () => {
+      done = true;
+      window.clearTimeout(timer);
+      el.removeEventListener("load", initGis);
+      el.removeEventListener("error", onError);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [googleClientId]);
+  }, [googleClientId, gisLoadTimeoutMs]);
 
   function handleDevSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -135,71 +187,103 @@ export function AdminLoginPage({
   }
 
   return (
-    <main className="login-container">
-      <section className="card login-card">
-        <h1>kamatta 管理者ログイン</h1>
-        <p className="muted">学内 Google アカウント(@g.neec.ac.jp)でログインしてください。</p>
-
-        {error && (
-          <p role="alert" className="alert-error">
-            {error}
-          </p>
-        )}
-
-        <div className="gis-section">
-          {googleClientId ? (
-            <div ref={gisButtonRef} data-testid="gis-button-container" />
-          ) : (
-            <p className="muted">
-              Google ログインを使うには <code>VITE_GOOGLE_CLIENT_ID</code> を設定してください。
-            </p>
-          )}
+    <main className="lg-wrap">
+      <div className="card lg-card">
+        <div className="lg-logo" />
+        <div>
+          <h1>学内SNS 管理</h1>
+          <div className="mut">管理者のGoogleアカウントでログイン</div>
         </div>
 
-        {devAuthEnabled && (
-          <section className="dev-login-section" aria-label="開発用ログイン">
-            <h2>開発用ログイン (KAMATTA_DEV_AUTH=1)</h2>
-            <div className="preset-row">
-              {DEV_PRESETS.map((p) => (
-                <button
-                  key={p.email}
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => {
-                    setDevSub(p.sub);
-                    setDevEmail(p.email);
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-            <form onSubmit={handleDevSubmit} className="stack-form">
-              <label>
-                sub
-                <input
-                  type="text"
-                  value={devSub}
-                  onChange={(e) => setDevSub(e.target.value)}
-                  disabled={loading}
-                />
-              </label>
-              <label>
-                メールアドレス
-                <input
-                  type="email"
-                  value={devEmail}
-                  onChange={(e) => setDevEmail(e.target.value)}
-                  disabled={loading}
-                />
-              </label>
-              <button type="submit" className="btn-primary" disabled={loading}>
-                {loading ? "ログイン中..." : "開発用ログイン"}
-              </button>
-            </form>
-          </section>
+        {error && (
+          <div role="alert" className="t" style={{ color: "var(--danger-ink)" }}>
+            {error}
+          </div>
         )}
-      </section>
+
+        {googleClientId ? (
+          <>
+            {/* Google の公式ボタン(GIS)。デザインのボタンの場所にそのまま出す(ADR-0108 の追記) */}
+            {/* 読み込めなかったときは空の枠を詰め、ボタンの場所に知らせを出す */}
+            <div
+              className={gisFailed ? "gis-btn off" : "gis-btn"}
+              ref={gisButtonRef}
+              data-testid="gis-button-container"
+            />
+            {gisFailed && (
+              <div role="alert" className="t" style={{ color: "var(--danger-ink)" }}>
+                {GIS_LOAD_ERROR}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="mut" style={{ textAlign: "center" }}>
+            Google ログインを使うには VITE_GOOGLE_CLIENT_ID を設定してください。
+          </div>
+        )}
+
+        <div className="mut" style={{ textAlign: "center" }}>
+          管理者として登録された
+          <br />
+          @g.neec.ac.jp のアカウントのみ利用できます
+        </div>
+      </div>
+
+      {devAuthEnabled && (
+        // 開発用(import.meta.env.DEV のときだけ。本番ビルドには出ない。デザインには無い)
+        <section
+          className="card lg-card"
+          style={{ padding: 24, gap: 12 }}
+          aria-label="開発用ログイン"
+        >
+          <div className="b">開発用ログイン (KAMATTA_DEV_AUTH=1)</div>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            {DEV_PRESETS.map((p) => (
+              <button
+                key={p.email}
+                type="button"
+                className="btn s m"
+                onClick={() => {
+                  setDevSub(p.sub);
+                  setDevEmail(p.email);
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <form
+            onSubmit={handleDevSubmit}
+            style={{ display: "flex", flexDirection: "column", gap: 12 }}
+          >
+            <div className="fld">
+              <label htmlFor="dev-sub">sub</label>
+              <input
+                id="dev-sub"
+                className="in"
+                type="text"
+                value={devSub}
+                onChange={(e) => setDevSub(e.target.value)}
+                disabled={loading}
+              />
+            </div>
+            <div className="fld">
+              <label htmlFor="dev-email">メールアドレス</label>
+              <input
+                id="dev-email"
+                className="in"
+                type="email"
+                value={devEmail}
+                onChange={(e) => setDevEmail(e.target.value)}
+                disabled={loading}
+              />
+            </div>
+            <button type="submit" className="btn" disabled={loading}>
+              {loading ? "ログイン中..." : "開発用ログイン"}
+            </button>
+          </form>
+        </section>
+      )}
     </main>
   );
 }

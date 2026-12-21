@@ -60,11 +60,13 @@ docs/
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査をまとめて呼ぶ)、check-svg-text.py(SVG の文字つぶれ)、
                    check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-adr-index.sh(ADR の状態と一覧の食い違い)、
                    check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
-                   check-issue-refs.sh(番号の無い Issue・PR への先送り)、check-doc-paths.sh(計画・ADR に書いた場所があるか)、
+                   check-issue-refs.sh(番号の無い Issue・PR への先送りと、Issue にまだ足していない「#N に足す項目」)、check-doc-paths.sh(計画・ADR に書いた場所があるか、差分のファイルが「変わるファイル」にあるか)、
+                   check-behavior-change.sh(計画の「既存挙動の変更」を product-specs・ADR にも書いたか)、
                    check-client-limits.sh(画面の上限が backend か ADR にあるか)、
                    test-on-stop.sh(停止時フックのふるまいのテスト)、test-adr-index.sh(check-adr-index.sh のテスト)、
                    test-issue-refs.sh(check-issue-refs.sh のテスト)、test-deps.sh(check-deps.sh のテスト)、
-                   test-doc-paths.sh(check-doc-paths.sh のテスト)、test-client-limits.sh(check-client-limits.sh のテスト)、
+                   test-doc-paths.sh(check-doc-paths.sh のテスト)、test-behavior-change.sh(check-behavior-change.sh のテスト)、
+                   test-client-limits.sh(check-client-limits.sh のテスト)、
                    test-migrations.sh(マイグレーションと制約のテスト)、
                    gen-db-schema.sh(db-schema.md の中身)、gen-table-layout.py(テーブル一覧・レイアウト。ER 図から作る)、
                    find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)

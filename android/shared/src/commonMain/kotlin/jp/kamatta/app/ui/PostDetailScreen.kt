@@ -3,27 +3,16 @@ package jp.kamatta.app.ui
 // sd05 投稿詳細画面(本文・編集済み表示・コメント一覧・コメント送信・リアクション・削除)。
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -33,7 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_shape_18539
 import kotlinx.coroutines.launch
 
 @Composable
@@ -63,65 +53,47 @@ fun PostDetailScreen(
     Scaffold(
         containerColor = KamattaColors.Background,
         topBar = {
-            Column(modifier = Modifier.background(KamattaColors.Surface)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = onBack) {
-                        Text("戻る", color = KamattaColors.OnPrimaryContainer, fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        text = "投稿",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
-                    )
-                }
-                HorizontalDivider(color = KamattaColors.Border)
-            }
+            // fragment_post_detail.xml: primary_container の四角に戻る+「投稿」+通知ベル
+            BackTopBar(title = "投稿", onBack = onBack, showBell = true)
         },
         bottomBar = {
             if (ui.post != null) {
-                Surface(color = KamattaColors.Surface) {
-                    Column {
-                        HorizontalDivider(color = KamattaColors.Border)
-                        if (ui.validationError != null) {
-                            Text(
-                                text = ui.validationError.orEmpty(),
-                                fontSize = 12.sp,
-                                color = KamattaColors.Error,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = ui.commentInput,
-                                onValueChange = { presenter.updateCommentInput(it) },
-                                modifier = Modifier.weight(1f),
-                                placeholder = { Text("コメントを書く") },
-                                singleLine = true,
-                            )
-                            Button(
-                                onClick = { scope.launch { presenter.submitComment() } },
-                                enabled = !ui.isSubmittingComment,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = KamattaColors.Primary,
-                                    contentColor = KamattaColors.TextPrimary,
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Text("送信", fontWeight = FontWeight.Bold)
-                            }
-                        }
+                // 下のコメント欄(bg_white_edge_t_2: 入力欄 44dp・送信は primary_container の四角)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(KamattaColors.White)
+                        .topBorder(KamattaColors.Border),
+                ) {
+                    if (ui.validationError != null) {
+                        FieldError(
+                            text = ui.validationError.orEmpty(),
+                            modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, top = 9.dp, end = 16.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        KamattaTextField(
+                            value = ui.commentInput,
+                            onValueChange = { presenter.updateCommentInput(it) },
+                            placeholder = "コメントを書く",
+                            isError = ui.validationError != null,
+                            minHeight = 44.dp,
+                            contentDescription = "コメント",
+                            modifier = Modifier.weight(1f),
+                        )
+                        TopBarIconButton(
+                            icon = Res.drawable.ic_shape_18539,
+                            contentDescription = "送信",
+                            onClick = {
+                                if (!ui.isSubmittingComment) scope.launch { presenter.submitComment() }
+                            },
+                        )
                     }
                 }
             }
@@ -129,57 +101,24 @@ fun PostDetailScreen(
     ) { innerPadding ->
         when {
             ui.isLoading -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
+                LoadingBox(Modifier.padding(innerPadding))
             }
             ui.notFound -> {
                 // sd05-10: 公開範囲外・削除済みの場合
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "投稿を表示できません",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KamattaColors.TextPrimary,
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "削除されたか、閲覧できる公開範囲外の投稿です。",
-                            fontSize = 13.sp,
-                            color = KamattaColors.TextSecondary,
-                        )
-                    }
-                }
+                EmptyStateBox(
+                    text = "投稿を表示できません\n削除されたか、閲覧できる公開範囲外の投稿です。",
+                    modifier = Modifier.padding(innerPadding).padding(16.dp),
+                )
             }
             ui.post != null -> {
                 val mainPost = ui.post!!
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (ui.errorMessage != null) {
-                        item {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = KamattaColors.ErrorContainer,
-                            ) {
-                                Text(
-                                    text = ui.errorMessage.orEmpty(),
-                                    fontSize = 12.sp,
-                                    color = KamattaColors.ErrorDark,
-                                    modifier = Modifier.padding(10.dp),
-                                )
-                            }
-                        }
+                        item { ErrorBanner(message = ui.errorMessage.orEmpty()) }
                     }
 
                     item {
@@ -197,20 +136,16 @@ fun PostDetailScreen(
                     item {
                         Text(
                             text = "コメント ${ui.comments.size}件",
-                            fontSize = 13.sp,
+                            fontSize = KamattaTextSize.T13,
                             fontWeight = FontWeight.Bold,
                             color = KamattaColors.TextPrimary,
-                            modifier = Modifier.padding(top = 6.dp),
+                            modifier = Modifier.padding(start = 2.dp, top = 8.dp, end = 2.dp),
                         )
                     }
 
                     if (ui.comments.isEmpty()) {
                         item {
-                            Text(
-                                text = "まだコメントはありません。",
-                                fontSize = 13.sp,
-                                color = KamattaColors.TextSecondary,
-                            )
+                            EmptyStateBox(text = "まだコメントはありません。")
                         }
                     } else {
                         items(ui.comments, key = { it.postId }) { comment ->

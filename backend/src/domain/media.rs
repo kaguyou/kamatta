@@ -17,7 +17,7 @@ pub const MAX_VIDEO_COUNT: usize = 1;
 pub const MAX_PHOTO_BYTES: u64 = 2 * 1024 * 1024;
 /// 管理者プロフィール画像の最大容量(sd35: JPG/PNG・5 MB 以下)。
 pub const MAX_ADMIN_PROFILE_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
-/// 動画 1 本の上限(10 MB。product-specs/投稿とDM.md)。長さ(15 秒まで)は backend では見られないので、アプリが確かめる(ADR-0101)。
+/// 動画 1 本の上限(10 MB。product-specs/投稿とDM.md)。長さ(15 秒まで)は backend では見られないので、アプリが確かめる(ADR-0109)。
 pub const MAX_VIDEO_BYTES: u64 = 10 * 1024 * 1024;
 /// `post_media_files.file_url` の最大文字数(`VARCHAR(500)`)。
 pub const MAX_STORAGE_PATH_CHARS: usize = 500;
