@@ -5,6 +5,7 @@
 # マージ済みの ADR は書き換えない決まり(ADR-0001)なので、昔の ADR・完了した計画の古い場所は見ない。
 # 見るのは `backend/…`・`android/…`・`admin-web/…`・`docs/…`・`scripts/…`・`.github/…` で始まり拡張子のあるものだけ。
 # 後ろの `:行` は外して見る。`*`・`<`・`{`・`$`・`NNNN` を含むものは型の説明とみなして見ない
+# 後半(2.)は、差分にあるのに計画・ADR の「変わるファイル」に無いファイルを見る(2026-12-21 #173)
 # shellcheck disable=SC2016  # 文言の中のバッククォートは Markdown の囲みで、展開させない
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -38,4 +39,89 @@ while IFS= read -r f; do
 done < <(list | sort -u)
 
 [ "$status" -eq 0 ] && echo "[doc-paths] 計画・ADR に書いた場所: すべてある"
+
+# ---- 2. 差分にあるのに「変わるファイル」に書いていないもの(2026-12-21 #173。§9 の 1 行目が 8 回くり返したため) ----
+# この差分で足した ADR と、足した・変えた計画のうち「変わるファイル」の一覧を持つものを集め、
+# 差分の各ファイル(消したものは除く)が、一覧のどれか(ファイル・親フォルダ・`*` の型)に当たるかを見る。
+# 一覧の書き方は 2 つ: 見出し「## 変わるファイル」の下の行(計画)と、「- 変わるファイル・文書: …」の行とその下の字下げした行(ADR)。
+# 一覧を持つ計画・ADR がこの差分に 1 つも無ければ見ない(小さな直しの PR に一覧を求めない)。
+# 比べる相手と浅い履歴の扱いは check-adr-immutable.sh に揃える。作業ツリー(まだコミットしていない変更と新しいファイル)も見る
+cbase=${DOC_PATHS_BASE:-${ADR_BASE:-}}
+case "$cbase" in *[!0]*) ;; *) cbase="" ;; esac  # 空、または 0000…(新しいブランチの push)は無いものとして扱う
+explicit=$cbase
+cmb=""
+if [ -n "$cbase" ] && ! git cat-file -e "${cbase}^{commit}" 2>/dev/null; then
+  echo "[doc-paths] 比べる相手 ${cbase} が手元に無い(履歴が浅い)。CI では actions/checkout に fetch-depth: 0 が要る" >&2
+  exit 1
+fi
+[ -n "$cbase" ] || cbase=$(git rev-parse --verify -q origin/main 2>/dev/null || true)
+if [ -z "$cbase" ]; then
+  echo "WARNING: origin/main が無いので「変わるファイル」の漏れを検査していない(git fetch origin main で直る)" >&2
+elif ! cmb=$(git merge-base "$cbase" HEAD 2>/dev/null); then
+  if [ -n "$explicit" ]; then
+    echo "[doc-paths] ${cbase} との分岐点が取れない(履歴が浅い)。CI では actions/checkout に fetch-depth: 0 が要る" >&2
+    exit 1
+  fi
+  echo "WARNING: ${cbase} との分岐点が取れない(履歴が浅い)ので「変わるファイル」の漏れを検査していない" >&2
+  cmb=""
+fi
+
+if [ -n "$cmb" ]; then
+  changed() {  # 差分のファイル(消したものは除く)と、まだ git に足していない新しいファイル
+    git -c core.quotePath=false diff --name-only --diff-filter=d "$cmb"
+    git -c core.quotePath=false ls-files --others --exclude-standard
+  }
+  docs() {  # この差分で足した ADR と、足した・変えた計画(テンプレの README は除く)
+    git -c core.quotePath=false diff --name-only --diff-filter=A "$cmb" -- 'docs/design-docs/adr/*.md'
+    git -c core.quotePath=false diff --name-only --diff-filter=AMR "$cmb" -- 'docs/exec-plans/active/*.md' 'docs/exec-plans/completed/*.md'
+    git -c core.quotePath=false ls-files --others --exclude-standard 'docs/design-docs/adr/*.md' \
+      'docs/exec-plans/active/*.md' 'docs/exec-plans/completed/*.md'
+  }
+  listed=()
+  listing_docs=()
+  while IFS= read -r d; do
+    [ -f "$d" ] || continue
+    toks=$(awk '
+      /^#+[[:space:]]/ { insec = ($0 ~ /変わるファイル/); cont = 0; next }
+      insec { print; next }
+      /変わるファイル/ { print; cont = 1; next }
+      cont && /^[[:space:]]+[-*]/ { print; next }
+      { cont = 0 }
+    ' "$d" | grep -oE '`[^`]+`' | tr -d '`')
+    [ -n "$toks" ] || continue
+    listing_docs+=("$d")
+    while IFS= read -r t; do listed+=("${t%%:*}"); done <<< "$toks"
+  done < <(docs | sort -u)
+
+  if [ "${#listing_docs[@]}" -eq 0 ]; then
+    echo "[doc-paths] 変わるファイル: この差分で足した・変えた計画・ADR に一覧が無いので見ない"
+  else
+    missing=()
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      case "$f" in
+        # 計画・ADR 自身(一覧を書く側)と ADR の索引(ADR を足せば必ず変わる)
+        docs/exec-plans/* | docs/design-docs/adr/* | docs/design-docs/index.md) continue ;;
+        # 目次と AI 向けの指示(構造が変わるたびに直す決まり: AGENTS.md §4-5。作業の中身ではない)
+        AGENTS.md | */AGENTS.md | CLAUDE.md | README.md) continue ;;
+        # make gen-docs の生成物(元のマイグレーション・図を書けば足りる)
+        docs/generated/*) continue ;;
+      esac
+      hit=0
+      for t in "${listed[@]}"; do
+        # shellcheck disable=SC2053  # 一覧の `*` は型として当てる
+        if [[ "$f" == $t ]] || [[ "$f" == "${t%/}"/* ]]; then hit=1; break; fi
+      done
+      [ "$hit" -eq 1 ] || missing+=("$f")
+    done < <(changed | sort -u)
+    if [ "${#missing[@]}" -gt 0 ]; then
+      echo "[doc-paths] 差分にあるのに「変わるファイル」に無い(${#missing[@]} 件)。${listing_docs[*]} の一覧に、ファイルか親フォルダを足す(AGENTS.md §9):" >&2
+      printf '  %s\n' "${missing[@]}" >&2
+      status=1
+    else
+      echo "[doc-paths] 変わるファイル: 差分のファイルはすべて一覧にある(${listing_docs[*]})"
+    fi
+  fi
+fi
+
 exit "$status"

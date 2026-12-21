@@ -10,7 +10,8 @@ work=$(mktemp -d) || exit 1
 # shellcheck disable=SC2329  # trap から呼ぶ
 cleanup() {
   rm -f "${work:?}/scripts/check-doc-paths.sh" "${work:?}/backend/a.rs" "${work:?}/docs/exec-plans/active/p.md" \
-    "${work:?}/docs/exec-plans/completed/old.md" "${work:?}/docs/design-docs/adr/0001-x.md"
+    "${work:?}/docs/exec-plans/completed/old.md" "${work:?}/docs/design-docs/adr/0001-x.md" \
+    "${work:?}/backend/b.rs" "${work:?}/AGENTS.md"
   rmdir "$work/scripts" "$work/backend" "$work/docs/exec-plans/active" "$work/docs/exec-plans/completed" \
     "$work/docs/exec-plans" "$work/docs/design-docs/adr" "$work/docs/design-docs" "$work/docs" 2>/dev/null
   rm -rf "${work:?}/.git"; rmdir "$work"
@@ -55,6 +56,39 @@ expect 'ある場所(行番号つき)' docs/exec-plans/active/p.md '`backend/a.r
 expect '型の説明' docs/exec-plans/active/p.md '`docs/design-docs/adr/NNNN-題名.md` と `backend/*.rs`' pass
 expect 'パスでないもの' docs/exec-plans/active/p.md '`cargo test` と `make check`' pass
 # 基準に入っている完了した計画(old.md)の古い場所は、上のどの場面でも見ていない(見ていれば pass が落ちる)
+
+# ---- 差分にあるのに「変わるファイル」に無いもの ----
+# $1 = 場面の名前、$2 = 書く計画・ADR、$3 = その中身(printf %b)、$4 = 差分に足すファイル(空白区切り)、
+# $5 = 期待(pass / fail)、$6 = 落ちるときに出るはずの文言、$7 = 比べる相手(省略時 main)
+expect_listed() {
+  count=$((count + 1))
+  printf '%b' "$3" > "$work/$2"
+  for f in $4; do echo x > "$work/$f"; done
+  out=$(DOC_PATHS_BASE=${7:-main} "$work/scripts/check-doc-paths.sh" 2>&1); rc=$?
+  rm -f "${work:?}/$2"
+  for f in $4; do rm -f "${work:?}/$f"; done
+  if [ "$5" = pass ] && [ "$rc" -ne 0 ]; then
+    echo "[test-doc-paths] $1: 通るはずが落ちた: $out" >&2; status=1
+  elif [ "$5" = fail ] && [ "$rc" -eq 0 ]; then
+    echo "[test-doc-paths] $1: 落ちるはずが通った: $out" >&2; status=1
+  elif [ "$5" = fail ]; then
+    case "$out" in
+      *"$6"*) ;;
+      *) echo "[test-doc-paths] $1: 落ちたが「$6」が出ていない: $out" >&2; status=1 ;;
+    esac
+  fi
+}
+adr_list='# ADR-0001: x\n\n- 変わるファイル・文書: `backend/a.rs`\n'
+# 落ちる例: 足した ADR の一覧に無いファイルが差分にある
+expect_listed 'ADR の一覧に無いファイル' docs/design-docs/adr/0001-x.md "$adr_list" backend/b.rs fail '  backend/b.rs'
+# 落ちる例: 比べる相手が手元に無い(履歴が浅い)
+expect_listed '比べる相手が無い' docs/design-docs/adr/0001-x.md "$adr_list" '' fail '履歴が浅い' 0123456789abcdef0123456789abcdef01234567
+# 通る例: 計画の「## 変わるファイル」に親フォルダがある(ADR の一覧と合わせて見る)
+expect_listed '計画の一覧の親フォルダ' docs/exec-plans/active/p.md '# 計画\n\n## 変わるファイル\n- `backend/`: 足す\n\n## 手順\n' backend/b.rs pass
+# 通る例: 一覧を持つ計画・ADR が差分に無い(小さな直しの PR)
+expect_listed '一覧が無い' docs/exec-plans/active/p.md '# 計画\n\n## 手順\n- `backend/a.rs` を直す\n' backend/b.rs pass
+# 通る例: 目次(AGENTS.md)は一覧に無くてよい
+expect_listed '目次は除く' docs/design-docs/adr/0001-x.md "$adr_list" AGENTS.md pass
 
 if [ "$status" -eq 0 ]; then echo "[test-doc-paths] $count 場面: すべて期待どおり"; fi
 exit "$status"
