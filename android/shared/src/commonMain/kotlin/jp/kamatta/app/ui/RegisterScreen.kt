@@ -45,6 +45,7 @@ import jp.kamatta.app.generated.resources.Res
 import jp.kamatta.app.generated.resources.ic_shape_03761
 import jp.kamatta.app.util.parseIsoToJstDateTime
 import jp.kamatta.app.util.todayJstDate
+import jp.kamatta.app.platform.SystemBackHandler
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -73,8 +74,10 @@ fun RegisterScreen(
                     if (presenter.onChooseRestoreOrNew(restore = restore)) onRegisterSuccess()
                 }
             },
-            onCancel = { if (!state.isLoading) presenter.dismissRestoreChoice() },
+            onCancel = { cancelRestoreChoice(state.isLoading, presenter::dismissRestoreChoice) },
         )
+        // ダイアログだった間と同じく、端末の戻るでも新規登録へ戻る(全画面なので受けないとアプリが閉じる)
+        SystemBackHandler { cancelRestoreChoice(state.isLoading, presenter::dismissRestoreChoice) }
         return
     }
 
@@ -363,6 +366,13 @@ internal fun restoreDeadlineLabel(
     val deadline = deadlineIso?.let { parseIsoToJstDateTime(it) }?.date ?: return null
     val daysLeft = (deadline.toEpochDay() - todayJstDate(nowEpochSeconds).toEpochDay()).coerceAtLeast(0)
     return "${deadline.month}月${deadline.day}日まで復元できます（あと${daysLeft}日）"
+}
+
+/**
+ * 復元の画面の「キャンセル」と端末の戻る: 新規登録へ戻る。送っている間は何もしない(戻る操作は受けてアプリを閉じない)。
+ */
+internal fun cancelRestoreChoice(isLoading: Boolean, dismiss: () -> Unit) {
+    if (!isLoading) dismiss()
 }
 
 /** 下の確定ボタンの文字(選んだほうに合わせる)。 */
