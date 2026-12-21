@@ -245,7 +245,7 @@ private class AndroidMediaPicker(
                     ?: if (isVideo) "video_${idx + 1}.mp4" else "photo_${idx + 1}.jpg"
                 // 大きすぎる動画は、全体をメモリに読む前に断る(大きさが分からなければ読んでから見る)
                 if (isVideo && (resolveFileSize(context, uri) ?: 0L) > MediaLimits.MAX_VIDEO_BYTES) {
-                    return@runCatching MediaPickResult.Error("動画は 10 MB までです($name)")
+                    return@runCatching MediaPickResult.Error(MediaLimits.videoTooLarge(name))
                 }
                 val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("ファイルを読み込めませんでした")

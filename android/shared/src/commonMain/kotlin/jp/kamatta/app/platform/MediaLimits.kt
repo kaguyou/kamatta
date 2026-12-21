@@ -25,14 +25,16 @@ object MediaLimits {
      * [videoMillis] は動画の長さ(分からなければ null。長さは見ずに大きさだけ見る)。
      */
     fun violation(media: PickedMedia, videoMillis: Long? = null): String? = when {
-        media.isVideo && media.bytes.size > MAX_VIDEO_BYTES ->
-            "動画は 10 MB までです(${media.fileName})"
+        media.isVideo && media.bytes.size > MAX_VIDEO_BYTES -> videoTooLarge(media.fileName)
         media.isVideo && videoMillis != null && videoMillis > MAX_VIDEO_MILLIS ->
             "動画は 15 秒までです(${media.fileName})"
         !media.isVideo && media.bytes.size > MAX_PHOTO_BYTES ->
             "写真は 1 枚 2 MB までです(${media.fileName})"
         else -> null
     }
+
+    /** 動画が大きすぎるときの文(読み込む前に断るときも同じ文にする) */
+    fun videoTooLarge(fileName: String): String = "動画は 10 MB までです($fileName)"
 
     /**
      * 縮小した後の大きさ(幅・高さ)。長い辺が [PHOTO_MAX_LONG_SIDE] を超えるときだけ、縦横の比を保って縮める。
