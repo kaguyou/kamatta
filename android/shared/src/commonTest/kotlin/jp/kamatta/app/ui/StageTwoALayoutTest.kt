@@ -86,6 +86,7 @@ class StageTwoALayoutTest {
 
     @Test
     fun 中止の通知は理由を箱の2行目に出す() {
+        // events.rs の中止: notification_preview(format!("「{}」は中止しました: ", 題), 理由)
         val text = notificationText(
             notification(10, "「おすすめの本トーク会」は中止しました: 会場の都合により開催できなくなりました。", actor = null, eventTitle = "おすすめの本トーク会"),
         )
@@ -114,6 +115,51 @@ class StageTwoALayoutTest {
         assertNull(post.quote)
         // 「: 」の無い本文はそのまま
         assertEquals("お知らせです", notificationText(notification(9, "お知らせです", actor = null)).message)
+    }
+
+    @Test
+    fun 質問の本文が題で始まっても2行目を消さない() {
+        // events.rs の質問: notification_preview("イベントへの質問: ", 本文)。題「テニス」に「テニスラケットは…」と質問された
+        val text = notificationText(notification(7, "イベントへの質問: テニスラケットは借りられますか？", eventTitle = "テニス"))
+        assertEquals("イベントへの質問", text.message)
+        assertEquals("テニスラケットは借りられますか？", text.quote)
+    }
+
+    @Test
+    fun 削除による中止の通知は本文の接頭を見出しに出す() {
+        // events.rs の削除: notification_preview("イベントは削除(中止)されました: ", 題)
+        val text = notificationText(
+            notification(10, "イベントは削除(中止)されました: おすすめの本トーク会", eventTitle = "おすすめの本トーク会"),
+        )
+        assertEquals("山田 花子", text.actorName)
+        assertEquals("イベントは削除(中止)されました", text.message)
+        // 題は箱の 1 行目に出るので重ねない
+        assertNull(text.quote)
+        // 管理者が削除したとき(actor なし)・題が取れないときは中身(題)を箱に出す
+        val byAdmin = notificationText(notification(10, "イベントは削除(中止)されました: おすすめの本トーク会", actor = null))
+        assertNull(byAdmin.actorName)
+        assertEquals("おすすめの本トーク会", byAdmin.quote)
+    }
+
+    @Test
+    fun 主催者の退会による中止の通知は本文をそのまま見出しに出す() {
+        // infra/pg_account_lifecycle.rs: format!("「{}」が主催者の退会により中止になりました", 題)
+        val text = notificationText(
+            notification(10, "「おすすめの本トーク会」が主催者の退会により中止になりました", eventTitle = "おすすめの本トーク会"),
+        )
+        assertEquals("「おすすめの本トーク会」が主催者の退会により中止になりました", text.message)
+        assertNull(text.quote)
+    }
+
+    // --- activity_restore.xml の戻る ---
+
+    @Test
+    fun 復元の画面のキャンセルと戻るは送っている間は何もしない() {
+        var dismissed = 0
+        cancelRestoreChoice(isLoading = false) { dismissed++ }
+        assertEquals(1, dismissed)
+        cancelRestoreChoice(isLoading = true) { dismissed++ }
+        assertEquals(1, dismissed)
     }
 
     // --- fragment_settings_off.xml ---
