@@ -1,490 +1,1212 @@
+/*
+ * 管理 Web の見た目(ADR-0108)。値はデザイン(P2-Admin-*.dc.html の <style>)をそのまま写す。
+ * クラス名もデザインと同じにして、見比べやすくする(対応表: docs/design-docs/admin-web-design-map.md)。
+ */
 :root {
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
-  color: #1f2937;
-  background-color: #f3f4f6;
-}
-
-* {
-  box-sizing: border-box;
+  --primary: #3b4fd8;
+  --primary-soft: #eef0fa;
+  --primary-ink: #2b3aa8;
+  --ink: #1b1f2a;
+  --sub: #5a6072;
+  --faint: #9aa1b2;
+  --bg: #f6f7fb;
+  --line: #e3e6ef;
+  --line-soft: #f0f2f7;
+  --field: #c9cdda;
+  --nav-ink: #c9cdda;
+  --avatar: #c9cff2;
+  --ok-bg: #e3f4ea;
+  --ok-ink: #14673a;
+  --warn-bg: #fff4d6;
+  --warn-ink: #8a5a00;
+  --danger-bg: #fde7e4;
+  --danger-ink: #9b2316;
+  --danger-strong: #b42318;
+  --neutral-bg: #eef0f4;
+  --disabled-ink: #9aa0ae;
+  --sunday: #b42318;
+  --saturday: #1f4fa8;
+  font-family: "Noto Sans JP", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
 }
 
 body {
   margin: 0;
+  font-family: "Noto Sans JP", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
 }
 
-.admin-shell {
-  display: grid;
-  grid-template-columns: 240px 1fr;
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+/* ---- 枠: サイドナビ + 本文(.ad / .sb / .ct) ---- */
+.ad {
+  display: flex;
   min-height: 100vh;
+  background: var(--bg);
 }
 
-.admin-sidebar {
-  background: #111827;
-  color: #f9fafb;
-  padding: 20px 16px;
+.sb {
+  width: 240px;
+  flex: none;
+  background: var(--ink);
+  padding: 24px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
 }
 
-.admin-brand h1 {
-  font-size: 1.25rem;
-  margin: 0 0 8px;
+.sb h2 {
+  margin: 0 14px 16px;
+  color: #fff;
+  font-size: 16px;
 }
 
-.admin-user-summary {
-  font-size: 0.85rem;
-  color: #d1d5db;
-  margin: 0 0 20px;
-  word-break: break-all;
+/* サイドナビの項目の並び。.sb と同じ縦並び・間隔 4px(display: contents は読み上げで nav が消えるブラウザがあるので使わない) */
+.sb-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.admin-nav-list {
-  list-style: none;
-  padding: 0;
+.nv {
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--nav-ink);
+  font-size: 14px;
+  text-align: left;
+  padding: 0 14px;
+}
+
+.nv.on {
+  background: var(--primary);
+  color: #fff;
+}
+
+.nv.lo {
+  margin-top: auto;
+}
+
+.ct {
+  flex: 1;
+  min-width: 0;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ct h1 {
   margin: 0;
+  font-size: 22px;
+}
+
+/* ---- 部品 ---- */
+.card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card.tbl {
+  padding: 4px 14px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sp {
+  justify-content: space-between;
+}
+
+.btn {
+  min-height: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+  padding: 0 16px;
+}
+
+.btn.s {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.btn.m {
+  min-height: 44px;
+  font-size: 13px;
+}
+
+.btn.d {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.btn.x {
+  background: var(--danger-ink);
+  color: #fff;
+}
+
+.btn:disabled {
+  background: var(--neutral-bg);
+  color: var(--disabled-ink);
+  cursor: not-allowed;
+}
+
+.mut {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.b {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.t {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.in {
+  min-height: 48px;
+  border: 1px solid var(--field);
+  border-radius: 12px;
+  padding: 0 14px;
+  background: #fff;
+  font-size: 15px;
+  color: inherit;
+}
+
+.in.ta {
+  min-height: 104px;
+  padding: 12px 14px;
+  line-height: 1.6;
+  resize: none;
+  font-family: inherit;
+}
+
+label,
+.lbl {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.fld {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.nav-button {
+.rq {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--danger-strong);
+  margin-left: 2px;
+}
+
+.cnt {
+  align-self: flex-end;
+}
+
+/* 表 */
+table {
   width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+th {
   text-align: left;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 700;
   padding: 10px 12px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: #e5e7eb;
-  cursor: pointer;
-  font-size: 0.95rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
 }
 
-.nav-button:hover {
-  background: #1f2937;
+td {
+  padding: 12px;
+  border-bottom: 1px solid var(--line-soft);
 }
 
-.nav-button.active {
-  background: #2563eb;
-  color: #ffffff;
-  font-weight: 600;
+td .row {
+  gap: 8px;
 }
 
-.admin-main {
-  padding: 24px 32px;
-  max-width: 1200px;
+/* イベント・学内マップの表(デザインの P2-Admin-Events / Map) */
+table.cmp th {
+  font-weight: 700;
+  white-space: nowrap;
 }
 
-.login-container {
-  min-height: 100vh;
+table.cmp td {
+  padding: 11px 12px;
+  vertical-align: middle;
+}
+
+table.cmp tr:last-child td {
+  border-bottom: 0;
+}
+
+/* 管理者一覧の操作の列(P2-Admin-List) */
+table.admins th:last-child {
+  width: 212px;
+}
+
+/* ログ閲覧の表(P2-Admin-Logs) */
+table.logs {
+  table-layout: fixed;
+}
+
+table.logs th:nth-child(1) {
+  width: 18%;
+}
+
+table.logs th:nth-child(2) {
+  width: 28%;
+}
+
+table.logs th:nth-child(3) {
+  width: 26%;
+}
+
+table.logs td {
+  overflow-wrap: anywhere;
+}
+
+.nw {
+  white-space: nowrap;
+}
+
+/* 本文の列だけ広げ、ほかの列は中身の幅にする(デザインの表の割り付け) */
+th.grow {
+  width: 100%;
+}
+
+td.empty {
+  text-align: center;
+  color: var(--sub);
+  padding: 24px 12px;
+}
+
+/* バッジ */
+.pill {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  border-radius: 99px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pill.r {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.pl {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 99px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+.pl.g,
+.pl.d {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
+.pl.y,
+.pl.w {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+.pl.r {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.pl.n {
+  background: var(--neutral-bg);
+  color: var(--sub);
+}
+
+.pl.x {
+  background: var(--danger-strong);
+  color: #fff;
+}
+
+.tg {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 99px;
+  padding: 2px 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.tg.w {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+/* アバター(通報詳細 40px・プロフィール 72px・編集 112px) */
+.av {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--avatar);
+  flex: none;
+  object-fit: cover;
+}
+
+.pav {
+  width: 72px;
+  height: 72px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--avatar);
+  color: var(--primary);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  object-fit: cover;
 }
 
-.card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+/* 見出しと値の並び(通報詳細・プロフィール) */
+.kv {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kv .row {
+  align-items: flex-start;
+}
+
+.kv .k {
+  flex: none;
+  line-height: 22px;
+}
+
+.kv .v {
+  line-height: 22px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* タブ(下線)と絞り込み(丸ボタン) — P2-Admin-Requests */
+.tb {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tb button {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  padding: 0 16px;
+  font-size: 14px;
+  color: var(--sub);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.tb .on {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--primary);
+}
+
+.tb .ct2 {
+  display: inline-block;
+  min-width: 20px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
+.fl,
+.chips {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.chips {
+  gap: 6px;
+}
+
+.fl button,
+.chips button {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: #fff;
+  font-size: 13px;
+  padding: 0 14px;
+  color: var(--ink);
+}
+
+.fl .on,
+.chips .on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+  font-weight: 700;
+}
+
+.fl > span {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.lead {
+  margin: -12px 0 0;
+  font-size: 13px;
+  color: var(--sub);
+  line-height: 1.6;
+}
+
+/* 帯: 完了(緑)・失敗(赤) — P2-Admin-Add-Done の .done */
+.done,
+.err {
+  box-sizing: border-box;
+  max-width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin: 0;
+}
+
+.done {
+  background: var(--ok-bg);
+  border: 1px solid #b7e0c6;
+  color: var(--ok-ink);
+}
+
+.done.w560 {
+  width: 560px;
+}
+
+.done b {
+  display: block;
+  font-size: 15px;
+}
+
+.done span {
+  font-size: 13px;
+  color: #1e5a36;
+  line-height: 1.6;
+}
+
+.done .ic,
+.err .ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.done .ic {
+  background: var(--ok-ink);
+}
+
+.err {
+  background: var(--danger-bg);
+  border: 1px solid #f4c2bb;
+  color: var(--danger-ink);
+  font-size: 14px;
+  line-height: 1.6;
+  align-items: center;
+}
+
+.err .ic {
+  background: var(--danger-ink);
+}
+
+.done .tx {
+  font-size: 14px;
+  line-height: 1.6;
+  padding-top: 2px;
+}
+
+/* ダイアログ — P2-Admin-List-Suspend / Logout-Confirm の .ov / .dl */
+.ov {
+  position: fixed;
+  inset: 0;
+  background: rgba(27, 31, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.dl {
+  box-sizing: border-box;
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 16px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 12px 32px rgba(27, 31, 42, 0.3);
+}
+
+.dl.sm {
+  width: 400px;
+}
+
+.dl.lg {
+  width: 560px;
+}
+
+.dl:focus {
+  outline: none;
+}
+
+.dl h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.dl .acts {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+/* ログイン */
+.lg-wrap {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: var(--bg);
+  padding: 24px 0;
+  box-sizing: border-box;
+}
+
+.lg-card {
+  box-sizing: border-box;
+  width: 440px;
+  padding: 32px;
+  gap: 20px;
+}
+
+.lg-logo {
+  width: 72px;
+  height: 72px;
+  border-radius: 20px;
+  background: var(--primary);
+}
+
+.lg-card h1 {
+  margin: 0;
+  font-size: 24px;
+}
+
+/* Google の公式ボタン(GIS の renderButton)をデザインのボタンの場所にそのまま出す(ADR-0108 の追記)。
+   高さは公式ボタンの large(40px)。読み込む前に下の文がずれないよう、同じ高さを先に取っておく */
+.gis-btn {
+  display: flex;
+  justify-content: center;
+  min-height: 40px;
+}
+
+.gis-btn.off {
+  display: none;
+}
+
+/* ---- 2 段組み(学内マップ・カレンダー) ---- */
+.two {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 20px;
+}
+
+/* 数の札(通報対象閲覧の件数) */
+.st {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+.st .card b {
+  font-size: 28px;
+}
+
+.pager {
+  justify-content: space-between;
+}
+
+.loading {
+  color: var(--sub);
+  font-size: 14px;
+  margin: 0;
+}
+
+/* 権限申請閲覧(P2-Admin-Requests) */
+table.reqs th {
+  white-space: nowrap;
+}
+
+table.reqs .pl {
+  padding: 3px 10px;
+}
+
+td.rs {
+  max-width: 300px;
+  color: var(--ink);
+}
+
+td.op {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+td.op .tgt {
+  font-weight: 400;
+  white-space: normal;
+}
+
+td.tm {
+  white-space: nowrap;
+  color: var(--sub);
+  font-size: 13px;
+}
+
+.ap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.ap i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--primary);
+  box-sizing: border-box;
+}
+
+.ap i.f {
+  background: var(--primary);
+}
+
+.ap b {
+  font-size: 13px;
+}
+
+.me {
+  font-size: 13px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.me.y {
+  color: var(--ok-ink);
+  font-weight: 700;
+}
+
+/* 管理者プロフィール編集(P2-Admin-Profile-Edit) */
+.avw {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  flex: none;
+}
+
+.av-lg {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  border: 1px solid var(--line);
+  box-sizing: border-box;
+}
+
+.av-default {
+  background: var(--avatar);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cam {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  background: var(--primary);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.newb {
+  position: absolute;
+  left: 50%;
+  top: -10px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--ok-ink);
+  border-radius: 99px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+.ro {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--neutral-bg);
+  color: var(--sub);
+  font-size: 14px;
+  -webkit-text-fill-color: var(--sub);
+  opacity: 1;
+}
+
+/* イベント(P2-Admin-Events) */
+.sch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--field);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--sub);
+  font-size: 14px;
+  width: 320px;
+  margin: 0;
+}
+
+.sch input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font-size: 14px;
+  color: var(--ink);
+  padding: 0;
+}
+
+.sch input::placeholder {
+  color: var(--sub);
+}
+
+.sch:focus-within {
+  border-color: var(--primary);
+}
+
+/* 検索欄の虫眼鏡のボタン。見た目はデザインの虫眼鏡のまま、押せる幅を上下左右 5px 広げる */
+.sch-go {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: -5px;
+  padding: 5px;
+  border: 0;
   border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.sch-go:hover {
+  color: var(--primary);
+}
+
+.sch-go:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 0;
+}
+
+.cxr td {
+  color: var(--sub);
+}
+
+.cxr td b {
+  text-decoration: line-through;
+  color: var(--sub);
+}
+
+/* イベントカレンダー(P2-Admin-Calendar) */
+.cal {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.mh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mh h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+}
+
+.nb {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  padding: 0;
+}
+
+.wk,
+.gr {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.wk span {
+  font-size: 12px;
+  color: var(--sub);
+  text-align: center;
+  padding: 6px 0;
+}
+
+.wk .su {
+  color: var(--sunday);
+}
+
+.wk .sa {
+  color: var(--saturday);
+}
+
+.gr {
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.dc {
+  min-height: 88px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 3px;
+  box-sizing: border-box;
+  background: #fff;
+  text-align: left;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.dc .n {
+  font-size: 12px;
+  font-weight: 700;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dc.out {
+  background: var(--bg);
+}
+
+.dc.out .n {
+  color: var(--faint);
+}
+
+.dc.su .n {
+  color: var(--sunday);
+}
+
+.dc.sa .n {
+  color: var(--saturday);
+}
+
+.dc.td .n {
+  background: var(--ink);
+  color: #fff;
+}
+
+.dc.sel {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.ec {
+  display: block;
+  font-size: 11px;
+  line-height: 1.3;
+  border-radius: 5px;
+  padding: 2px 5px;
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ec.r {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.ec.x {
+  background: #f1f2f5;
+  color: var(--sub);
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.ec.x em {
+  margin-right: 3px;
+}
+
+/* 中止で通報もあるイベント: 中止の形(印と取り消し線)のまま、地と字を通報ありの赤にする(デザインに無い組み合わせ) */
+.ec.x.r {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.ec.x em,
+.cxt {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--danger-strong);
+  border-radius: 4px;
+  padding: 0 4px;
+  flex: none;
+  line-height: 1.5;
+}
+
+.lg-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lg-item i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.side {
+  width: 340px;
+  flex: none;
+  padding: 16px;
+  gap: 12px;
+}
+
+.it {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.it b {
+  font-size: 15px;
+}
+
+.it b.cx {
+  text-decoration: line-through;
+  color: var(--sub);
+}
+
+/* 学内マップ(P2-Admin-Map) */
+.map-two {
+  min-height: 560px;
+}
+
+.mapc {
+  width: 340px;
+  flex: none;
+  border-radius: 16px;
+  background: #e8ecf6;
+  border: 1px solid #d5dbec;
+  position: relative;
+  overflow: hidden;
+  min-height: 560px;
+}
+
+.map-loading {
   padding: 20px;
 }
 
-.login-card {
-  width: 100%;
-  max-width: 460px;
-}
-
-.narrow-form {
-  max-width: 560px;
-}
-
-.section-header {
+.bld {
+  position: absolute;
+  width: 96px;
+  height: 80px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #c9cfe6;
+  font-size: 12px;
+  font-weight: 700;
+  color: #3a3f4e;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
+  justify-content: center;
+  padding: 4px;
+  text-align: center;
 }
 
-.stack-form {
+.bld.on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(59, 79, 216, 0.35);
+}
+
+.bld.out {
+  left: 24px;
+  right: 24px;
+  bottom: 20px;
+  width: auto;
+  height: 56px;
+  font-size: 14px;
+}
+
+.rt {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.stack-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-weight: 500;
-  font-size: 0.9rem;
-}
-
-.stack-form input,
-.stack-form textarea {
-  padding: 8px 10px;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
-  font: inherit;
-}
-
-.button-row,
-.preset-row,
-.tab-bar,
-.filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.btn-primary,
-.btn-secondary,
-.btn-danger,
-.tab-button {
-  padding: 8px 14px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  cursor: pointer;
-  font: inherit;
-  font-size: 0.9rem;
-}
-
-.btn-primary {
-  background: #2563eb;
-  color: #ffffff;
-}
-
-.btn-secondary,
-.tab-button {
-  background: #ffffff;
-  border-color: #d1d5db;
-  color: #1f2937;
-}
-
-.tab-button.active {
-  background: #1f2937;
-  color: #ffffff;
-  border-color: #1f2937;
-}
-
-.btn-danger {
-  background: #dc2626;
-  color: #ffffff;
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.data-table th,
-.data-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid #e5e7eb;
-  text-align: left;
-  vertical-align: top;
-  font-size: 0.9rem;
-}
-
-.data-table th {
-  background: #f9fafb;
-  font-weight: 600;
-}
-
-.empty-cell {
-  text-align: center;
-  color: #6b7280;
-  padding: 24px;
-}
-
-.actions-cell {
-  display: flex;
-  gap: 6px;
-}
-
-.badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.badge-self {
-  background: #dbeafe;
-  color: #1d4ed8;
-}
-
-.badge-pending {
-  background: #fef3c7;
-  color: #92400e;
-}
-
-.badge-executed {
-  background: #d1fae5;
-  color: #065f46;
-}
-
-.alert-error {
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.alert-info {
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: #dbeafe;
-  color: #1e40af;
-}
-
-.muted {
-  color: #6b7280;
-  font-size: 0.88rem;
-}
-
-.gis-section {
-  margin: 16px 0;
-}
-
-.dev-login-section {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px dashed #d1d5db;
-}
-
-.dev-login-section h2 {
-  font-size: 0.95rem;
-  margin: 0 0 10px;
-}
-
-.profile-header {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.profile-avatar {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  object-fit: cover;
-  border: 1px solid #d1d5db;
-}
-
-.profile-avatar.placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #2563eb;
-  color: #ffffff;
-  font-size: 1.5rem;
-  font-weight: 700;
-}
-
-.detail-list {
+.cz {
   display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: 8px 12px;
-  margin: 0 0 16px;
-}
-
-.detail-list dt {
-  color: #6b7280;
-  font-weight: 500;
-}
-
-.detail-list dd {
-  margin: 0;
-}
-
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(17, 24, 39, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-
-.modal-card {
-  width: 100%;
-  max-width: 480px;
-}
-
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.summary-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.summary-value {
-  font-size: 1.5rem;
-}
-
-.stack-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.action-block {
-  margin-bottom: 14px;
-}
-
-.preserve-lines {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.search-form {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.search-form input {
-  flex: 1;
-  max-width: 420px;
-  padding: 8px 10px;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
-  font: inherit;
-}
-
-.badge-danger {
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.text-canceled {
-  text-decoration: line-through;
-  color: #6b7280;
-}
-
-.pagination-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 14px;
-}
-
-.simple-list {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 12px;
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
-.calendar-layout {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 16px;
-  align-items: start;
+.cz .card {
+  gap: 6px;
+  padding: 12px 14px;
 }
 
-.calendar-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
-}
-
-.calendar-weekday {
-  text-align: center;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: #4b5563;
-  padding: 6px 0;
-}
-
-.calendar-cell {
-  min-height: 84px;
-  padding: 6px;
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
-  background: #ffffff;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font: inherit;
-}
-
-.calendar-cell.empty {
-  background: #f9fafb;
-  cursor: default;
-}
-
-.calendar-cell.active {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
-}
-
-.calendar-day-num {
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.calendar-event-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.calendar-event-chip {
-  font-size: 0.72rem;
-  padding: 2px 4px;
-  border-radius: 4px;
-  background: #eff6ff;
-  color: #1d4ed8;
+.cz b {
+  font-size: 14px;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.calendar-event-reported {
-  background: #fee2e2;
-  color: #991b1b;
-  font-weight: 600;
+.cz .row {
+  gap: 6px;
 }
 
-.calendar-event-canceled {
-  text-decoration: line-through;
-  opacity: 0.8;
+.fl-floor {
+  font-weight: 400;
+  margin-left: 4px;
 }
 
-.calendar-side-item {
-  border-bottom: 1px solid #e5e7eb;
-  padding-bottom: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.bar {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--neutral-bg);
+  overflow: hidden;
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
 }

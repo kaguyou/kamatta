@@ -45,14 +45,14 @@ describe("PermissionRequestsPage (sd33)", () => {
     render(<PermissionRequestsPage />);
 
     expect(await screen.findByText("新人 (new@g.neec.ac.jp)")).toBeInTheDocument();
-    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+    expect(screen.getByText("1/2")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "承認する" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("操作を実行しました");
-    expect(screen.getByText("2 / 2")).toBeInTheDocument();
-    expect(screen.getByText("実行済み")).toBeInTheDocument();
-    expect(screen.getByText("承認済み")).toBeInTheDocument();
+    expect(screen.getByText("2/2")).toBeInTheDocument();
+    // デザインではステータス(実行済み)も「承認済み」。ステータスとあなたの承認の 2 か所に出る
+    expect(screen.getAllByText("承認済み")).toHaveLength(2);
 
     // 承認待ちのみで絞り込むと 0 件になる
     fireEvent.click(screen.getByRole("button", { name: "承認待ちのみ" }));
@@ -99,12 +99,12 @@ describe("PermissionRequestsPage (sd33) 承認の失敗", () => {
 
     render(<PermissionRequestsPage />);
 
-    expect(await screen.findByText("1 / 2")).toBeInTheDocument();
+    expect(await screen.findByText("1/2")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "承認する" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("この申請はすでに実行済みです");
     // 取り直した一覧が表に出る(表は消えない)
-    expect(await screen.findByText("2 / 2")).toBeInTheDocument();
+    expect(await screen.findByText("2/2")).toBeInTheDocument();
     expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByText("新人 (new@g.neec.ac.jp)")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("この申請はすでに実行済みです");

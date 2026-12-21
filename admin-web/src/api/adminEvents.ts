@@ -44,6 +44,9 @@ export type AdminEventCalendarItem = {
   ends_at: string;
   venue_type: number;
   place_display: string;
+  has_capacity: boolean;
+  capacity: number | null;
+  participant_count: number;
   event_status: number;
   display_status: AdminEventDisplayStatus;
   cancel_reason: string | null;

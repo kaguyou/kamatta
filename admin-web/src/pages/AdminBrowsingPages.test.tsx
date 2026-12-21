@@ -118,7 +118,8 @@ describe("AdminSearchPage (sd27)", () => {
     expect(screen.getByRole("dialog", { name: "ユーザー詳細" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
 
-    fireEvent.click(screen.getByRole("tab", { name: "投稿" }));
+    // デザインでは検索対象の切り替えは押した状態を持つボタン(aria-pressed)
+    fireEvent.click(screen.getByRole("button", { name: "投稿" }));
     fireEvent.change(input, { target: { value: "お知らせ" } });
     fireEvent.click(screen.getByRole("button", { name: "検索" }));
 

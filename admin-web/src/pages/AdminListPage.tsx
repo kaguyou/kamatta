@@ -2,20 +2,22 @@
 import { useEffect, useState } from "react";
 import { fetchAdmins, requestSuspendAdmin, type AdminListItem } from "../api/admins";
 import { ApiClientError } from "../api/client";
-import { formatDateTime } from "../routes";
+import { AdminAvatar } from "../components/AdminAvatar";
+import { DoneBanner, ErrorBanner } from "../components/Banner";
+import { Dialog } from "../components/Dialog";
+import { KeyValue } from "../components/KeyValue";
+import { formatDateTime } from "../utils/dateFormat";
 
 type AdminListPageProps = {
-  flashMessage?: string | null;
   onNavigateAdd: () => void;
   onUnauthorized?: () => void;
 };
 
-export function AdminListPage({ flashMessage, onNavigateAdd, onUnauthorized }: AdminListPageProps) {
+export function AdminListPage({ onNavigateAdd, onUnauthorized }: AdminListPageProps) {
   const [admins, setAdmins] = useState<AdminListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const displayNotice = notice ?? flashMessage ?? null;
   const [detailAdmin, setDetailAdmin] = useState<AdminListItem | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<AdminListItem | null>(null);
   const [reason, setReason] = useState("");
@@ -45,8 +47,7 @@ export function AdminListPage({ flashMessage, onNavigateAdd, onUnauthorized }: A
     };
   }, [onUnauthorized]);
 
-  async function handleSubmitSuspend(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function handleSubmitSuspend() {
     if (!suspendTarget) return;
     if (!reason.trim()) {
       setReasonError("申請理由を入力してください。");
@@ -78,142 +79,163 @@ export function AdminListPage({ flashMessage, onNavigateAdd, onUnauthorized }: A
   }
 
   return (
-    <section>
-      <div className="section-header">
-        <h2>管理者一覧</h2>
-        <button type="button" className="btn-primary" onClick={onNavigateAdd}>
+    <>
+      <div className="row sp">
+        <h1>管理者一覧</h1>
+        <button type="button" className="btn" onClick={onNavigateAdd}>
           管理者を追加
         </button>
       </div>
 
-      {displayNotice && (
-        <p role="status" className="alert-info">
-          {displayNotice}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="alert-error">
-          {error}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+      {notice && <DoneBanner>{notice}</DoneBanner>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
 
       {!loading && !error && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>名前</th>
-              <th>メールアドレス</th>
-              <th>状態</th>
-              <th>最終ログイン</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {admins.map((admin) => (
-              <tr key={admin.admin_id}>
-                <td>
-                  {admin.admin_name}{" "}
-                  {admin.is_self && <span className="badge badge-self">自分</span>}{" "}
-                  {admin.has_pending_suspend_request && (
-                    <span className="badge badge-pending">停止申請中</span>
-                  )}
-                </td>
-                <td>{admin.admin_email}</td>
-                <td>{admin.admin_status === "active" ? "利用中" : "停止中"}</td>
-                <td>{formatDateTime(admin.last_login_at)}</td>
-                <td className="actions-cell">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setDetailAdmin(admin)}
-                  >
-                    詳細
-                  </button>
-                  {!admin.is_self &&
-                    admin.admin_status === "active" &&
-                    !admin.has_pending_suspend_request && (
-                      <button
-                        type="button"
-                        className="btn-danger"
-                        onClick={() => {
-                          setSuspendTarget(admin);
-                          setReason("");
-                          setReasonError(null);
-                        }}
-                      >
-                        停止申請
-                      </button>
-                    )}
-                </td>
+        <div className="card">
+          <table className="admins">
+            <thead>
+              <tr>
+                <th>名前</th>
+                <th>最終ログイン</th>
+                <th></th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {admins.map((admin) => {
+                const suspended = admin.admin_status !== "active";
+                return (
+                  <tr key={admin.admin_id}>
+                    <td>
+                      {admin.admin_name}
+                      {admin.is_self && <span className="tg">自分</span>}
+                      {suspended && <span className="tg w">停止中</span>}
+                      {!suspended && admin.has_pending_suspend_request && (
+                        <span className="tg w">停止申請中</span>
+                      )}
+                    </td>
+                    <td>
+                      {admin.last_login_at ? formatDateTime(admin.last_login_at) : "未ログイン"}
+                    </td>
+                    <td>
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="btn s m"
+                          onClick={() => setDetailAdmin(admin)}
+                        >
+                          詳細
+                        </button>
+                        {!admin.is_self && (
+                          // 停止中・停止申請中は押せない(デザインの「管理者 D」)
+                          <button
+                            type="button"
+                            className="btn d m"
+                            disabled={suspended || admin.has_pending_suspend_request}
+                            onClick={() => {
+                              setSuspendTarget(admin);
+                              setReason("");
+                              setReasonError(null);
+                            }}
+                          >
+                            停止申請
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {detailAdmin && (
-        <div className="modal-backdrop" role="dialog" aria-label="管理者の詳細">
-          <div className="card modal-card">
-            <h3>管理者の詳細</h3>
-            <dl className="detail-list">
-              <dt>管理者ID</dt>
-              <dd>{detailAdmin.admin_id}</dd>
-              <dt>名前</dt>
-              <dd>{detailAdmin.admin_name}</dd>
-              <dt>メールアドレス</dt>
-              <dd>{detailAdmin.admin_email}</dd>
-              <dt>状態</dt>
-              <dd>{detailAdmin.admin_status === "active" ? "利用中" : "停止中"}</dd>
-              <dt>登録日時</dt>
-              <dd>{formatDateTime(detailAdmin.created_at)}</dd>
-              <dt>最終ログイン</dt>
-              <dd>{formatDateTime(detailAdmin.last_login_at)}</dd>
-            </dl>
-            <button type="button" className="btn-secondary" onClick={() => setDetailAdmin(null)}>
+        <Dialog title={detailAdmin.admin_name} size="lg" onClose={() => setDetailAdmin(null)}>
+          {/* sd30: 一覧・詳細の image_url は署名付きの閲覧 URL(期限つき) */}
+          <AdminAvatar imageUrl={detailAdmin.image_url} name={detailAdmin.admin_name} />
+          <div className="kv" style={{ marginTop: 8 }}>
+            <KeyValue label="メールアドレス" width={96}>
+              {detailAdmin.admin_email}
+            </KeyValue>
+            <KeyValue label="状態" width={96}>
+              {detailAdmin.admin_status === "active" ? "利用中" : "停止中"}
+            </KeyValue>
+            <KeyValue label="最終ログイン" width={96}>
+              {detailAdmin.last_login_at ? formatDateTime(detailAdmin.last_login_at) : "未ログイン"}
+            </KeyValue>
+            <KeyValue label="登録日時" width={96}>
+              {formatDateTime(detailAdmin.created_at)}
+            </KeyValue>
+            <KeyValue label="管理者ID" width={96}>
+              #{detailAdmin.admin_id}
+            </KeyValue>
+          </div>
+          <div className="row acts">
+            <button type="button" className="btn s" onClick={() => setDetailAdmin(null)}>
               閉じる
             </button>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {suspendTarget && (
-        <div className="modal-backdrop" role="dialog" aria-label="管理者停止申請">
-          <div className="card modal-card">
-            <h3>{suspendTarget.admin_name} の停止を申請</h3>
-            <form onSubmit={handleSubmitSuspend} className="stack-form">
-              <label>
-                申請理由
-                <textarea
-                  rows={4}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  disabled={submitting}
-                  placeholder="停止する理由を入力してください"
-                />
-              </label>
-              {reasonError && (
-                <p role="alert" className="alert-error">
-                  {reasonError}
-                </p>
-              )}
-              <div className="button-row">
-                <button type="submit" className="btn-danger" disabled={submitting}>
-                  {submitting ? "申請中..." : "申請する"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={submitting}
-                  onClick={() => setSuspendTarget(null)}
-                >
-                  キャンセル
-                </button>
-              </div>
-            </form>
+        // sd30: 停止申請の入力(P2-Admin-List-Suspend)
+        <Dialog
+          title={`${suspendTarget.admin_name} の停止を申請しますか？`}
+          onClose={submitting ? undefined : () => setSuspendTarget(null)}
+        >
+          <div className="t" style={{ color: "var(--sub)" }}>
+            申請者以外の管理者2名が承認すると、自動で停止されます。
           </div>
-        </div>
+          <div className="fld" style={{ marginTop: 8 }}>
+            <label htmlFor="sp-rs">
+              申請理由
+              <span style={{ fontWeight: 400, fontSize: 12, color: "var(--danger-ink)" }}>
+                （必須）
+              </span>
+            </label>
+            <textarea
+              id="sp-rs"
+              className="in"
+              style={{
+                boxSizing: "border-box",
+                height: 96,
+                padding: "12px 14px",
+                lineHeight: 1.6,
+                resize: "none",
+              }}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              disabled={submitting}
+            />
+          </div>
+          {reasonError && (
+            <div className="t" role="alert" style={{ color: "var(--danger-ink)" }}>
+              {reasonError}
+            </div>
+          )}
+          <div className="row acts">
+            <button
+              type="button"
+              className="btn s"
+              disabled={submitting}
+              onClick={() => setSuspendTarget(null)}
+            >
+              キャンセル
+            </button>
+            <button
+              type="button"
+              className="btn x"
+              disabled={submitting}
+              onClick={() => void handleSubmitSuspend()}
+            >
+              申請する
+            </button>
+          </div>
+        </Dialog>
       )}
-    </section>
+    </>
   );
 }

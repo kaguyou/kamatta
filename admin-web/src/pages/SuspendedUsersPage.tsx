@@ -6,7 +6,8 @@ import {
   unsuspendUser,
   type SuspendedUserAccount,
 } from "../api/suspendedUsers";
-import { formatDateTime } from "../routes";
+import { DoneBanner, ErrorBanner } from "../components/Banner";
+import { formatDateTime, formatDay } from "../utils/dateFormat";
 
 type SuspendedUsersPageProps = {
   onUnauthorized?: () => void;
@@ -71,73 +72,59 @@ export function SuspendedUsersPage({ onUnauthorized }: SuspendedUsersPageProps) 
   }
 
   return (
-    <section>
-      <h2>停止済みアカウント</h2>
-      {notice && (
-        <p role="status" className="alert-info">
-          {notice}
-        </p>
-      )}
-      {loadError && (
-        <p role="alert" className="alert-error">
-          {loadError}
-        </p>
-      )}
-      {actionError && (
-        <p role="alert" className="alert-error">
-          {actionError}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+    <>
+      <h1>停止済みアカウント</h1>
+      {notice && <DoneBanner>{notice}</DoneBanner>}
+      {loadError && <ErrorBanner>{loadError}</ErrorBanner>}
+      {actionError && <ErrorBanner>{actionError}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
 
       {!loading && !loadError && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>アカウント</th>
-              <th>区分</th>
-              <th>停止理由</th>
-              <th>停止日時</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {accounts.length === 0 ? (
+        <div className="card">
+          <table>
+            <thead>
               <tr>
-                <td colSpan={5} className="empty-cell">
-                  停止済みのアカウントはありません。
-                </td>
+                <th>アカウント</th>
+                <th>停止理由</th>
+                <th>停止日</th>
+                <th></th>
               </tr>
-            ) : (
-              accounts.map((acc) => (
-                <tr key={acc.user_id}>
-                  <td>
-                    <strong>{acc.display_name ?? "（表示名なし）"}</strong>
-                    <br />
-                    <span className="muted">
-                      {acc.email}
-                      {acc.student_number ? ` / ${acc.student_number}` : ""}
-                    </span>
-                  </td>
-                  <td>{acc.user_type === 2 ? "教職員" : "学生"}</td>
-                  <td>{acc.suspend_reason}</td>
-                  <td>{formatDateTime(acc.suspended_at)}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={busyId === acc.user_id}
-                      onClick={() => void handleUnsuspend(acc)}
-                    >
-                      {busyId === acc.user_id ? "解除中..." : "停止解除"}
-                    </button>
+            </thead>
+            <tbody>
+              {accounts.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="empty">
+                    停止済みのアカウントはありません。
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                accounts.map((acc) => (
+                  <tr key={acc.user_id}>
+                    <td>
+                      <span>{acc.display_name ?? "（表示名なし）"}</span>
+                      <span>（{acc.email}）</span>
+                    </td>
+                    <td>{acc.suspend_reason}</td>
+                    <td className="nw" title={formatDateTime(acc.suspended_at)}>
+                      {formatDay(acc.suspended_at)}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn s m"
+                        disabled={busyId === acc.user_id}
+                        onClick={() => void handleUnsuspend(acc)}
+                      >
+                        {busyId === acc.user_id ? "解除中..." : "停止解除"}
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
-    </section>
+    </>
   );
 }

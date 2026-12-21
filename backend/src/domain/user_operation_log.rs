@@ -137,6 +137,60 @@ pub struct UserOperationLogEntry {
     pub operation: i32,
     pub operation_label: String,
     pub operation_detail: Option<String>,
+    /// ログ閲覧(sd29)の「対象」の種類。`operation_detail` から [`user_log_target`] で読み取る。
+    /// 値は管理者操作ログの `target_type` と同じ書き方(`post`・`event`・`user` など)。対象の無い操作は `None`
+    pub target_type: Option<String>,
+    /// 「対象」の ID(`target_type` と一緒に入る)
+    pub target_id: Option<i64>,
+}
+
+/// ログの対象(管理 Web のログ閲覧の「投稿 #1042」の形のもとになる、種類と ID)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserLogTarget {
+    pub target_type: &'static str,
+    pub target_id: i64,
+}
+
+/// 通報(19)の `target_type=` に入りうる値(`ReportTargetType` の JSON 名)
+const REPORT_TARGET_TYPES: [&str; 5] = ["post", "event", "user", "question", "direct_message"];
+
+/// 操作種別と操作内容から、ログの対象を読み取る。
+/// 操作内容の書き方は docs/design-docs/user-operation-types.md(例: `post_id=5`・`like:post_id=5`・
+/// `room_id=3,message_id=75`・`report_id=1,target_type=user,target_id=5,reason=1`)。
+/// 対象の無い操作(ログイン・プロフィールの編集など)と、読めない操作内容は `None`。
+pub fn user_log_target(operation: i32, detail: Option<&str>) -> Option<UserLogTarget> {
+    let detail = detail?;
+    // 「like:」「follow:」などの頭の動きは外す(`=` より前に `:` があるときだけ)
+    let body = match detail.split_once(':') {
+        Some((head, rest)) if !head.contains('=') => rest,
+        _ => detail,
+    };
+    let value = |key: &str| {
+        body.split(',')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(k, _)| k.trim() == key)
+            .map(|(_, v)| v.trim())
+    };
+    let id = |key: &str| value(key)?.parse::<i64>().ok().filter(|n| *n > 0);
+    let target = |target_type: &'static str, key: &str| {
+        id(key).map(|target_id| UserLogTarget { target_type, target_id })
+    };
+    match operation {
+        7 => target("facility", "facility_id"),
+        8 => target("facility_use_plan", "use_plan_id"),
+        9..=15 => target("post", "post_id"),
+        17 | 18 => target("user", "user_id"),
+        19 => {
+            let raw = value("target_type")?;
+            let target_type = REPORT_TARGET_TYPES.into_iter().find(|t| *t == raw)?;
+            target(target_type, "target_id")
+        }
+        25..=32 => target("event", "event_id"),
+        33 | 34 => target("question", "question_id"),
+        35..=37 => target("schedule", "schedule_id"),
+        45 => target("direct_message", "message_id"),
+        _ => None,
+    }
 }
 
 /// ユーザー操作ログDM。
@@ -233,5 +287,43 @@ mod tests {
         assert_eq!(UserOperation::label_for(37), "予定の削除");
         assert_eq!(UserOperation::label_for(45), "ダイレクトメッセージの送信");
         assert_eq!(UserOperation::label_for(99), "その他");
+    }
+
+    #[test]
+    fn 操作内容から対象の種類とidを読み取る() {
+        let t =
+            |op: i32, d: &str| user_log_target(op, Some(d)).map(|t| (t.target_type, t.target_id));
+        assert_eq!(t(9, "post_id=1042"), Some(("post", 1042)));
+        assert_eq!(t(10, "post_id=7,reply_to_id=3"), Some(("post", 7)));
+        assert_eq!(t(11, "unlike:post_id=5"), Some(("post", 5)));
+        assert_eq!(t(7, "facility_id=1,level=2"), Some(("facility", 1)));
+        assert_eq!(t(8, "use_plan_id=4,facility_id=1"), Some(("facility_use_plan", 4)));
+        assert_eq!(t(17, "follow:user_id=5"), Some(("user", 5)));
+        assert_eq!(t(18, "off:user_id=6"), Some(("user", 6)));
+        assert_eq!(
+            t(19, "report_id=1,target_type=post,target_id=1031,reason=1"),
+            Some(("post", 1031))
+        );
+        assert_eq!(
+            t(19, "report_id=2,target_type=direct_message,target_id=9,reason=3"),
+            Some(("direct_message", 9))
+        );
+        assert_eq!(t(25, "event_id=212"), Some(("event", 212)));
+        assert_eq!(t(29, "join:event_id=8"), Some(("event", 8)));
+        assert_eq!(t(32, "announcement_id=3,event_id=8"), Some(("event", 8)));
+        assert_eq!(t(33, "question_id=4,reply_to_id=2,event_id=8"), Some(("question", 4)));
+        assert_eq!(t(35, "schedule_id=11"), Some(("schedule", 11)));
+        assert_eq!(t(45, "room_id=3,message_id=75"), Some(("direct_message", 75)));
+    }
+
+    #[test]
+    fn 対象の無い操作と読めない操作内容はnone() {
+        assert_eq!(user_log_target(1, None), None);
+        assert_eq!(user_log_target(16, None), None);
+        assert_eq!(user_log_target(3, Some("new_generation")), None);
+        assert_eq!(user_log_target(9, Some("post_id=abc")), None);
+        assert_eq!(user_log_target(9, Some("post_id=0")), None);
+        assert_eq!(user_log_target(19, Some("report_id=1,target_type=unknown,target_id=5")), None);
+        assert_eq!(user_log_target(99, Some("post_id=5")), None);
     }
 }
