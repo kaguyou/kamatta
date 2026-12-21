@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
@@ -241,6 +243,10 @@ private class AndroidMediaPicker(
                 val mime = resolver.getType(uri) ?: if (isVideo) "video/mp4" else "image/jpeg"
                 val name = resolveFileName(context, uri)
                     ?: if (isVideo) "video_${idx + 1}.mp4" else "photo_${idx + 1}.jpg"
+                // 大きすぎる動画は、全体をメモリに読む前に断る(大きさが分からなければ読んでから見る)
+                if (isVideo && (resolveFileSize(context, uri) ?: 0L) > MediaLimits.MAX_VIDEO_BYTES) {
+                    return@runCatching MediaPickResult.Error("動画は 10 MB までです($name)")
+                }
                 val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("ファイルを読み込めませんでした")
                 val picked = if (isVideo) {
@@ -266,7 +272,8 @@ private class AndroidMediaPicker(
 
     /**
      * 写真を長い辺 [MediaLimits.PHOTO_MAX_LONG_SIDE] 以下に縮め、JPEG にする。
-     * 縦に撮った写真が横向きにならないよう、Exif の向きを画素に反映してから保存する(JPEG にすると Exif は消える)。
+     * 縦に撮った写真が横向きにならないよう、Exif の向き(回転と反転)を画素に反映してから保存する(JPEG にすると Exif は消える)。
+     * JPEG には透過が無いので、透明な所は白で塗る(GIF アニメは 1 コマ目の静止画になる)。
      * 2 MB を超えるときは画質を下げて作り直す。
      */
     private fun shrinkPhoto(original: ByteArray): ByteArray {
@@ -285,9 +292,19 @@ private class AndroidMediaPicker(
         val (w, h) = MediaLimits.scaledSize(decoded.width, decoded.height)
         val matrix = Matrix().apply {
             postScale(w.toFloat() / decoded.width, h.toFloat() / decoded.height)
-            postRotate(exifRotation(original))
+            postConcat(exifTransform(original))
         }
-        val bitmap = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        val bitmap = if (transformed.hasAlpha()) {
+            Bitmap.createBitmap(transformed.width, transformed.height, Bitmap.Config.ARGB_8888).also {
+                Canvas(it).apply {
+                    drawColor(Color.WHITE)
+                    drawBitmap(transformed, 0f, 0f, null)
+                }
+            }
+        } else {
+            transformed
+        }
         var quality = MediaLimits.PHOTO_JPEG_QUALITY
         while (true) {
             val out = ByteArrayOutputStream()
@@ -298,18 +315,37 @@ private class AndroidMediaPicker(
         }
     }
 
-    private fun exifRotation(bytes: ByteArray): Float =
-        runCatching {
-            when (
-                ExifInterface(bytes.inputStream())
-                    .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-            ) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
+    /** Exif の向き 8 通り(回転 4 つと、反転を含む 4 つ)を、画素に当てる変換にする */
+    private fun exifTransform(bytes: ByteArray): Matrix {
+        val orientation = runCatching {
+            ExifInterface(bytes.inputStream())
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return Matrix().apply {
+            when (orientation) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    postRotate(90f)
+                    postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    postRotate(-90f)
+                    postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
             }
-        }.getOrDefault(0f)
+        }
+    }
+
+    /** ファイルの大きさ(バイト)。分からなければ null */
+    private fun resolveFileSize(context: Context, uri: Uri): Long? =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+            }
 
     /** 動画の長さ(ミリ秒)。読めなければ null(大きさだけで判断する) */
     private fun videoDurationMillis(context: Context, uri: Uri): Long? =
