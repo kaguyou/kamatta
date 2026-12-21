@@ -1,6 +1,7 @@
 package jp.kamatta.app.ui
 
 // sd04 投稿作成画面(本文・写真/動画・アンケート・公開範囲・場所・下書き保存/復元)。
+// fragment_post_new_d.xml(本文 → 選んだ写真 → チップ → 下の写真・動画の欄)と fragment_post_new_e.xml(入力中はキーボードの上の帯)。
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,10 +12,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +54,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import jp.kamatta.app.generated.resources.Res
 import jp.kamatta.app.generated.resources.ic_add_18
+import jp.kamatta.app.generated.resources.ic_camera
+import jp.kamatta.app.generated.resources.ic_camera_24
 import jp.kamatta.app.generated.resources.ic_chevron_down
 import jp.kamatta.app.generated.resources.ic_close
 import jp.kamatta.app.generated.resources.ic_close_12
@@ -317,240 +323,381 @@ fun PostComposerScreen(
             }
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            if (ui.validationError != null) {
-                ErrorBanner(
-                    message = ui.validationError.orEmpty(),
-                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
-                )
-            }
-            if (ui.errorMessage != null) {
-                ErrorBanner(
-                    message = ui.errorMessage.orEmpty(),
-                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
-                )
-            }
-
-            // 本文入力(300 文字まで。枠なし 16sp)
-            BasicTextField(
-                value = ui.body,
-                onValueChange = { presenter.updateBody(it) },
-                textStyle = LocalTextStyle.current.copy(fontSize = KamattaTextSize.T16, color = KamattaColors.TextPrimary),
-                cursorBrush = SolidColor(KamattaColors.OnPrimaryContainer),
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 150.dp)
-                    .semantics { contentDescription = "本文" }
-                    .padding(start = 16.dp, top = 14.dp, end = 16.dp),
-                decorationBox = { inner ->
-                    Box {
-                        if (ui.body.isEmpty()) {
-                            Text(
-                                text = "いま何してる？学内の出来事を共有しよう",
-                                fontSize = KamattaTextSize.T16,
-                                color = KamattaColors.TextHint,
-                            )
-                        }
-                        inner()
-                    }
-                },
-            )
-            Text(
-                text = "${ui.body.codePointLength()} / 300",
-                fontSize = KamattaTextSize.T12,
-                color = KamattaColors.TextSecondary,
-                textAlign = TextAlign.End,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (ui.validationError != null) {
+                    ErrorBanner(
+                        message = ui.validationError.orEmpty(),
+                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
+                    )
+                }
+                if (ui.errorMessage != null) {
+                    ErrorBanner(
+                        message = ui.errorMessage.orEmpty(),
+                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
+                    )
+                }
 
-            // 選んだ写真・動画(76×96 の角丸 12。右上の丸い ✕ で外す)
-            if (ui.attachedMedia.isNotEmpty()) {
+                // 本文入力(300 文字まで。枠なし 16sp)
+                BasicTextField(
+                    value = ui.body,
+                    onValueChange = { presenter.updateBody(it) },
+                    textStyle = LocalTextStyle.current.copy(fontSize = KamattaTextSize.T16, color = KamattaColors.TextPrimary),
+                    cursorBrush = SolidColor(KamattaColors.OnPrimaryContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 150.dp)
+                        .semantics { contentDescription = "本文" }
+                        .padding(start = 16.dp, top = 14.dp, end = 16.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (ui.body.isEmpty()) {
+                                Text(
+                                    text = "いま何してる？学内の出来事を共有しよう",
+                                    fontSize = KamattaTextSize.T16,
+                                    color = KamattaColors.TextHint,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+                Text(
+                    text = "${ui.body.codePointLength()} / 300",
+                    fontSize = KamattaTextSize.T12,
+                    color = KamattaColors.TextSecondary,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+
+                // 選んだ写真・動画(76×96 の角丸 12。右上の丸い ✕ で外す)
+                if (ui.attachedMedia.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 16.dp, top = 10.dp, end = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ui.attachedMedia.forEachIndexed { idx, media ->
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 76.dp, height = 96.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (media.isVideo) KamattaColors.VideoBackground else KamattaColors.SurfaceVariant),
+                            ) {
+                                if (!media.isVideo) {
+                                    KamattaAsyncImage(
+                                        localBytes = media.bytes,
+                                        contentDescription = "選択した写真 ${idx + 1}",
+                                        modifier = Modifier.fillMaxSize(),
+                                        fallbackText = null,
+                                    )
+                                } else {
+                                    // 動画の印(左下の再生マーク)
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(6.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(KamattaColors.TextPrimaryA99)
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        KamattaIcon(Res.drawable.ic_shape_cd5d5, null, 10.dp, KamattaColors.White)
+                                        Text(
+                                            text = "動画",
+                                            fontSize = KamattaTextSize.T11,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KamattaColors.White,
+                                            modifier = Modifier.padding(start = 3.dp),
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 4.dp, end = 4.dp)
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(KamattaColors.TextPrimaryAB2)
+                                        .clickable { presenter.removeMediaAt(idx) }
+                                        .semantics {
+                                            contentDescription = if (media.isVideo) "動画を外す" else "写真${idx + 1}を外す"
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    KamattaIcon(Res.drawable.ic_close_12, null, 12.dp, KamattaColors.White)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // オプションチップ(公開範囲・場所・アンケート: fragment_post_new_d.xml btn6〜8)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = 16.dp, top = 10.dp, end = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ui.attachedMedia.forEachIndexed { idx, media ->
-                        Box(
-                            modifier = Modifier
-                                .size(width = 76.dp, height = 96.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (media.isVideo) KamattaColors.VideoBackground else KamattaColors.SurfaceVariant),
-                        ) {
-                            if (!media.isVideo) {
-                                KamattaAsyncImage(
-                                    localBytes = media.bytes,
-                                    contentDescription = "選択した写真 ${idx + 1}",
-                                    modifier = Modifier.fillMaxSize(),
-                                    fallbackText = null,
-                                )
-                            } else {
-                                // 動画の印(左下の再生マーク)
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(6.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(KamattaColors.TextPrimaryA99)
-                                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    KamattaIcon(Res.drawable.ic_shape_cd5d5, null, 10.dp, KamattaColors.White)
-                                    Text(
-                                        text = "動画",
-                                        fontSize = KamattaTextSize.T11,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KamattaColors.White,
-                                        modifier = Modifier.padding(start = 3.dp),
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 4.dp, end = 4.dp)
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(KamattaColors.TextPrimaryAB2)
-                                    .clickable { presenter.removeMediaAt(idx) }
-                                    .semantics {
-                                        contentDescription = if (media.isVideo) "動画を外す" else "写真${idx + 1}を外す"
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                KamattaIcon(Res.drawable.ic_close_12, null, 12.dp, KamattaColors.White)
-                            }
+                    ComposerOptionChip(
+                        icon = Res.drawable.ic_globe,
+                        iconSize = 12.dp,
+                        label = ui.visibilityLabel(),
+                        background = KamattaColors.Background,
+                        showChevron = true,
+                        onClick = { showVisibilityDialog = true },
+                    )
+                    ComposerOptionChip(
+                        icon = Res.drawable.ic_map,
+                        label = if (ui.place.isNotBlank()) "場所:設定済" else "場所",
+                        background = if (showPlaceInput || ui.place.isNotBlank()) KamattaColors.PrimaryContainer else KamattaColors.White,
+                        onClick = { showPlaceInput = !showPlaceInput },
+                    )
+                    ComposerOptionChip(
+                        icon = Res.drawable.ic_shape_a06e0,
+                        label = if (ui.pollEnabled) "アンケート ON" else "アンケート",
+                        background = if (ui.pollEnabled) KamattaColors.PrimaryContainer else KamattaColors.White,
+                        onClick = { presenter.togglePollEnabled() },
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (showPlaceInput || ui.place.isNotBlank()) {
+                        Column {
+                            FieldLabel("場所(任意)")
+                            KamattaTextField(
+                                value = ui.place,
+                                onValueChange = { presenter.updatePlace(it) },
+                                placeholder = "場所(任意)",
+                                contentDescription = "場所",
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
                         }
                     }
-                }
-            }
 
-            // オプションチップ(公開範囲・場所・アンケート: fragment_post_new_d.xml btn6〜8)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ComposerOptionChip(
-                    icon = Res.drawable.ic_globe,
-                    iconSize = 12.dp,
-                    label = ui.visibilityLabel(),
-                    background = KamattaColors.Background,
-                    showChevron = true,
-                    onClick = { showVisibilityDialog = true },
-                )
-                ComposerOptionChip(
-                    icon = Res.drawable.ic_map,
-                    label = if (ui.place.isNotBlank()) "場所:設定済" else "場所",
-                    background = if (showPlaceInput || ui.place.isNotBlank()) KamattaColors.PrimaryContainer else KamattaColors.White,
-                    onClick = { showPlaceInput = !showPlaceInput },
-                )
-                ComposerOptionChip(
-                    icon = Res.drawable.ic_shape_a06e0,
-                    label = if (ui.pollEnabled) "アンケート ON" else "アンケート",
-                    background = if (ui.pollEnabled) KamattaColors.PrimaryContainer else KamattaColors.White,
-                    onClick = { presenter.togglePollEnabled() },
-                )
-            }
-
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // 写真・動画添付(sd04-3〜4: 写真 4 枚まで か 動画 1 本)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    KamattaButton(
-                        text = "写真を選ぶ (${if (ui.hasPhotos) ui.attachedMedia.size else 0}/4)",
-                        onClick = { scope.launch { presenter.pickPhotos() } },
-                        style = KamattaButtonStyle.Outlined,
-                        size = KamattaButtonSize.Small,
-                        icon = Res.drawable.ic_shape_3557b,
-                        enabled = !ui.hasVideo && ui.attachedMedia.size < 4,
-                        modifier = Modifier.weight(1f),
-                    )
-                    KamattaButton(
-                        text = if (ui.hasVideo) "動画 1/1" else "動画を選ぶ (1本)",
-                        onClick = { scope.launch { presenter.pickVideo() } },
-                        style = KamattaButtonStyle.Outlined,
-                        size = KamattaButtonSize.Small,
-                        icon = Res.drawable.ic_shape_cd5d5,
-                        enabled = !ui.hasPhotos,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                if (showPlaceInput || ui.place.isNotBlank()) {
-                    Column {
-                        FieldLabel("場所(任意)")
-                        KamattaTextField(
-                            value = ui.place,
-                            onValueChange = { presenter.updatePlace(it) },
-                            placeholder = "場所(任意)",
-                            contentDescription = "場所",
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                }
-
-                if (ui.pollEnabled) {
-                    KamattaCard(cornerRadius = 12.dp, background = KamattaColors.Background) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FieldLabel("アンケート選択肢 (2〜4個、各30文字以内)")
-                            ui.pollOptions.forEachIndexed { idx, opt ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    KamattaTextField(
-                                        value = opt,
-                                        onValueChange = { presenter.updatePollOption(idx, it) },
-                                        placeholder = "選択肢 ${idx + 1}",
-                                        contentDescription = "選択肢 ${idx + 1}",
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (ui.pollOptions.size > 2) {
-                                        TopBarIconButton(
-                                            icon = Res.drawable.ic_close_16,
-                                            contentDescription = "選択肢 ${idx + 1} を削除",
-                                            onClick = { presenter.removePollOption(idx) },
-                                            style = TopBarButtonStyle.Plain,
-                                            tint = KamattaColors.TextSecondary,
-                                            iconSize = 16.dp,
+                    if (ui.pollEnabled) {
+                        KamattaCard(cornerRadius = 12.dp, background = KamattaColors.Background) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FieldLabel("アンケート選択肢 (2〜4個、各30文字以内)")
+                                ui.pollOptions.forEachIndexed { idx, opt ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        KamattaTextField(
+                                            value = opt,
+                                            onValueChange = { presenter.updatePollOption(idx, it) },
+                                            placeholder = "選択肢 ${idx + 1}",
+                                            contentDescription = "選択肢 ${idx + 1}",
+                                            modifier = Modifier.weight(1f),
                                         )
+                                        if (ui.pollOptions.size > 2) {
+                                            TopBarIconButton(
+                                                icon = Res.drawable.ic_close_16,
+                                                contentDescription = "選択肢 ${idx + 1} を削除",
+                                                onClick = { presenter.removePollOption(idx) },
+                                                style = TopBarButtonStyle.Plain,
+                                                tint = KamattaColors.TextSecondary,
+                                                iconSize = 16.dp,
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            if (ui.pollOptions.size < 4) {
-                                KamattaButton(
-                                    text = "選択肢を追加",
-                                    onClick = { presenter.addPollOption() },
-                                    style = KamattaButtonStyle.Secondary,
-                                    size = KamattaButtonSize.Small,
-                                    icon = Res.drawable.ic_add_18,
-                                )
+                                if (ui.pollOptions.size < 4) {
+                                    KamattaButton(
+                                        text = "選択肢を追加",
+                                        onClick = { presenter.addPollOption() },
+                                        style = KamattaButtonStyle.Secondary,
+                                        size = KamattaButtonSize.Small,
+                                        icon = Res.drawable.ic_add_18,
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
+
+            // 写真・動画の追加(sd04-3〜4: 写真 4 枚まで か 動画 1 本)。
+            // 入力中(キーボードが出ている間)はキーボードの上の帯(fragment_post_new_e.xml)、それ以外は下の欄(fragment_post_new_d.xml)。
+            // デザインは端末の写真一覧をアプリの中に並べるが、OS の写真選択(MediaPicker)を開くボタンだけを置く(#152)
+            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val pickers = composerMediaPickers(ui.attachedMedia.size, ui.hasPhotos, ui.hasVideo)
+            if (imeVisible) {
+                ComposerMediaStrip(
+                    pickers = pickers,
+                    onPickPhotos = { scope.launch { presenter.pickPhotos() } },
+                    onPickVideo = { scope.launch { presenter.pickVideo() } },
+                )
+            } else {
+                ComposerMediaPanel(
+                    pickers = pickers,
+                    onPickPhotos = { scope.launch { presenter.pickPhotos() } },
+                    onPickVideo = { scope.launch { presenter.pickVideo() } },
+                )
             }
         }
+    }
+}
+
+/** 写真・動画のボタンの文字と押せるか(写真は 4 枚まで、動画は 1 本で選び直せる。写真と動画は混ぜない。第 1 段までと同じ)。 */
+internal data class ComposerMediaPickers(
+    val photoLabel: String,
+    val photoEnabled: Boolean,
+    val videoLabel: String,
+    val videoEnabled: Boolean,
+)
+
+internal fun composerMediaPickers(attachedCount: Int, hasPhotos: Boolean, hasVideo: Boolean): ComposerMediaPickers {
+    val photoCount = if (hasPhotos) attachedCount else 0
+    return ComposerMediaPickers(
+        photoLabel = "写真 $photoCount/4",
+        photoEnabled = !hasVideo && attachedCount < 4,
+        videoLabel = "動画 ${if (hasVideo) 1 else 0}/1",
+        videoEnabled = !hasPhotos,
+    )
+}
+
+/**
+ * 案D の下の欄(bg_white_edge_t_2 の上線・見出し 14sp 太字・96dp の 4 列の升目)。
+ * 升目は「写真を選ぶ」「動画を選ぶ」の 2 つ(デザインの左上の黒い「撮影」と同じ形)。
+ */
+@Composable
+private fun ComposerMediaPanel(pickers: ComposerMediaPickers, onPickPhotos: () -> Unit, onPickVideo: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(KamattaColors.White)
+            .topBorder(KamattaColors.Border)
+            .padding(top = 1.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "写真・動画",
+                fontSize = KamattaTextSize.T14,
+                fontWeight = FontWeight.Bold,
+                color = KamattaColors.C000000,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "写真は4枚まで・動画は1本",
+                fontSize = KamattaTextSize.T12,
+                color = KamattaColors.TextSecondary,
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            ComposerPickTile(
+                icon = Res.drawable.ic_shape_3557b,
+                label = "写真を選ぶ",
+                count = pickers.photoLabel,
+                enabled = pickers.photoEnabled,
+                onClick = onPickPhotos,
+                modifier = Modifier.weight(1f).height(96.dp),
+            )
+            ComposerPickTile(
+                icon = Res.drawable.ic_camera_24,
+                label = "動画を選ぶ",
+                count = pickers.videoLabel,
+                enabled = pickers.videoEnabled,
+                onClick = onPickVideo,
+                modifier = Modifier.weight(1f).height(96.dp),
+            )
+            Spacer(Modifier.weight(2f))
+        }
+    }
+}
+
+/** 升目 1 つ(bg_text_primary の黒い地・白いアイコン 24dp・11sp。押せないときは border の地に text_secondary)。 */
+@Composable
+private fun ComposerPickTile(
+    icon: DrawableResource,
+    label: String,
+    count: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    corner: Dp = 0.dp,
+    iconSize: Dp = 24.dp,
+    showText: Boolean = true,
+) {
+    val fg = if (enabled) KamattaColors.White else KamattaColors.TextSecondary
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(corner))
+            .background(if (enabled) KamattaColors.TextPrimary else KamattaColors.Border)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = "$label($count)" }
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        KamattaIcon(icon, null, iconSize, fg)
+        if (showText) {
+            Text(label, fontSize = KamattaTextSize.T11, color = fg, modifier = Modifier.padding(top = 4.dp), maxLines = 1)
+            Text(count, fontSize = KamattaTextSize.T11, color = fg, maxLines = 1)
+        }
+    }
+}
+
+/** 案E のキーボードの上の帯(bg_white_edge_t_2・内側 12/9/12/8・56dp 角丸 10 の升目)。 */
+@Composable
+private fun ComposerMediaStrip(pickers: ComposerMediaPickers, onPickPhotos: () -> Unit, onPickVideo: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(KamattaColors.White)
+            .topBorder(KamattaColors.Border)
+            .padding(start = 12.dp, top = 9.dp, end = 12.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ComposerPickTile(
+            icon = Res.drawable.ic_shape_3557b,
+            label = "写真を選ぶ",
+            count = pickers.photoLabel,
+            enabled = pickers.photoEnabled,
+            onClick = onPickPhotos,
+            modifier = Modifier.size(56.dp),
+            corner = 10.dp,
+            iconSize = 22.dp,
+            showText = false,
+        )
+        ComposerPickTile(
+            icon = Res.drawable.ic_camera,
+            label = "動画を選ぶ",
+            count = pickers.videoLabel,
+            enabled = pickers.videoEnabled,
+            onClick = onPickVideo,
+            modifier = Modifier.size(56.dp),
+            corner = 10.dp,
+            iconSize = 22.dp,
+            showText = false,
+        )
+        Text(
+            text = "${pickers.photoLabel} ・ ${pickers.videoLabel}",
+            fontSize = KamattaTextSize.T11,
+            color = KamattaColors.TextSecondary,
+            modifier = Modifier.padding(start = 4.dp),
+        )
     }
 }
 
