@@ -212,8 +212,8 @@ async fn pg_auto_login_tokens_はユーザーと管理者のハッシュ登録�
     .await
     .expect("google");
     let (user_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO users (google_account_id, generation, user_type, notify_on, created_at)
-         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-t'), 1, 1, true, $1) RETURNING user_id",
+        "INSERT INTO users (google_account_id, generation, user_type, student_number, notify_on, created_at)
+         VALUES ((SELECT google_account_id FROM google_accounts WHERE google_sub = 'sub-t'), 1, 1, 'a024c0007', true, $1) RETURNING user_id",
     )
     .bind(now)
     .fetch_one(&pool)
