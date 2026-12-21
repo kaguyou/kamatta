@@ -11,7 +11,7 @@ object MediaLimits {
     /** 動画 1 本の上限(10 MB) */
     const val MAX_VIDEO_BYTES: Long = 10L * 1024 * 1024
 
-    /** 動画の長さの上限(15 秒)。backend は長さを見られないので、アプリで確かめる */
+    /** 動画の長さの上限(15 秒)。backend は長さを見られないので、アプリで確かめる(ADR-0101) */
     const val MAX_VIDEO_MILLIS: Long = 15_000
 
     /** 縮小した写真の長い辺(ピクセル) */

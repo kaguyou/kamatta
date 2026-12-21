@@ -10,7 +10,8 @@ work=$(mktemp -d) || exit 1
 # shellcheck disable=SC2329  # trap から呼ぶ
 cleanup() {
   rm -f "${work:?}/scripts/check-doc-paths.sh" "${work:?}/backend/a.rs" "${work:?}/docs/exec-plans/active/p.md" \
-    "${work:?}/docs/exec-plans/completed/old.md" "${work:?}/docs/design-docs/adr/0001-x.md"
+    "${work:?}/docs/exec-plans/completed/old.md" "${work:?}/docs/design-docs/adr/0001-x.md" \
+    "${work:?}/docs/design-docs/adr/0002-old.md"
   rmdir "$work/scripts" "$work/backend" "$work/docs/exec-plans/active" "$work/docs/exec-plans/completed" \
     "$work/docs/exec-plans" "$work/docs/design-docs/adr" "$work/docs/design-docs" "$work/docs" 2>/dev/null
   rm -rf "${work:?}/.git"; rmdir "$work"
@@ -23,6 +24,8 @@ g init -q -b main || exit 1
 echo 'fn main() {}' > "$work/backend/a.rs"
 # 基準に入っている完了した計画は、古い場所を書いていても見ない
 printf -- '- `backend/gone.rs`\n' > "$work/docs/exec-plans/completed/old.md"
+# 基準に入っている ADR(古い場所を書いている)。状態の行だけ変えたときは見ず、本文を変えたら見る
+printf -- '# x\n\n- 状態: 採用\n- `backend/gone.rs`\n' > "$work/docs/design-docs/adr/0002-old.md"
 g add -A && g commit -qm base || exit 1
 g checkout -qb topic || exit 1
 
@@ -54,6 +57,18 @@ expect '足した ADR の無い場所' docs/design-docs/adr/0001-x.md '`docs/run
 expect 'ある場所(行番号つき)' docs/exec-plans/active/p.md '`backend/a.rs:1` を直した' pass
 expect '型の説明' docs/exec-plans/active/p.md '`docs/design-docs/adr/NNNN-題名.md` と `backend/*.rs`' pass
 expect 'パスでないもの' docs/exec-plans/active/p.md '`cargo test` と `make check`' pass
+# 基準に入っている ADR で、状態の行だけを変えたものは見ない。本文も変えたら見る
+count=$((count + 1))
+printf -- '# x\n\n- 状態: 採用(product-specs に移した)\n- `backend/gone.rs`\n' > "$work/docs/design-docs/adr/0002-old.md"
+if ! out=$(DOC_PATHS_BASE=main "$work/scripts/check-doc-paths.sh" 2>&1); then
+  echo "[test-doc-paths] 状態の行だけ変えた ADR: 通るはずが落ちた: $out" >&2; status=1
+fi
+count=$((count + 1))
+printf -- '# x\n\n- 状態: 採用\n- `backend/gone.rs` を見る\n' > "$work/docs/design-docs/adr/0002-old.md"
+if DOC_PATHS_BASE=main "$work/scripts/check-doc-paths.sh" >/dev/null 2>&1; then
+  echo "[test-doc-paths] 本文を変えた ADR: 落ちるはずが通った" >&2; status=1
+fi
+g checkout -q -- docs/design-docs/adr/0002-old.md
 # 基準に入っている完了した計画(old.md)の古い場所は、上のどの場面でも見ていない(見ていれば pass が落ちる)
 
 if [ "$status" -eq 0 ]; then echo "[test-doc-paths] $count 場面: すべて期待どおり"; fi
