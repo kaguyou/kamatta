@@ -66,21 +66,29 @@ fun EventListScreen(
                     .padding(start = 9.dp, end = 5.dp, top = 1.dp, bottom = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (ui.filter.isActive) {
-                    // sd07-31〜39: 絞り込みの×を押す
-                    Box(modifier = Modifier.weight(1f)) {
+                // sd07-31〜39: 絞り込みの×を押す(fragment_events.xml btn4・btn5: 条件ごとのチップ + 「学科・クラス」)
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    eventFilterChips(ui.filter).forEach { chip ->
                         RemovableChip(
-                            label = ui.filter.summaryLabel(),
-                            onRemove = { scope.launch { presenter.clearFilter() } },
+                            label = chip.label,
+                            onRemove = {
+                                val rest = ui.filter.withoutPart(chip.part)
+                                scope.launch {
+                                    if (rest.isActive) presenter.applyFilter(rest) else presenter.clearFilter()
+                                }
+                            },
                         )
                     }
-                } else {
                     Text(
                         text = "学科・クラス",
                         fontSize = KamattaTextSize.T13,
                         color = KamattaColors.TextSecondary,
                         maxLines = 1,
-                        modifier = Modifier.weight(1f).padding(start = 4.dp),
+                        modifier = Modifier.padding(start = 4.dp),
                     )
                 }
                 // sd07-29〜30: クラス(絞り込み)を押す
