@@ -132,6 +132,9 @@ fi
 # 計画の「既存挙動の変更」に足した箇条が、同じ差分で product-specs か ADR にも書かれているか(AGENTS.md §9 から機械にした)と、そのテスト
 ./scripts/check-behavior-change.sh || status=1
 ./scripts/test-behavior-change.sh || status=1
+# 画面に置いた上限(MAX_…)が、backend か ADR にあるか(業務ルールは backend: ARCHITECTURE.md §2・ADR-0109)と、そのテスト
+./scripts/check-client-limits.sh || status=1
+./scripts/test-client-limits.sh || status=1
 
 # 停止時フックのふるまい(検査が落ちていれば差し戻す、飛ばした知らせは 1 セッションに 1 回)。
 # 仮の git と make で動かすので、本物の検査は回らない

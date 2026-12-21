@@ -12,12 +12,13 @@ use crate::domain::user::UserId;
 pub const MAX_PHOTO_COUNT: usize = 4;
 /// 動画の最大添付数(product-specs/投稿とDM.md)。
 pub const MAX_VIDEO_COUNT: usize = 1;
-/// 写真 1 枚あたりの保守的仮上限(10 MB。容量上限は ADR-0016 で未決定のため仮上限を置く: ADR-0069)。
-pub const MAX_PHOTO_BYTES: u64 = 10 * 1024 * 1024;
+/// 写真 1 枚の上限(2 MB)。アプリが長い辺 1080px の JPEG に縮めてから送る(product-specs/投稿とDM.md)。
+/// Supabase 無料枠のファイル置き場(1 GB)に収めるため。アプリの `MediaLimits` と同じ値にする。
+pub const MAX_PHOTO_BYTES: u64 = 2 * 1024 * 1024;
 /// 管理者プロフィール画像の最大容量(sd35: JPG/PNG・5 MB 以下)。
 pub const MAX_ADMIN_PROFILE_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
-/// 動画 1 本あたりの保守的仮上限(50 MB。Supabase 無料枠の目安に合わせる: ADR-0016・ADR-0069)。
-pub const MAX_VIDEO_BYTES: u64 = 50 * 1024 * 1024;
+/// 動画 1 本の上限(10 MB。product-specs/投稿とDM.md)。長さ(15 秒まで)は backend では見られないので、アプリが確かめる(ADR-0109)。
+pub const MAX_VIDEO_BYTES: u64 = 10 * 1024 * 1024;
 /// `post_media_files.file_url` の最大文字数(`VARCHAR(500)`)。
 pub const MAX_STORAGE_PATH_CHARS: usize = 500;
 /// 署名付きアップロード URL の有効秒数。
@@ -146,7 +147,16 @@ pub fn validate_stored_object(
     storage_path: &str,
     info: &StoredObjectInfo,
 ) -> DomainResult<()> {
-    let max_bytes = kind.max_bytes();
+    validate_stored_object_within(kind, storage_path, info, kind.max_bytes())
+}
+
+/// [`validate_stored_object`] の上限を変えられる形。管理者プロフィール画像は写真の上限(2 MB)ではなく 5 MB で見る。
+fn validate_stored_object_within(
+    kind: MediaKind,
+    storage_path: &str,
+    info: &StoredObjectInfo,
+    max_bytes: u64,
+) -> DomainResult<()> {
     if info.size_bytes == 0 {
         return Err(DomainError::Invalid(format!("添付ファイルが空: {storage_path}")));
     }
@@ -329,7 +339,12 @@ pub fn validate_admin_profile_stored_object(
     storage_path: &str,
     info: &StoredObjectInfo,
 ) -> DomainResult<()> {
-    validate_stored_object(MediaKind::Photo, storage_path, info)?;
+    validate_stored_object_within(
+        MediaKind::Photo,
+        storage_path,
+        info,
+        MAX_ADMIN_PROFILE_IMAGE_BYTES,
+    )?;
     if info.size_bytes > MAX_ADMIN_PROFILE_IMAGE_BYTES {
         return Err(DomainError::Invalid(format!(
             "管理者プロフィール画像の容量が上限({MAX_ADMIN_PROFILE_IMAGE_BYTES} バイト)を超えている: {storage_path}"

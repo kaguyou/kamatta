@@ -5,7 +5,7 @@ export const MAX_ADMIN_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
  * 切り抜いた正方形の一辺の上限(px)。元の解像度のまま描くと、条件(JPG/PNG・5 MB 以下)に合う画像でも
  * 切り抜き後の PNG・JPG が 5 MB を超えて断られることがあるので、切り抜きと同時にこの大きさまで縮める。
  */
-export const MAX_ADMIN_PROFILE_IMAGE_EDGE_PX = 1024;
+export const ADMIN_PROFILE_IMAGE_CROP_EDGE_PX = 1024;
 export const ALLOWED_ADMIN_PROFILE_IMAGE_TYPES = ["image/jpeg", "image/png"] as const;
 
 export type AdminProfileImageMime = (typeof ALLOWED_ADMIN_PROFILE_IMAGE_TYPES)[number];
@@ -48,7 +48,7 @@ export function computeCenterSquareCrop(width: number, height: number): SquareCr
 
 /** sd35-9: 切り抜いた正方形を描く一辺の長さ(上限 1024 px。小さい画像は拡大しない)。 */
 export function computeSquareOutputSize(cropSize: number): number {
-  return Math.max(1, Math.min(cropSize, MAX_ADMIN_PROFILE_IMAGE_EDGE_PX));
+  return Math.max(1, Math.min(cropSize, ADMIN_PROFILE_IMAGE_CROP_EDGE_PX));
 }
 
 /**
