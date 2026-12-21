@@ -2,6 +2,11 @@ package jp.kamatta.app.platform
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
@@ -18,6 +23,7 @@ import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import java.io.ByteArrayOutputStream
 import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
@@ -237,13 +243,85 @@ private class AndroidMediaPicker(
                     ?: if (isVideo) "video_${idx + 1}.mp4" else "photo_${idx + 1}.jpg"
                 val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("ファイルを読み込めませんでした")
-                PickedMedia(bytes = bytes, contentType = mime, fileName = name, isVideo = isVideo)
+                val picked = if (isVideo) {
+                    PickedMedia(bytes = bytes, contentType = mime, fileName = name, isVideo = true)
+                } else {
+                    // 写真は縮小して JPEG にしてから送る(HEIC など backend が受け付けない形式も JPEG になる)
+                    PickedMedia(
+                        bytes = shrinkPhoto(bytes),
+                        contentType = "image/jpeg",
+                        fileName = name.substringBeforeLast('.') + ".jpg",
+                        isVideo = false,
+                    )
+                }
+                val millis = if (isVideo) videoDurationMillis(context, uri) else null
+                MediaLimits.violation(picked, millis)?.let { return@runCatching MediaPickResult.Error(it) }
+                picked
             }
             MediaPickResult.Success(items)
         }.getOrElse { e ->
             MediaPickResult.Error("ファイルの読み込みに失敗しました: ${e.message ?: "不明なエラー"}")
         }
     }
+
+    /**
+     * 写真を長い辺 [MediaLimits.PHOTO_MAX_LONG_SIDE] 以下に縮め、JPEG にする。
+     * 縦に撮った写真が横向きにならないよう、Exif の向きを画素に反映してから保存する(JPEG にすると Exif は消える)。
+     * 2 MB を超えるときは画質を下げて作り直す。
+     */
+    private fun shrinkPhoto(original: ByteArray): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(original, 0, original.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("写真を読み込めませんでした")
+        // 大きい写真をそのまま読むとメモリが足りなくなるので、先に 2 の累乗で間引いて読む
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MediaLimits.PHOTO_MAX_LONG_SIDE) {
+            sample *= 2
+        }
+        val decoded = BitmapFactory.decodeByteArray(
+            original, 0, original.size,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: error("写真を読み込めませんでした")
+        val (w, h) = MediaLimits.scaledSize(decoded.width, decoded.height)
+        val matrix = Matrix().apply {
+            postScale(w.toFloat() / decoded.width, h.toFloat() / decoded.height)
+            postRotate(exifRotation(original))
+        }
+        val bitmap = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        var quality = MediaLimits.PHOTO_JPEG_QUALITY
+        while (true) {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            val bytes = out.toByteArray()
+            if (bytes.size <= MediaLimits.MAX_PHOTO_BYTES || quality <= 40) return bytes
+            quality -= 15
+        }
+    }
+
+    private fun exifRotation(bytes: ByteArray): Float =
+        runCatching {
+            when (
+                ExifInterface(bytes.inputStream())
+                    .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            ) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        }.getOrDefault(0f)
+
+    /** 動画の長さ(ミリ秒)。読めなければ null(大きさだけで判断する) */
+    private fun videoDurationMillis(context: Context, uri: Uri): Long? =
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            } finally {
+                retriever.release()
+            }
+        }.getOrNull()
 
     private fun resolveFileName(context: Context, uri: Uri): String? =
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)

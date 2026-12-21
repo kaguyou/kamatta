@@ -1,0 +1,46 @@
+package jp.kamatta.app.platform
+
+/**
+ * 写真・動画の上限(product-specs/投稿とDM.md)。backend の `domain/media.rs` と同じ値にする。
+ * Supabase 無料枠のファイル置き場(1 GB)に収めるため、写真はアプリで縮小してから送る。
+ */
+object MediaLimits {
+    /** 写真 1 枚の上限(2 MB)。縮小した後でも超えるときは断る */
+    const val MAX_PHOTO_BYTES: Long = 2L * 1024 * 1024
+
+    /** 動画 1 本の上限(10 MB) */
+    const val MAX_VIDEO_BYTES: Long = 10L * 1024 * 1024
+
+    /** 動画の長さの上限(15 秒)。backend は長さを見られないので、アプリで確かめる */
+    const val MAX_VIDEO_MILLIS: Long = 15_000
+
+    /** 縮小した写真の長い辺(ピクセル) */
+    const val PHOTO_MAX_LONG_SIDE: Int = 1080
+
+    /** 縮小した写真の JPEG の画質(0〜100) */
+    const val PHOTO_JPEG_QUALITY: Int = 85
+
+    /**
+     * 選んだファイルが上限に収まるかを見る。収まれば null、超えていれば利用者に見せる文を返す。
+     * [videoMillis] は動画の長さ(分からなければ null。長さは見ずに大きさだけ見る)。
+     */
+    fun violation(media: PickedMedia, videoMillis: Long? = null): String? = when {
+        media.isVideo && media.bytes.size > MAX_VIDEO_BYTES ->
+            "動画は 10 MB までです(${media.fileName})"
+        media.isVideo && videoMillis != null && videoMillis > MAX_VIDEO_MILLIS ->
+            "動画は 15 秒までです(${media.fileName})"
+        !media.isVideo && media.bytes.size > MAX_PHOTO_BYTES ->
+            "写真は 1 枚 2 MB までです(${media.fileName})"
+        else -> null
+    }
+
+    /**
+     * 縮小した後の大きさ(幅・高さ)。長い辺が [PHOTO_MAX_LONG_SIDE] を超えるときだけ、縦横の比を保って縮める。
+     */
+    fun scaledSize(width: Int, height: Int): Pair<Int, Int> {
+        val longSide = maxOf(width, height)
+        if (longSide <= PHOTO_MAX_LONG_SIDE || longSide <= 0) return width to height
+        val ratio = PHOTO_MAX_LONG_SIDE.toDouble() / longSide
+        return maxOf(1, (width * ratio).toInt()) to maxOf(1, (height * ratio).toInt())
+    }
+}
