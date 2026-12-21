@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { fetchAdminTimeline, type AdminPostItem } from "../api/adminBrowsing";
 import { ApiClientError } from "../api/client";
 import { deletePostByAdmin } from "../api/reports";
-import { formatDateTime } from "../routes";
+import { DoneBanner, ErrorBanner } from "../components/Banner";
+import { formatAgo } from "../utils/dateFormat";
 
 const PAGE_SIZE = 20;
 
@@ -82,116 +83,89 @@ export function AdminTimelinePage({ onUnauthorized }: AdminTimelinePageProps) {
   const hasNext = offset + PAGE_SIZE < totalCount;
 
   return (
-    <section>
-      <div className="section-header">
-        <h2>タイムライン（管理者）</h2>
-        <span className="muted">全 {totalCount} 件</span>
-      </div>
+    <>
+      <h1>タイムライン</h1>
 
-      {notice && (
-        <p role="status" className="alert-info">
-          {notice}
-        </p>
-      )}
-      {loadError && (
-        <p role="alert" className="alert-error">
-          {loadError}
-        </p>
-      )}
-      {actionError && (
-        <p role="alert" className="alert-error">
-          {actionError}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+      {notice && <DoneBanner>{notice}</DoneBanner>}
+      {loadError && <ErrorBanner>{loadError}</ErrorBanner>}
+      {actionError && <ErrorBanner>{actionError}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
 
       {!loading && !loadError && (
         <>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>投稿番号</th>
-                <th>投稿者</th>
-                <th>内容</th>
-                <th>公開範囲</th>
-                <th>投稿日時</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {posts.length === 0 ? (
+          <div className="card">
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={6} className="empty-cell">
-                    投稿はありません。
-                  </td>
+                  <th>投稿</th>
+                  <th>投稿者</th>
+                  <th className="grow">内容</th>
+                  <th>投稿日時</th>
+                  <th></th>
                 </tr>
-              ) : (
-                posts.map((post) => (
-                  <tr key={post.post_id}>
-                    <td>
-                      #{post.post_id}
-                      {post.reply_to_id != null && (
-                        <div className="muted">返信先 #{post.reply_to_id}</div>
-                      )}
-                    </td>
-                    <td>
-                      <div>{post.author.display_name}</div>
-                      <span className="muted">{post.author_email}</span>
-                    </td>
-                    <td className="preserve-lines">
-                      {post.body}
-                      {post.is_edited && <span className="muted">（編集済み）</span>}
-                      {post.media.length > 0 && (
-                        <div className="muted">添付 {post.media.length} 件</div>
-                      )}
-                    </td>
-                    <td>
-                      {post.visibility === "selected_departments"
-                        ? `学科限定（${post.visibility_department_names.join("・") || "指定あり"}）`
-                        : "学内全体"}
-                    </td>
-                    <td>{formatDateTime(post.posted_at)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn-danger"
-                        disabled={deletingId === post.post_id}
-                        onClick={() => void handleDelete(post)}
-                      >
-                        {deletingId === post.post_id ? "削除中..." : "削除"}
-                      </button>
+              </thead>
+              <tbody>
+                {posts.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="empty">
+                      投稿はありません。
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-
-          <div className="pagination-bar">
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={!hasPrev}
-              onClick={() => moveOffset(Math.max(offset - PAGE_SIZE, 0))}
-            >
-              前のページ
-            </button>
-            <span className="muted">
-              {totalCount === 0
-                ? "0 件"
-                : `${offset + 1}〜${Math.min(offset + posts.length, totalCount)} 件 / ${totalCount} 件`}
-            </span>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={!hasNext}
-              onClick={() => moveOffset(offset + PAGE_SIZE)}
-            >
-              次のページ
-            </button>
+                ) : (
+                  posts.map((post) => (
+                    <tr key={post.post_id}>
+                      <td className="nw">
+                        #{post.post_id}
+                        {post.reply_to_id != null && (
+                          <div className="mut">#{post.reply_to_id} へのコメント</div>
+                        )}
+                      </td>
+                      <td className="nw">{post.author.display_name}</td>
+                      <td className="pre">{post.body}</td>
+                      <td className="nw">{formatAgo(post.posted_at)}</td>
+                      <td className="nw">
+                        <button
+                          type="button"
+                          className="btn s m"
+                          disabled={deletingId === post.post_id}
+                          onClick={() => void handleDelete(post)}
+                        >
+                          {deletingId === post.post_id ? "削除中..." : "削除"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
+
+          {(hasPrev || hasNext) && (
+            // デザインは 1 ページ分だけ。21 件目より前へ行けるように、表の下にページ送りを置く
+            <div className="row pager">
+              <button
+                type="button"
+                className="btn s m"
+                disabled={!hasPrev}
+                onClick={() => moveOffset(Math.max(offset - PAGE_SIZE, 0))}
+              >
+                前のページ
+              </button>
+              <span className="mut">
+                {`${offset + 1}〜${Math.min(offset + posts.length, totalCount)}件 / 全 ${totalCount}件`}
+              </span>
+              <button
+                type="button"
+                className="btn s m"
+                disabled={!hasNext}
+                onClick={() => moveOffset(offset + PAGE_SIZE)}
+              >
+                次のページ
+              </button>
+            </div>
+          )}
         </>
       )}
-    </section>
+    </>
   );
 }

@@ -2,7 +2,8 @@
 # リポジトリ全体の lint(言語ごとの lint は Makefile の lint-backend / lint-admin-web / lint-android)。
 # 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無、マイグレーションの表の RLS、
 #       生成物(db-schema.md)の鮮度、ADR の本文の書き換え、ADR の状態と一覧の食い違い、README「構成」と AGENTS.md §3 と実物の一致、
-#       負債台帳に行を足していないか、番号の無い Issue・PR への先送り(とそのテスト)、停止時フックのふるまい。
+#       負債台帳に行を足していないか、番号の無い Issue・PR への先送り(とそのテスト)、計画・ADR に書いた場所があるか、
+#       計画の「既存挙動の変更」を product-specs・ADR にも書いたか(とそれぞれのテスト)、停止時フックのふるまい。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
@@ -128,6 +129,9 @@ fi
 # 計画・ADR に書いたファイルの場所があるか(AGENTS.md §9「説明・計画と中身の食い違い」のうち機械で見られる所)と、そのテスト
 ./scripts/check-doc-paths.sh || status=1
 ./scripts/test-doc-paths.sh || status=1
+# 計画の「既存挙動の変更」に足した箇条が、同じ差分で product-specs か ADR にも書かれているか(AGENTS.md §9 から機械にした)と、そのテスト
+./scripts/check-behavior-change.sh || status=1
+./scripts/test-behavior-change.sh || status=1
 
 # 停止時フックのふるまい(検査が落ちていれば差し戻す、飛ばした知らせは 1 セッションに 1 回)。
 # 仮の git と make で動かすので、本物の検査は回らない

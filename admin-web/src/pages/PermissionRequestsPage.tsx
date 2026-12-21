@@ -8,7 +8,8 @@ import {
   type RequestScope,
   type RequestStatusFilter,
 } from "../api/permissionRequests";
-import { formatDateTime } from "../routes";
+import { DoneBanner, ErrorBanner } from "../components/Banner";
+import { formatDateTime } from "../utils/dateFormat";
 
 type PermissionRequestsPageProps = {
   onUnauthorized?: () => void;
@@ -105,31 +106,44 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
     return true;
   });
 
+  // 「他の管理者の申請」タブの数: 自分がまだ承認していない承認待ち(デザインの .ct2)
+  const awaitingMyApproval =
+    scope === "others"
+      ? requests.filter((r) => r.request_status === "pending" && !r.approved_by_me).length
+      : null;
+  const columnCount = scope === "others" ? 8 : 6;
+
   return (
-    <section>
-      <h2>権限申請閲覧</h2>
-      <div className="tab-bar" role="tablist" aria-label="申請の表示対象">
+    <>
+      <h1>権限申請閲覧</h1>
+      <p className="lead">
+        管理者アカウントの作成・停止は、1人の管理者だけでは実行できません。申請に対して、申請者以外の管理者2名が承認すると、申請した操作が自動で実行されます。
+      </p>
+      <div className="tb" role="tablist" aria-label="申請の表示対象">
         <button
           type="button"
           role="tab"
           aria-selected={scope === "others"}
-          className={scope === "others" ? "tab-button active" : "tab-button"}
+          className={scope === "others" ? "on" : undefined}
           onClick={() => selectScope("others")}
         >
           他の管理者の申請
+          {awaitingMyApproval != null && awaitingMyApproval > 0 && (
+            <span className="ct2">{awaitingMyApproval}</span>
+          )}
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={scope === "mine"}
-          className={scope === "mine" ? "tab-button active" : "tab-button"}
+          className={scope === "mine" ? "on" : undefined}
           onClick={() => selectScope("mine")}
         >
           自分の申請
         </button>
       </div>
 
-      <div className="filter-bar" role="group" aria-label="ステータス絞り込み">
+      <div className="fl" role="group" aria-label="ステータス絞り込み">
         {(
           [
             { value: "all", label: "すべて" },
@@ -140,97 +154,100 @@ export function PermissionRequestsPage({ onUnauthorized }: PermissionRequestsPag
           <button
             key={opt.value}
             type="button"
-            className={statusFilter === opt.value ? "btn-primary" : "btn-secondary"}
+            className={statusFilter === opt.value ? "on" : undefined}
             aria-pressed={statusFilter === opt.value}
             onClick={() => setStatusFilter(opt.value)}
           >
             {opt.label}
           </button>
         ))}
+        {scope === "others" && <span>自分の申請はここには表示されません</span>}
       </div>
 
-      {notice && (
-        <p role="status" className="alert-info">
-          {notice}
-        </p>
-      )}
-      {loadError && (
-        <p role="alert" className="alert-error">
-          {loadError}
-        </p>
-      )}
-      {actionError && (
-        <p role="alert" className="alert-error">
-          {actionError}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+      {notice && <DoneBanner>{notice}</DoneBanner>}
+      {loadError && <ErrorBanner>{loadError}</ErrorBanner>}
+      {actionError && <ErrorBanner>{actionError}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
 
       {!loading && !loadError && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>申請日時</th>
-              <th>申請者</th>
-              <th>対象操作</th>
-              <th>対象</th>
-              <th>申請理由</th>
-              <th>承認数</th>
-              <th>ステータス</th>
-              {scope === "others" && <th>あなたの承認</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {visibleRequests.length === 0 ? (
+        <div className="card tbl">
+          <table className="reqs">
+            <thead>
               <tr>
-                <td colSpan={scope === "others" ? 8 : 7} className="empty-cell">
-                  対象の申請はありません。
-                </td>
+                <th>申請者</th>
+                <th>対象操作</th>
+                <th>申請理由</th>
+                <th>申請日時</th>
+                <th>承認数</th>
+                <th>ステータス</th>
+                {scope === "others" && <th>あなたの承認</th>}
+                {scope === "others" && <th></th>}
               </tr>
-            ) : (
-              visibleRequests.map((req) => (
-                <tr key={req.request_id}>
-                  <td>{formatDateTime(req.requested_at)}</td>
-                  <td>{req.requester_name}</td>
-                  <td>
-                    {req.requested_operation === "add_admin"
-                      ? "管理者アカウント追加"
-                      : "管理者アカウント停止"}
+            </thead>
+            <tbody>
+              {visibleRequests.length === 0 ? (
+                <tr>
+                  <td colSpan={columnCount} className="empty">
+                    対象の申請はありません。
                   </td>
-                  <td>{req.target_detail}</td>
-                  <td>{req.request_reason}</td>
-                  <td>{req.approval_count} / 2</td>
-                  <td>
-                    {req.request_status === "pending" ? (
-                      <span className="badge badge-pending">承認待ち</span>
-                    ) : (
-                      <span className="badge badge-executed">実行済み</span>
-                    )}
-                  </td>
-                  {scope === "others" && (
+                </tr>
+              ) : (
+                visibleRequests.map((req) => (
+                  <tr key={req.request_id}>
+                    <td className="nw">{req.requester_name}</td>
+                    <td className="op">
+                      {req.requested_operation === "add_admin"
+                        ? "管理者アカウント作成"
+                        : "管理者アカウント停止"}
+                      <div className="mut tgt">{req.target_detail}</div>
+                    </td>
+                    <td className="rs">{req.request_reason}</td>
+                    <td className="tm">{formatDateTime(req.requested_at)}</td>
                     <td>
-                      {req.approved_by_me ? (
-                        <span>承認済み</span>
-                      ) : req.request_status === "pending" ? (
+                      <div className="ap" aria-label={`承認 ${req.approval_count} / 2`}>
+                        <i className={req.approval_count >= 1 ? "f" : undefined} />
+                        <i className={req.approval_count >= 2 ? "f" : undefined} />
+                        <b>{req.approval_count}/2</b>
+                      </div>
+                    </td>
+                    <td>
+                      {req.request_status === "pending" ? (
+                        <span className="pl w">承認待ち</span>
+                      ) : (
+                        <span className="pl d">承認済み</span>
+                      )}
+                    </td>
+                    {scope === "others" && (
+                      <td>
+                        <span className={req.approved_by_me ? "me y" : "me"}>
+                          {req.approved_by_me ? "承認済み" : "未承認"}
+                        </span>
+                      </td>
+                    )}
+                    {scope === "others" && (
+                      <td>
                         <button
                           type="button"
-                          className="btn-primary"
-                          disabled={busyId === req.request_id}
+                          className="btn m"
+                          style={{ minWidth: 88 }}
+                          disabled={
+                            req.approved_by_me ||
+                            req.request_status !== "pending" ||
+                            busyId === req.request_id
+                          }
                           onClick={() => void handleApprove(req)}
                         >
                           {busyId === req.request_id ? "承認中..." : "承認する"}
                         </button>
-                      ) : (
-                        <span>—</span>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
-    </section>
+    </>
   );
 }

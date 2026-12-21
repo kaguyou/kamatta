@@ -50,6 +50,18 @@ class ProfileEditPresenter(
     private val _state = MutableStateFlow(ProfileEditUiState())
     val state: StateFlow<ProfileEditUiState> = _state.asStateFlow()
 
+    /** 初期情報を取得できたか([loadIfNeeded] が読み直さないための印)。 */
+    private var loaded = false
+
+    /**
+     * まだ取得していなければ [load] する。通知ベルで通知画面へ行って戻ったときは同じ Presenter を使うので、
+     * 読み直して未保存の編集を上書きしないようにする(レビュー対応)。
+     */
+    suspend fun loadIfNeeded() {
+        if (loaded) return
+        load()
+    }
+
     /** sd20-1〜9: 編集対象のプロフィール初期情報を取得する。 */
     suspend fun load() {
         val token = tokenStorage.load()
@@ -60,6 +72,7 @@ class ProfileEditPresenter(
         _state.update { it.copy(isLoading = true, errorMessage = null) }
         runCatching { socialApi.getEditableProfile(token) }.fold(
             onSuccess = { res ->
+                loaded = true
                 _state.update {
                     it.copy(
                         isLoading = false,

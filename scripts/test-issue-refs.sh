@@ -40,6 +40,10 @@ expect "別に決める(番号なし)" "論理名を変えること(別に決め
 expect "後で決める(番号なし)" "上限は後で決める。" fail "番号の無い「別に決める」"
 expect "別に決める(番号あり)" "論理名を変えること(#150 で別に決める)" pass
 expect "別に決める必要がある" "選び直したときの扱いを別に決める必要がある" pass
+expect "Issue に足した" "絞り込みの置き場所は #151 に足した" pass
+expect "決まりの文の #N に足す" "同じ PR で product-specs に書く(仮なら #149 に足す。機械では見られない)" pass
+expect "#N に足す項目" "置き場所が無いので小さく置く(#151 に足す項目)" fail "Issue にまだ足していない書き方"
+expect "(#N に書く)" "凍結した図を直すこと(読み替えを Issue #151 に書く)" fail "Issue にまだ足していない書き方"
 # 届いた資料の写しは見ない
 printf -- '- その Issue はまだ作っていない\n' > "$work/docs/references/r.md"
 expect "references は見ない" "ふつうの文" pass

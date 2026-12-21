@@ -121,6 +121,8 @@ mod tests {
             operation: 1,
             operation_label: "ログイン".into(),
             operation_detail: None,
+            target_type: None,
+            target_id: None,
         }])));
         let admin_logs = Arc::new(FakeAdminLogs(Mutex::new(vec![AdminOperationLogEntry {
             log_id: 2,

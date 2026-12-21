@@ -7,7 +7,9 @@ import {
   type AdminOperationLogEntry,
   type UserOperationLogEntry,
 } from "../api/logs";
-import { formatDateTime } from "../routes";
+import { ErrorBanner } from "../components/Banner";
+import { formatDateTime } from "../utils/dateFormat";
+import { formatLogTarget } from "../utils/logTarget";
 
 type LogTab = "users" | "admins";
 
@@ -60,14 +62,14 @@ export function LogsPage({ onUnauthorized }: LogsPageProps) {
   }, [tab, onUnauthorized]);
 
   return (
-    <section>
-      <h2>ログ閲覧</h2>
-      <div className="tab-bar" role="tablist" aria-label="ログ種別">
+    <>
+      <h1>ログ閲覧</h1>
+      <div className="row" role="tablist" aria-label="ログの種類">
         <button
           type="button"
           role="tab"
           aria-selected={tab === "users"}
-          className={tab === "users" ? "tab-button active" : "tab-button"}
+          className={tab === "users" ? "btn m" : "btn s m"}
           onClick={() => selectTab("users")}
         >
           ユーザーログ
@@ -76,89 +78,93 @@ export function LogsPage({ onUnauthorized }: LogsPageProps) {
           type="button"
           role="tab"
           aria-selected={tab === "admins"}
-          className={tab === "admins" ? "tab-button active" : "tab-button"}
+          className={tab === "admins" ? "btn m" : "btn s m"}
           onClick={() => selectTab("admins")}
         >
           管理者ログ
         </button>
       </div>
 
-      {error && (
-        <p role="alert" className="alert-error">
-          {error}
-        </p>
-      )}
-      {loading && <p>読み込み中...</p>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
+      {loading && <p className="loading">読み込み中...</p>}
 
-      {!loading && !error && tab === "users" && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>日時</th>
-              <th>ユーザー</th>
-              <th>操作</th>
-              <th>詳細</th>
-            </tr>
-          </thead>
-          <tbody>
-            {userLogs.length === 0 ? (
+      {!loading && !error && (
+        <div className="card">
+          <table className="logs">
+            <thead>
               <tr>
-                <td colSpan={4} className="empty-cell">
-                  ユーザー操作ログはありません。
-                </td>
+                <th>日時</th>
+                <th>{tab === "users" ? "ユーザー" : "管理者"}</th>
+                <th>操作</th>
+                <th>対象</th>
               </tr>
-            ) : (
-              userLogs.map((log) => (
-                <tr key={log.log_id}>
-                  <td>{formatDateTime(log.logged_at)}</td>
-                  <td>
-                    {log.user_display_name ?? log.user_email} (ID: {log.user_id})
-                  </td>
-                  <td>{log.operation_label}</td>
-                  <td>{log.operation_detail ?? "—"}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {tab === "users" &&
+                (userLogs.length === 0 ? (
+                  <EmptyRow text="ユーザー操作ログはありません。" />
+                ) : (
+                  userLogs.map((log) => (
+                    <tr key={log.log_id}>
+                      <td>{formatDateTime(log.logged_at)}</td>
+                      <td>
+                        {/* 名前が無いときはメールアドレスを 1 回だけ出す。2 行目に利用者の ID */}
+                        {log.user_display_name
+                          ? `${log.user_display_name}（${log.user_email}）`
+                          : log.user_email}
+                        <div className="mut">ID {log.user_id}</div>
+                      </td>
+                      <td>{log.operation_label}</td>
+                      <td title={log.operation_detail ?? undefined}>
+                        {formatLogTarget(log.target_type, log.target_id)}
+                        <LogDetail detail={log.operation_detail} />
+                      </td>
+                    </tr>
+                  ))
+                ))}
+              {tab === "admins" &&
+                (adminLogs.length === 0 ? (
+                  <EmptyRow text="管理者操作ログはありません。" />
+                ) : (
+                  adminLogs.map((log) => (
+                    <tr key={log.log_id}>
+                      <td>{formatDateTime(log.logged_at)}</td>
+                      <td>{log.admin_name}</td>
+                      <td>{log.operation_label}</td>
+                      <td title={log.operation_detail ?? undefined}>
+                        {adminLogTarget(log)}
+                        <LogDetail detail={log.operation_detail} />
+                      </td>
+                    </tr>
+                  ))
+                ))}
+            </tbody>
+          </table>
+        </div>
       )}
-
-      {!loading && !error && tab === "admins" && (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>日時</th>
-              <th>管理者</th>
-              <th>操作</th>
-              <th>対象</th>
-              <th>詳細</th>
-            </tr>
-          </thead>
-          <tbody>
-            {adminLogs.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="empty-cell">
-                  管理者操作ログはありません。
-                </td>
-              </tr>
-            ) : (
-              adminLogs.map((log) => (
-                <tr key={log.log_id}>
-                  <td>{formatDateTime(log.logged_at)}</td>
-                  <td>
-                    {log.admin_name} ({log.admin_email})
-                  </td>
-                  <td>{log.operation_label}</td>
-                  <td>
-                    {log.target_type} #{log.target_id}
-                  </td>
-                  <td>{log.operation_detail ?? "—"}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      )}
-    </section>
+    </>
   );
+}
+
+function EmptyRow({ text }: { text: string }) {
+  return (
+    <tr>
+      <td colSpan={4} className="empty">
+        {text}
+      </td>
+    </tr>
+  );
+}
+
+// 操作の詳しい内容(operation_detail)はデザインに無い。title だけだとキーボード・タッチ・読み上げで
+// 読めないので、「対象」の下に薄い字で出す(セルの title にも残す)
+function LogDetail({ detail }: { detail: string | null }) {
+  if (!detail) return null;
+  return <div className="mut">{detail}</div>;
+}
+
+// 管理者操作ログの対象。自分への操作(ログイン・ログアウト・プロフィールの編集)はデザインどおり「なし」
+function adminLogTarget(log: AdminOperationLogEntry): string {
+  if (log.target_type === "admin" && log.target_id === log.admin_id) return "なし";
+  return formatLogTarget(log.target_type, log.target_id);
 }

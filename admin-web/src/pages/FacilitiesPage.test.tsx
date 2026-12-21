@@ -143,7 +143,8 @@ describe("FacilitiesPage (sd37)", () => {
     const buildingBtn = await screen.findByRole("button", { name: "3号館" });
     fireEvent.click(buildingBtn);
 
-    expect(await screen.findByText("3号館 の状況")).toBeInTheDocument();
+    // 見出しはデザイン(P2-Admin-Map)どおり「3号館の施設状況」
+    expect(await screen.findByText("3号館の施設状況")).toBeInTheDocument();
     expect(screen.getByText("勉強会")).toBeInTheDocument();
 
     // 種類タブの切り替え(sd37-19〜20)
@@ -156,11 +157,12 @@ describe("FacilitiesPage (sd37)", () => {
     expect(screen.getByText("未集計")).toBeInTheDocument();
 
     // 施設利用予定タブに戻して削除
-    fireEvent.click(screen.getByRole("tab", { name: /施設利用予定/ }));
+    // 種類の名前はデザインどおり「施設の利用」
+    fireEvent.click(screen.getByRole("tab", { name: /施設の利用/ }));
     expect(screen.getByText("勉強会")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "削除" }));
     expect(await screen.findByText("施設利用予定を削除しました。")).toBeInTheDocument();
-    expect(screen.getByText("0 件")).toBeInTheDocument();
+    expect(screen.getByText("直近1時間の施設利用予定 0件")).toBeInTheDocument();
 
     // 屋外ボタンを押して屋外の状況を見る
     fireEvent.click(screen.getByRole("button", { name: "屋外" }));
