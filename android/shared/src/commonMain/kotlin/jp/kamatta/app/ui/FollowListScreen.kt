@@ -1,7 +1,11 @@
 package jp.kamatta.app.ui
 
 // sd21 フォロー一覧画面(フォロー中/フォロワー切替・名前検索・所属絞り込み・未フォロー/相互フォロー分け・フォロー切替・ユーザープロフィール遷移)。
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,15 +14,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,12 +37,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import jp.kamatta.app.data.FollowUserItem
 import jp.kamatta.app.data.PostFilter
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_search_18
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -140,34 +157,17 @@ fun FollowListScreen(
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
             )
 
-            // 名前検索 + 絞り込みボタン(sd21-22〜29。検索はキーボードの検索キーか、欄の右端の検索ボタンで実行する)
-            KamattaSearchField(
+            // 名前検索 + 絞り込み中の条件のチップ + 絞り込みボタン(fragment_follow.xml: チップは欄の中。sd21-22〜29。
+            // 検索はキーボードの検索キーか、欄の右の検索ボタンで実行する)
+            FollowSearchField(
                 value = ui.searchQuery,
                 onValueChange = { presenter.updateSearchQuery(it) },
-                placeholder = "名前で探す",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { scope.launch { presenter.submitSearch() } }),
+                onSubmit = { scope.launch { presenter.submitSearch() } },
+                filterLabel = ui.filter.takeIf { it.isActive }?.summaryLabel(),
+                onClearFilter = { scope.launch { presenter.clearFilter() } },
+                onOpenFilter = { showFilterDialog = true },
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
-                trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SearchSubmitButton(onClick = { scope.launch { presenter.submitSearch() } })
-                        FilterIconButton(
-                            active = ui.filter.isActive,
-                            onClick = { showFilterDialog = true },
-                            contentDescription = "カレッジ・学科で絞り込む",
-                        )
-                    }
-                },
             )
-
-            if (ui.filter.isActive) {
-                // 絞り込み中の条件(btn4: 押すと外す)
-                RemovableChip(
-                    label = ui.filter.summaryLabel(),
-                    onRemove = { scope.launch { presenter.clearFilter() } },
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
-                )
-            }
 
             ui.errorMessage?.let {
                 ErrorBanner(it, Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp))
@@ -183,87 +183,48 @@ fun FollowListScreen(
                 ui.users.isEmpty() -> {
                     EmptyStateBox("該当するユーザーはいません", Modifier.padding(16.dp))
                 }
-                ui.selectedTab == FollowListTab.FOLLOWERS -> {
-                    // sd21-12: まだフォローしていない人と相互フォローを分けて表示する
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (ui.notFollowingUsers.isNotEmpty()) {
-                            item {
-                                Text(
-                                    text = "まだフォローしていない人 (${ui.notFollowingUsers.size}人)",
-                                    fontSize = KamattaTextSize.T12,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KamattaColors.TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                )
-                            }
-                            items(ui.notFollowingUsers, key = { "nf-${it.userId}" }) { user ->
-                                FollowUserRow(
-                                    user = user,
-                                    highlighted = true,
-                                    onClickUser = { onOpenUserProfile(user.userId) },
-                                    onToggleFollow = { scope.launch { presenter.toggleFollow(user.userId) } },
-                                )
-                            }
-                        }
-                        if (ui.mutualUsers.isNotEmpty()) {
-                            item {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "相互フォロー (${ui.mutualUsers.size}人)",
-                                    fontSize = KamattaTextSize.T12,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KamattaColors.TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                )
-                            }
-                            items(ui.mutualUsers, key = { "m-${it.userId}" }) { user ->
-                                FollowUserRow(
-                                    user = user,
-                                    highlighted = false,
-                                    onClickUser = { onOpenUserProfile(user.userId) },
-                                    onToggleFollow = { scope.launch { presenter.toggleFollow(user.userId) } },
-                                )
-                            }
-                        }
-                        if (ui.otherUsers.isNotEmpty()) {
-                            item {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "その他 (${ui.otherUsers.size}人)",
-                                    fontSize = KamattaTextSize.T12,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KamattaColors.TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                )
-                            }
-                            items(ui.otherUsers, key = { "o-${it.userId}" }) { user ->
-                                FollowUserRow(
-                                    user = user,
-                                    highlighted = false,
-                                    onClickUser = { onOpenUserProfile(user.userId) },
-                                    onToggleFollow = { scope.launch { presenter.toggleFollow(user.userId) } },
-                                )
-                            }
-                        }
-                    }
-                }
                 else -> {
+                    // sd21-12: フォロワーは「まだフォローしていない人」と「相互フォロー」に分けて、まとまりごとに 1 枚のカードにする
+                    val filterLabel = ui.filter.takeIf { it.isActive }?.summaryLabel()
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(ui.users, key = { "fl-${it.userId}" }) { user ->
-                            FollowUserRow(
-                                user = user,
-                                highlighted = false,
-                                onClickUser = { onOpenUserProfile(user.userId) },
-                                onToggleFollow = { scope.launch { presenter.toggleFollow(user.userId) } },
-                            )
+                        followListGroups(ui).forEach { group ->
+                            if (group.title != null) {
+                                item(key = "title-${group.key}") {
+                                    // 見出し(12sp 太字)と右の「絞り込み中の条件 · N人」(12sp)。下の余白は -4dp
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp)
+                                            .offset(y = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = group.title,
+                                            fontSize = KamattaTextSize.T12,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KamattaColors.TextSecondary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = followGroupCountLabel(filterLabel, group.users.size),
+                                            fontSize = KamattaTextSize.T12,
+                                            color = KamattaColors.TextSecondary,
+                                        )
+                                    }
+                                }
+                            }
+                            item(key = "group-${group.key}") {
+                                FollowGroupCard(
+                                    users = group.users,
+                                    highlighted = group.highlighted,
+                                    onClickUser = { onOpenUserProfile(it) },
+                                    onToggleFollow = { userId -> scope.launch { presenter.toggleFollow(userId) } },
+                                )
+                            }
                         }
                     }
                 }
@@ -272,74 +233,222 @@ fun FollowListScreen(
     }
 }
 
-/** 1 人分の行(fragment_follow.xml: アバター 44・名前 14sp 太字・所属 12sp、右に「フォローする」(r10・高さ 36)/「フォロー中」(白・border_strong))。 */
+/** フォロー一覧の 1 まとまり(見出しが null なら見出しを出さない)。 */
+internal data class FollowGroup(
+    val key: String,
+    val title: String?,
+    val users: List<FollowUserItem>,
+    val highlighted: Boolean,
+)
+
+/**
+ * フォロー一覧のまとまり(fragment_follow.xml)。フォロワーのタブは sd21-12 のとおり
+ * 「まだフォローしていない人」(primary_container のカード)・「相互フォロー」・「その他」(フォロー中だが相互でない人と自分)の順。
+ * 空のまとまりは出さない。フォロー中のタブは見出しなしの 1 枚。
+ */
+internal fun followListGroups(ui: FollowListUiState): List<FollowGroup> =
+    if (ui.selectedTab == FollowListTab.FOLLOWERS) {
+        listOf(
+            FollowGroup("not-following", "まだフォローしていない人", ui.notFollowingUsers, highlighted = true),
+            FollowGroup("mutual", "相互フォロー", ui.mutualUsers, highlighted = false),
+            FollowGroup("other", "その他", ui.otherUsers, highlighted = false),
+        ).filter { it.users.isNotEmpty() }
+    } else {
+        listOf(FollowGroup("following", null, ui.users, highlighted = false)).filter { it.users.isNotEmpty() }
+    }
+
+/** まとまりの見出しの右(fragment_follow.xml「ITカレッジ · 2人」「22人」)。絞り込み中は条件を前に付ける。 */
+internal fun followGroupCountLabel(filterLabel: String?, count: Int): String =
+    if (filterLabel.isNullOrBlank()) "${count}人" else "$filterLabel · ${count}人"
+
+/**
+ * 名前で探す欄(fragment_follow.xml: 白・border の線・角丸 12・高さ 48・左 13 右 5。虫めがね 18dp、絞り込み中の条件のチップ
+ * (押すと外す)、14sp の入力、検索ボタン、絞り込みボタン(絞り込み中は点))。
+ */
 @Composable
-private fun FollowUserRow(
-    user: FollowUserItem,
-    highlighted: Boolean,
-    onClickUser: () -> Unit,
-    onToggleFollow: () -> Unit,
+private fun FollowSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    filterLabel: String?,
+    onClearFilter: () -> Unit,
+    onOpenFilter: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    // まだフォローしていない人は bg_r16_primary_container_line_avatar、それ以外は bg_r16_white_line_border
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(KamattaColors.White)
+            .border(1.dp, KamattaColors.Border, shape)
+            .padding(start = 13.dp, end = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        KamattaIcon(Res.drawable.ic_search_18, null, 18.dp, KamattaColors.TextSecondary)
+        if (filterLabel != null) {
+            Spacer(Modifier.width(8.dp))
+            RemovableChip(label = filterLabel, onRemove = onClearFilter)
+        }
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+            textStyle = LocalTextStyle.current.copy(fontSize = KamattaTextSize.T14, color = KamattaColors.C000000),
+            cursorBrush = SolidColor(KamattaColors.OnPrimaryContainer),
+            modifier = Modifier.weight(1f).semantics { contentDescription = "名前で探す" },
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        Text("名前で探す", fontSize = KamattaTextSize.T14, color = KamattaColors.TextHint, maxLines = 1)
+                    }
+                    inner()
+                }
+            },
+        )
+        SearchSubmitButton(onClick = onSubmit)
+        FilterIconButton(
+            active = filterLabel != null,
+            onClick = onOpenFilter,
+            contentDescription = "カレッジ・学科で絞り込む",
+        )
+    }
+}
+
+/**
+ * 1 まとまりのカード(fragment_follow.xml)。まだフォローしていない人は bg_r16_primary_container_line_avatar、
+ * それ以外は bg_r16_white_line_border。行の間は divider の線(bg_*_edge_b / bg_white_edge_b_2)。
+ */
+@Composable
+private fun FollowGroupCard(
+    users: List<FollowUserItem>,
+    highlighted: Boolean,
+    onClickUser: (Long) -> Unit,
+    onToggleFollow: (Long) -> Unit,
+) {
     KamattaCard(
         background = if (highlighted) KamattaColors.PrimaryContainer else KamattaColors.White,
         borderColor = if (highlighted) KamattaColors.Avatar else KamattaColors.Border,
-        onClick = onClickUser,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            UserAvatar(
-                iconUrl = user.iconUrl,
-                displayName = user.displayName,
-                size = 44.dp,
+        users.forEachIndexed { index, user ->
+            FollowUserRow(
+                user = user,
+                showDivider = index < users.lastIndex,
+                onClickUser = { onClickUser(user.userId) },
+                onToggleFollow = { onToggleFollow(user.userId) },
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = user.displayName,
-                        fontSize = KamattaTextSize.T14,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (user.isStaff) {
-                        // bg_r8_saturday_blue(fragment_profile_other_staff.xml)
-                        StatusBadge("教職員", KamattaColors.SaturdayBlue, KamattaColors.White, cornerRadius = 8.dp)
-                    }
-                    if (user.isMutual) {
-                        // bg_r8_success_container
-                        StatusBadge("相互", KamattaColors.SuccessContainer, KamattaColors.Success, cornerRadius = 8.dp)
-                    }
+        }
+    }
+}
+
+/** 1 人分の行(fragment_follow.xml: 左 14 上 10 右 12 下 11・アバター 44・名前 14sp 太字・所属 12sp、右に「フォローする」(r10・高さ 36)/「フォロー中」(白・border_strong・text_secondary))。 */
+@Composable
+private fun FollowUserRow(
+    user: FollowUserItem,
+    showDivider: Boolean,
+    onClickUser: () -> Unit,
+    onToggleFollow: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (showDivider) Modifier.bottomBorder(KamattaColors.Divider) else Modifier)
+            .clickable(onClick = onClickUser)
+            .padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        UserAvatar(
+            iconUrl = user.iconUrl,
+            displayName = user.displayName,
+            size = 44.dp,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = user.displayName,
+                    fontSize = KamattaTextSize.T14,
+                    fontWeight = FontWeight.Bold,
+                    color = KamattaColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (user.isStaff) {
+                    // bg_r8_saturday_blue・10sp 太字・左右 7
+                    FollowBadge("教職員", KamattaColors.SaturdayBlue, KamattaColors.White, horizontalPadding = 7.dp)
                 }
-                if (!user.isStaff) {
-                    user.affiliationLabel()?.let { aff ->
-                        Text(
-                            text = aff,
-                            fontSize = KamattaTextSize.T12,
-                            color = KamattaColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                if (user.isMutual) {
+                    // bg_r8_success_container・10sp 太字・左右 6
+                    FollowBadge("相互", KamattaColors.SuccessContainer, KamattaColors.Success, horizontalPadding = 6.dp)
                 }
             }
-            if (!user.isSelf) {
-                Spacer(modifier = Modifier.width(12.dp))
-                KamattaButton(
-                    text = if (user.isFollowing) "フォロー中" else "フォローする",
-                    onClick = onToggleFollow,
-                    style = if (user.isFollowing) KamattaButtonStyle.Outlined else KamattaButtonStyle.Primary,
-                    size = KamattaButtonSize.Small,
+            // 学生は所属、教職員はカレッジ(fragment_follow.xml の佐々木 誠「ITカレッジ」)
+            followUserSubtitle(user)?.let { aff ->
+                Text(
+                    text = aff,
+                    fontSize = KamattaTextSize.T12,
+                    color = KamattaColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
+        if (!user.isSelf) {
+            Spacer(modifier = Modifier.width(12.dp))
+            FollowToggleButton(following = user.isFollowing, onClick = onToggleFollow)
+        }
     }
+}
+
+/** 「フォローする」(bg_r10_primary・12sp 太字・左右 12)/「フォロー中」(bg_r10_white_line_border_strong・text_secondary・左右 13)。高さ 36。 */
+@Composable
+private fun FollowToggleButton(following: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .background(if (following) KamattaColors.White else KamattaColors.Primary)
+            .then(if (following) Modifier.border(1.dp, KamattaColors.BorderStrong, shape) else Modifier)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = if (following) 13.dp else 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (following) "フォロー中" else "フォローする",
+            fontSize = KamattaTextSize.T12,
+            fontWeight = FontWeight.Bold,
+            color = if (following) KamattaColors.TextSecondary else KamattaColors.TextPrimary,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 行の名前の下の 1 行。学生は所属、教職員はカレッジがあればカレッジだけ。 */
+internal fun followUserSubtitle(user: FollowUserItem): String? =
+    if (user.isStaff) user.college?.takeIf { it.isNotBlank() } else user.affiliationLabel()
+
+/** 名前の横の小さい札(fragment_follow.xml「相互」「教職員」: 角丸 8・10sp 太字・上下 1)。 */
+@Composable
+private fun FollowBadge(label: String, background: Color, foreground: Color, horizontalPadding: Dp) {
+    Text(
+        text = label,
+        fontSize = KamattaTextSize.T10,
+        fontWeight = FontWeight.Bold,
+        color = foreground,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(background)
+            .padding(horizontal = horizontalPadding, vertical = 1.dp),
+    )
 }
