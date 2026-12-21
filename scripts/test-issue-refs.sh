@@ -36,6 +36,10 @@ expect "Issue はまだ作っていない" "その Issue はまだ作ってい�
 expect "PR の番号あり" "アプリは #146 の PR で入れる" pass
 expect "同じ PR で" "ADR を同じ PR で直す" pass
 expect "番号の無い PR" "アプリは利用者のアカウントの PR で入れる" fail "番号の無い PR への先送り"
+expect "別に決める(番号なし)" "論理名を変えること(別に決める)" fail "番号の無い「別に決める」"
+expect "後で決める(番号なし)" "上限は後で決める。" fail "番号の無い「別に決める」"
+expect "別に決める(番号あり)" "論理名を変えること(#150 で別に決める)" pass
+expect "別に決める必要がある" "選び直したときの扱いを別に決める必要がある" pass
 # 届いた資料の写しは見ない
 printf -- '- その Issue はまだ作っていない\n' > "$work/docs/references/r.md"
 expect "references は見ない" "ふつうの文" pass
