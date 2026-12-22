@@ -130,18 +130,12 @@ internal sealed interface AppScreen {
     /** sd16 通知。returnTo は通知ベルを押した画面(戻るでそこへ帰る)。 */
     data class Notifications(val returnTo: AppScreen = Home()) : AppScreen
     data class Report(val kind: ReportTargetKind, val targetId: Long, val returnTo: AppScreen) : AppScreen
-    data class Filter(val tab: TimelineTab, val initialFilter: PostFilter) : AppScreen
     /** sd23 設定。プロフィールの歯車から開くので、戻る先は開いたプロフィール。 */
     data class Settings(val returnTo: AppScreen = Profile()) : AppScreen
     /** sd08 イベント詳細。returnTo は「戻る」で戻る画面。 */
     data class EventDetail(val eventId: Long, val returnTo: AppScreen) : AppScreen
     /** sd09 イベント投稿・編集。eventId が null なら新規。 */
     data class EventEditor(val eventId: Long?, val returnTo: AppScreen) : AppScreen
-    /** sd10 絞り込み(イベント一覧から: sd07-29〜30)。 */
-    data class EventFilter(
-        val initialFilter: PostFilter,
-        val participatingOnly: Boolean = false,
-    ) : AppScreen
     /** sd11 カレンダー画面(イベント一覧の上部または検索の「次の予定」から開く)。 */
     data class Calendar(val returnTo: AppScreen = AppScreen.Home(HomeTab.EVENTS)) : AppScreen
     data class FacilityPost(
@@ -149,7 +143,6 @@ internal sealed interface AppScreen {
         val initialBuildingId: Long? = null,
         val initialFloorNumber: Int? = null,
     ) : AppScreen
-    data class SearchFilter(val initialFilter: PostFilter) : AppScreen
     data class DmChat(
         val roomId: Long? = null,
         val partnerUserId: Long? = null,
@@ -160,6 +153,21 @@ internal sealed interface AppScreen {
         val initialDate: String,
         val returnTo: AppScreen = AppScreen.Calendar(),
     ) : AppScreen
+}
+
+/**
+ * sd10 絞り込みのボトムシート(bottom_sheet_filter.xml)。開いたホームのタブの上に重ねるので、画面(AppScreen)とは別に持つ。
+ * 画面が変わったら閉じる。
+ */
+internal sealed interface FilterSheetRequest {
+    /** タイムラインから(sd03)。 */
+    data class Timeline(val tab: TimelineTab, val initialFilter: PostFilter) : FilterSheetRequest
+
+    /** イベント一覧から(sd07-29〜30)。 */
+    data class Events(val initialFilter: PostFilter, val participatingOnly: Boolean = false) : FilterSheetRequest
+
+    /** 検索から(sd15)。 */
+    data class Search(val initialFilter: PostFilter) : FilterSheetRequest
 }
 
 /** 通知ベルで開く通知画面。戻る先はベルを押した画面。通知画面の上で押したときはそのまま。 */
@@ -340,6 +348,9 @@ fun App(
     }
     var dmRefreshSignal by remember { mutableIntStateOf(0) }
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.CheckingSession) }
+    // sd10 絞り込みのシート(開いたタブの上に重ねる)。画面が変わったら閉じる
+    var filterSheet by remember { mutableStateOf<FilterSheetRequest?>(null) }
+    LaunchedEffect(screen) { filterSheet = null }
     // sd03-9: 未読の DM の目印(下部ナビの DM の赤い丸)。タイムラインと DM 一覧の取得結果で更新する
     var hasUnreadDm by remember { mutableStateOf(false) }
     // sd06-28: 通報を受け付けたことを元の画面の上に短く出す
@@ -450,7 +461,7 @@ fun App(
                             selectedTab = current.initialTab,
                             timelinePresenter = timelinePresenter,
                             timelineRefreshSignal = timelineRefreshSignal,
-                            onOpenFilter = { tab, filter -> screen = AppScreen.Filter(tab, filter) },
+                            onOpenFilter = { tab, filter -> filterSheet = FilterSheetRequest.Timeline(tab, filter) },
                             onOpenComposer = { screen = AppScreen.PostComposer },
                             onOpenPostDetail = { postId -> screen = AppScreen.PostDetail(postId) },
                             onSessionExpired = { screen = AppScreen.Login() },
@@ -502,7 +513,7 @@ fun App(
                                     presenter = eventListPresenter,
                                     refreshSignal = eventListRefreshSignal,
                                     onOpenFilter = { filter ->
-                                        screen = AppScreen.EventFilter(
+                                        filterSheet = FilterSheetRequest.Events(
                                             initialFilter = filter,
                                             participatingOnly = eventListPresenter.state.value.participatingOnly,
                                         )
@@ -548,7 +559,7 @@ fun App(
                                             returnTo = AppScreen.Home(HomeTab.SEARCH),
                                         )
                                     },
-                                    onOpenFilter = { filter -> screen = AppScreen.SearchFilter(filter) },
+                                    onOpenFilter = { filter -> filterSheet = FilterSheetRequest.Search(filter) },
                                     onOpenNextSchedule = { next ->
                                         searchPresenter.openNextSchedule(
                                             item = next,
@@ -618,20 +629,6 @@ fun App(
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
-                    is AppScreen.Filter -> {
-                        val presenter = remember(current) {
-                            FilterPresenter(postApi, tokenStorage, current.tab, current.initialFilter)
-                        }
-                        FilterScreen(
-                            presenter = presenter,
-                            onClose = { screen = AppScreen.Home() },
-                            onApply = { filter ->
-                                screen = AppScreen.Home()
-                                scope.launch { timelinePresenter.applyFilter(filter) }
-                            },
-                            onSessionExpired = { screen = AppScreen.Login() },
-                        )
-                    }
                     is AppScreen.Settings -> {
                         val presenter = remember {
                             SettingsPresenter(accountApi, tokenStorage)
@@ -640,6 +637,8 @@ fun App(
                             presenter = presenter,
                             // プロフィールの歯車から開くので、開いたプロフィールへ戻る
                             onBack = { screen = current.returnTo },
+                            // fragment_settings.xml btn2: アカウント欄からプロフィール編集へ(戻る・保存でプロフィールへ)
+                            onOpenProfileEdit = { screen = AppScreen.ProfileEdit },
                             onLoggedOutOrDeleted = {
                                 campusMapPresenter.reset()
                                 timelinePresenter.reset()
@@ -739,27 +738,6 @@ fun App(
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
-                    is AppScreen.EventFilter -> {
-                        val presenter = remember(current) {
-                            FilterPresenter(
-                                api = postApi,
-                                tokenStorage = tokenStorage,
-                                tab = null,
-                                initialFilter = current.initialFilter,
-                                eventApi = eventApi,
-                                participatingOnly = current.participatingOnly,
-                            )
-                        }
-                        FilterScreen(
-                            presenter = presenter,
-                            onClose = { screen = AppScreen.Home(HomeTab.EVENTS) },
-                            onApply = { filter ->
-                                screen = AppScreen.Home(HomeTab.EVENTS)
-                                scope.launch { eventListPresenter.applyFilter(filter) }
-                            },
-                            onSessionExpired = { screen = AppScreen.Login() },
-                        )
-                    }
                     is AppScreen.FacilityPost -> {
                         val presenter = remember(current) {
                             FacilityPostPresenter(
@@ -776,20 +754,6 @@ fun App(
                             onSubmitted = {
                                 screen = AppScreen.Home(HomeTab.MAP)
                                 scope.launch { campusMapPresenter.refreshCurrentSchedules() }
-                            },
-                            onSessionExpired = { screen = AppScreen.Login() },
-                        )
-                    }
-                    is AppScreen.SearchFilter -> {
-                        val presenter = remember(current) {
-                            FilterPresenter(postApi, tokenStorage, TimelineTab.ALL, current.initialFilter)
-                        }
-                        FilterScreen(
-                            presenter = presenter,
-                            onClose = { screen = AppScreen.Home(HomeTab.SEARCH) },
-                            onApply = { filter ->
-                                screen = AppScreen.Home(HomeTab.SEARCH)
-                                scope.launch { searchPresenter.applyFilter(filter) }
                             },
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
@@ -1015,6 +979,42 @@ fun App(
                             onSessionExpired = { screen = AppScreen.Login() },
                         )
                     }
+                }
+                filterSheet?.let { request ->
+                    val presenter = remember(request) {
+                        when (request) {
+                            is FilterSheetRequest.Timeline ->
+                                FilterPresenter(postApi, tokenStorage, request.tab, request.initialFilter)
+                            is FilterSheetRequest.Events -> FilterPresenter(
+                                api = postApi,
+                                tokenStorage = tokenStorage,
+                                tab = null,
+                                initialFilter = request.initialFilter,
+                                eventApi = eventApi,
+                                participatingOnly = request.participatingOnly,
+                            )
+                            is FilterSheetRequest.Search ->
+                                FilterPresenter(postApi, tokenStorage, TimelineTab.ALL, request.initialFilter)
+                        }
+                    }
+                    FilterScreen(
+                        presenter = presenter,
+                        onClose = { filterSheet = null },
+                        onApply = { filter ->
+                            filterSheet = null
+                            scope.launch {
+                                when (request) {
+                                    is FilterSheetRequest.Timeline -> timelinePresenter.applyFilter(filter)
+                                    is FilterSheetRequest.Events -> eventListPresenter.applyFilter(filter)
+                                    is FilterSheetRequest.Search -> searchPresenter.applyFilter(filter)
+                                }
+                            }
+                        },
+                        onSessionExpired = {
+                            filterSheet = null
+                            screen = AppScreen.Login()
+                        },
+                    )
                 }
                 toastMessage?.let { message ->
                     // sd06-28(fragment_report_done.xml): 元の画面の上に短く出す

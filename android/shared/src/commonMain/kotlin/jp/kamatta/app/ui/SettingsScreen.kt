@@ -58,6 +58,8 @@ fun SettingsScreen(
     presenter: SettingsPresenter,
     onBack: () -> Unit,
     onLoggedOutOrDeleted: () -> Unit,
+    // fragment_settings.xml btn2: アカウント欄(右矢印)を押すとプロフィール編集(sd20)へ。null なら押せない
+    onOpenProfileEdit: (() -> Unit)? = null,
 ) {
     val state by presenter.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -161,7 +163,7 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(14.dp))
                     .background(KamattaColors.CFDF3F1)
                     .border1(KamattaColors.CF6CFC9, 14)
-                    .padding(start = 15.dp, end = 15.dp, top = 13.dp, bottom = 13.dp),
+                    .padding(start = 33.dp, end = 15.dp, top = 13.dp, bottom = 13.dp),
             ) {
                 listOf(
                     "・投稿・コメント・DM・イベント・予定がすべて削除されます",
@@ -222,7 +224,7 @@ fun SettingsScreen(
 
             // プロフィール要約カード(fragment_settings.xml btn2)
             if (settings != null) {
-                KamattaCard {
+                KamattaCard(onClick = onOpenProfileEdit) {
                     Row(
                         modifier = Modifier.padding(start = 15.dp, top = 13.dp, end = 11.dp, bottom = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -254,6 +256,10 @@ fun SettingsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (onOpenProfileEdit != null) {
+                            Spacer(Modifier.width(12.dp))
+                            KamattaIcon(Res.drawable.ic_chevron_right_18, "プロフィールを編集", 18.dp, KamattaColors.TextSecondary)
                         }
                     }
                 }
@@ -317,7 +323,8 @@ fun SettingsScreen(
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Switch(
-                                    checked = state.isKindEnabled(kind),
+                                    // 全体がオフの間はオフの見た目(fragment_settings_off.xml)。種類ごとの設定は残る
+                                    checked = kindSwitchChecked(settings.notifyOn, state.isKindEnabled(kind)),
                                     enabled = settings.notifyOn,
                                     onCheckedChange = { checked ->
                                         scope.launch {
@@ -467,3 +474,6 @@ private fun SheetAccountRow(displayName: String, email: String) {
 /** 1dp の線を角丸 [radius] で引く。 */
 private fun Modifier.border1(color: Color, radius: Int): Modifier =
     this.then(Modifier.border(1.dp, color, RoundedCornerShape(radius.dp)))
+
+/** 種類ごとのスイッチの見た目。全体(アプリからの通知)がオフの間は、保存している設定によらずオフに見せる(fragment_settings_off.xml)。 */
+internal fun kindSwitchChecked(notifyOn: Boolean, kindEnabled: Boolean): Boolean = notifyOn && kindEnabled
