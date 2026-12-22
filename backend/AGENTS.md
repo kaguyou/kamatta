@@ -36,11 +36,11 @@ kamatta の API サーバ(Rust、axum + tokio)。業務ルールはすべてこ�
 - 手元でログインが要る画面を動かす: `KAMATTA_DEV_AUTH=1 make run-backend`。ID トークンの代わりに `dev:<sub>:<email>`(例 `dev:u1:a024c0001@g.neec.ac.jp`、管理者なら `dev:admin1:dev-admin@g.neec.ac.jp`)を送る。Cloud Run では起動しない(ADR-0060)
 - 手元 DB に開発用の初期管理者を入れる: `make db-up` → backend 起動(マイグレーション適用) → `make db-seed`(`backend/seed/dev.sql` を流し込む。何度流しても安全)
 
-## 過去の失敗(backend だけのもの。書き方は AGENTS.md §9)
-- `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた(2026-12-02)→ `pkill -x kamatta-backend` のようにプロセス名で止める
-- Dockerfile の依存キャッシュで仮の `fn main() {}` が本番イメージに残った(2026-12-02)→ COPY 後に `touch` と成果物削除を入れる(backend/Dockerfile のコメント参照)。コンテナは必ず `/health` を叩いて確かめる
-- コンパイル時にファイルを埋め込むマクロ(`sqlx::migrate!`)を、build.rs の `rerun-if-changed` なしで入れた(2026-12-17 #141)→ `include_*!`・`migrate!` を足すときは build.rs で埋め込み元を見張らせる
-- domain に外部 crate を足したのに、層ごとの「依存してよい」一覧を直さなかった(2026-12-17 #141)→ domain で新しい crate を use したら、ARCHITECTURE.md §2・domain/AGENTS.md と ADR を同じ PR で直す
-- 表を消すテストが、本番と同じ名前の `DATABASE_URL` を読んでいた(2026-12-17 #141)→ 破壊的なテストは専用の環境変数(`KAMATTA_TEST_*`)だけを読み、つないだ先の DB 名を確かめてから消す
-- 開発用の代わり(手元のディスク)が、本物(Supabase)なら失敗する場合(無いファイルの署名)を通してしまい、1 件の失敗で一覧全体が 500 になるのを見逃した(2026-12-17 #148)→ 外部サービスの代わりには本物と同じ失敗をさせ、一覧で外部サービスを呼ぶ所には 1 件だけ失敗する偽物のテストを足す
-- 1 つのテストで複数のガードを順に試し、エラーの種類だけを見たため、締切のガードが定員のガードに隠れ、消しても落ちなかった(2026-12-17 S4)→ ガードごとに、ほかの条件をすべて満たした状態を作って断られることを見て、文言まで比べる。確かめ方: 図の Err ごとに、app の if を 1 つ消して `cargo test` が落ちるかを見る(機械にするなら cargo-mutants)
+## 過去の失敗(backend だけのもの。ID は B。書き方は AGENTS.md §9、起きた記録は `docs/failure-log/`)
+- B01 `pkill -f target/debug/...` でパス指定したら自分のシェルまで落ちた → `pkill -x kamatta-backend` のようにプロセス名で止める
+- B02 Dockerfile の依存キャッシュで仮の `fn main() {}` が本番イメージに残った → COPY 後に `touch` と成果物削除を入れる(backend/Dockerfile のコメント参照)。コンテナは必ず `/health` を叩いて確かめる
+- B03 コンパイル時にファイルを埋め込むマクロ(`sqlx::migrate!`)を、build.rs の `rerun-if-changed` なしで入れた → `include_*!`・`migrate!` を足すときは build.rs で埋め込み元を見張らせる
+- B04 domain に外部 crate を足したのに、層ごとの「依存してよい」一覧を直さなかった → domain で新しい crate を use したら、ARCHITECTURE.md §2・domain/AGENTS.md と ADR を同じ PR で直す
+- B05 表を消すテストが、本番と同じ名前の `DATABASE_URL` を読んでいた → 破壊的なテストは専用の環境変数(`KAMATTA_TEST_*`)だけを読み、つないだ先の DB 名を確かめてから消す
+- B06 開発用の代わり(手元のディスク)が、本物(Supabase)なら失敗する場合(無いファイルの署名)を通してしまい、1 件の失敗で一覧全体が 500 になるのを見逃した → 外部サービスの代わりには本物と同じ失敗をさせ、一覧で外部サービスを呼ぶ所には 1 件だけ失敗する偽物のテストを足す
+- B07 1 つのテストで複数のガードを順に試し、エラーの種類だけを見たため、締切のガードが定員のガードに隠れ、消しても落ちなかった → ガードごとに、ほかの条件をすべて満たした状態を作って断られることを見て、文言まで比べる。確かめ方: 図の Err ごとに、app の if を 1 つ消して `cargo test` が落ちるかを見る(機械にするなら cargo-mutants)

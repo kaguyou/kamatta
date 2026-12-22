@@ -3,7 +3,8 @@
 # 対象: シェルの構文、settings.json、ワークフローの YAML、AGENTS.md の行数、サブプロジェクトの目次の有無、マイグレーションの表の RLS、
 #       生成物(db-schema.md)の鮮度、ADR の本文の書き換え、ADR の状態と一覧の食い違い、README「構成」と AGENTS.md §3 と実物の一致、
 #       負債台帳に行を足していないか、番号の無い Issue・PR への先送り(とそのテスト)、計画・ADR に書いた場所があるか、
-#       計画の「既存挙動の変更」を product-specs・ADR にも書いたか(とそれぞれのテスト)、停止時フックのふるまい。
+#       計画の「既存挙動の変更」を product-specs・ADR にも書いたか、「過去の失敗」の ID と docs/failure-log/ の一致(とそれぞれのテスト)、
+#       停止時フックのふるまい。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=0
@@ -132,6 +133,9 @@ fi
 # 計画の「既存挙動の変更」に足した箇条が、同じ差分で product-specs か ADR にも書かれているか(AGENTS.md §9 から機械にした)と、そのテスト
 ./scripts/check-behavior-change.sh || status=1
 ./scripts/test-behavior-change.sh || status=1
+# 「過去の失敗」の行の ID と、起きた記録のフォルダ docs/failure-log/ が合っているか(ADR-0120)と、そのテスト
+./scripts/check-failure-log.sh || status=1
+./scripts/test-failure-log.sh || status=1
 # 画面に置いた上限(MAX_…)が、backend か ADR にあるか(業務ルールは backend: ARCHITECTURE.md §2・ADR-0109)と、そのテスト
 ./scripts/check-client-limits.sh || status=1
 ./scripts/test-client-limits.sh || status=1

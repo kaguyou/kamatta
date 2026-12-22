@@ -53,7 +53,7 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # サブスクリプションで使うときはこちら(/install-github-app か claude setup-token で作る)。どちらか片方があればよい
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # 自動レビューが【失敗ログ】と付けた指摘を直すときは、AGENTS.md §9 にも 1 行足す(CLAUDE.md。ADR-0056)
+          # 自動レビューが【失敗ログ】と付けた指摘を直すときは、docs/failure-log/ に記録を足す(同じ型が無ければ AGENTS.md §9 にも 1 行。CLAUDE.md。ADR-0056・ADR-0120)
           # 例: 「@claude この指摘を直して」
           # Issue から呼ばれたら PR まで作らせる。既定では「PR を作るリンク」を出して止まり、
           # 押し忘れると Issue だけ閉じて変更が main に入らない(2026-12-06 の Issue #7)
