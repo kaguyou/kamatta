@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/check-adr-index.sh のテスト。make lint-repo から呼ばれる。
-# 一時フォルダに小さな ADR と一覧を作り、通るべきものが通り、落ちるべきものが落ちるかを見る
+# 一時フォルダに小さな ADR と索引を作り、通るべきものが通り、落ちるべきものが落ちるかを見る
 set -u
 cd "$(dirname "$0")/.." || exit 1
 work=$(mktemp -d) || exit 1
@@ -31,39 +31,39 @@ expect() {
   fi
 }
 adr_file() { printf '# ADR-%s: テスト\n\n- 状態: %s\n- 日付: 2026-12-17\n' "$1" "$2" > "$adr/$1-テスト.md"; }
-row() { printf '| %s | [テスト](adr/%s-テスト.md) | %s | 2026-12-17 |' "$1" "$1" "$2"; }
 write_index() {
   {
-    printf '# 索引\n\n## ADR 一覧\n| 番号 | 題名 | 状態 | 日付 |\n|---|---|---|---|\n'
+    printf '# 索引\n\n## ADR の一覧\n- 一覧は adr/ のフォルダ。表は make adr-list\n\n'
+    printf '| 移し先 | 移した ADR |\n|---|---|\n| [通報](../product-specs/通報.md) | 0037 |\n'
     printf '%s\n' "$@"
-    printf '\n## 書くときのルール\n- なし\n'
   } > "$idx"
 }
 
 adr_file 0000 "提案 / 採用"  # テンプレートは見ない
 adr_file 0001 "採用"
 adr_file 0002 "却下(ADR-0001 で置き換え)"
-write_index "$(row 0002 '却下')" "$(row 0001 '採用')"
-expect "そろっている" pass
+write_index
+expect "そろっている(表は無い。product-specs の移し先の表は ADR の表ではない)" pass
 
 adr_file 0002 "提案"
 expect "状態が提案" fail "「提案」は使わない"
 adr_file 0002 "却下(ADR-0001 で置き換え)"
 
-write_index "$(row 0002 '却下')"
-expect "一覧に無い ADR" fail "ADR-0001 の行が 0 行ある"
+printf '# ADR-0003: 番号違い\n\n- 状態: 採用\n- 日付: 2026-12-17\n' > "$adr/0002-テスト.md"
+expect "1 行目の番号がファイル名と違う" fail "1 行目が「# ADR-0002: 題名」になっていない"
+adr_file 0002 "却下(ADR-0001 で置き換え)"
 
-write_index "$(row 0001 '採用')" "$(row 0002 '却下')"
-expect "古い順に並んでいる" fail "新しい順(番号の大きい順)になっていない"
+printf '# ADR-0002: テスト\n\n- 状態: 採用\n' > "$adr/0002-テスト.md"
+expect "日付の行が無い" fail "「- 日付: YYYY-MM-DD」の行が無い"
+adr_file 0002 "却下(ADR-0001 で置き換え)"
 
-write_index "$(row 0002 '採用')" "$(row 0001 '採用')"
-expect "状態の食い違い" fail "書き出しで食い違っている"
+printf '# ADR-0002: 別の題\n\n- 状態: 採用\n- 日付: 2026-12-18\n' > "$adr/0002-別の題.md"
+expect "同じ番号が 2 つ" fail "ADR-0002 のファイルが 2 つある"
+rm -f "$adr/0002-別の題.md"
+expect "番号の重なりを直した" pass
 
-write_index "$(row 0003 '採用')" "$(row 0002 '却下')" "$(row 0001 '採用')"
-expect "ファイルの無い行" fail "ADR-0003 の行があるが"
-
-write_index "$(row 0002 '却下')" "$(row 0001 '採用')" "$(row 0001 '採用')"
-expect "同じ ADR が 2 行" fail "ADR-0001 の行が 2 行ある"
+write_index '| 番号 | 題名 | 状態 | 日付 |' '|---|---|---|---|' '| 0002 | [テスト](adr/0002-テスト.md) | 却下 | 2026-12-17 |'
+expect "手書きの表を戻した" fail "ADR の表の行がある"
 
 [ "$status" -eq 0 ] && echo "[test-adr-index] check-adr-index.sh: ${count} 件とも期待どおり"
 exit "$status"

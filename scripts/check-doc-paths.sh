@@ -130,8 +130,8 @@ if [ -n "$cmb" ]; then
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       case "$f" in
-        # 計画・ADR 自身(一覧を書く側)と ADR の索引(ADR を足せば必ず変わる)
-        docs/exec-plans/* | docs/design-docs/adr/* | docs/design-docs/index.md) continue ;;
+        # 計画・ADR 自身(一覧を書く側)。ADR の索引 docs/design-docs/index.md は、ADR を足しても変わらなくなったので見る(ADR-0120)
+        docs/exec-plans/* | docs/design-docs/adr/*) continue ;;
         # 目次と AI 向けの指示(構造が変わるたびに直す決まり: AGENTS.md §4-5。作業の中身ではない)
         AGENTS.md | */AGENTS.md | CLAUDE.md | */CLAUDE.md | README.md) continue ;;
         # make gen-docs の生成物(元のマイグレーション・図を書けば足りる)
