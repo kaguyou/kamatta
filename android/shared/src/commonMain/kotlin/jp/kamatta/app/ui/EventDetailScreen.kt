@@ -228,7 +228,7 @@ fun EventDetailScreen(
                                 is EventComposerTarget.Reply -> presenter.updateReplyInput(target.questionId, text)
                             }
                         },
-                        error = ui.validationError,
+                        error = ui.validationError ?: ui.errorMessage,
                         sendEnabled = !ui.isSubmitting,
                         onSend = {
                             scope.launch {
