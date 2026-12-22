@@ -99,7 +99,8 @@ fun EventCard(
                             fontWeight = FontWeight.Bold,
                             color = KamattaColors.TextPrimary,
                             textDecoration = if (canceled) TextDecoration.LineThrough else null,
-                            maxLines = 2,
+                            // fragment_events.xml: 中止したカードの題は 1 行で切る(ほかは折り返す。長い題は 2 行まで)
+                            maxLines = if (canceled) 1 else 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false).then(faded),
                         )
@@ -255,7 +256,10 @@ fun EventCard(
     }
 }
 
-/** sd40 の削除確認(fragment_event_host_delete.xml)。 */
+/**
+ * sd40 の削除確認(fragment_event_host_delete.xml「イベントと質問のやりとりがすべて削除され、元に戻せません。」の「イベント」を題にする)。
+ * sd40-9 で参加者に中止の通知が届くので、その一文を足す。
+ */
 @Composable
 fun EventDeleteConfirmDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     KamattaDialog(
