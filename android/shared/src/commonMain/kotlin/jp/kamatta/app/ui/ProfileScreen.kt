@@ -1,16 +1,17 @@
 package jp.kamatta.app.ui
 
 // sd19 プロフィール画面(自分のプロフィール・投稿/イベント/共有タブ・投稿の本文編集・固定/解除・削除・設定・プロフィール編集・フォロー一覧)。
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,8 +35,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import jp.kamatta.app.data.UserProfileDetail
 import jp.kamatta.app.generated.resources.Res
 import jp.kamatta.app.generated.resources.ic_chevron_right_12
 import jp.kamatta.app.generated.resources.ic_edit_18
@@ -128,7 +133,8 @@ fun ProfileScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                     contentPadding = PaddingValues(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    // fragment_profile.xml: 帯とタブの間・タブと 1 件目の間は 12、投稿カードの間は 10(イベントのカードの間は 12)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item {
                         Surface(color = KamattaColors.Surface) {
@@ -158,7 +164,7 @@ fun ProfileScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 Text(
                                                     text = profile.displayName,
@@ -171,15 +177,14 @@ fun ProfileScreen(
                                                     StatusBadge("教職員", KamattaColors.SaturdayBlue, KamattaColors.White)
                                                 }
                                             }
-                                            if (!profile.isStaff) {
-                                                profile.affiliationLabel()?.let { aff ->
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    Text(
-                                                        text = aff,
-                                                        fontSize = KamattaTextSize.T12,
-                                                        color = KamattaColors.TextSecondary,
-                                                    )
-                                                }
+                                            // 学生は所属、教職員はカレッジ(fragment_profile_other_staff.xml)
+                                            profileSubtitle(profile)?.let { aff ->
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = aff,
+                                                    fontSize = KamattaTextSize.T12,
+                                                    color = KamattaColors.TextSecondary,
+                                                )
                                             }
                                         }
                                     }
@@ -193,46 +198,17 @@ fun ProfileScreen(
                                     }
                                 }
 
-                                // 投稿・フォロー・フォロワー件数(sd19-44〜45)
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    // bg_r14_clear_line_border: 白・border の線・角丸 14・高さ 60 の 3 列
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = KamattaColors.Surface,
-                                        border = BorderStroke(1.dp, KamattaColors.Border),
-                                    ) {
-                                        Row(modifier = Modifier.fillMaxWidth()) {
-                                            ProfileStatCell(
-                                                count = profile.postCount.toString(),
-                                                label = "投稿",
-                                                modifier = Modifier.weight(1f),
-                                                onClick = null,
-                                            )
-                                            ProfileStatCell(
-                                                count = profile.followingCount.toString(),
-                                                label = "フォロー",
-                                                modifier = Modifier.weight(1f),
-                                                onClick = {
-                                                    onOpenFollowList(
-                                                        profile.userId,
-                                                        FollowListTab.FOLLOWING,
-                                                    )
-                                                },
-                                            )
-                                            ProfileStatCell(
-                                                count = profile.followerCount.toString(),
-                                                label = "フォロワー",
-                                                modifier = Modifier.weight(1f),
-                                                onClick = {
-                                                    onOpenFollowList(
-                                                        profile.userId,
-                                                        FollowListTab.FOLLOWERS,
-                                                    )
-                                                },
-                                            )
-                                        }
-                                    }
-
+                                // 投稿・フォロー・フォロワー件数(sd19-44〜45)。白の帯の下に border の線(bg_white_edge_b)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bottomBorder(KamattaColors.Border)
+                                        .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 17.dp),
+                                ) {
+                                    ProfileStatsBox(
+                                        profile = profile,
+                                        onOpenFollowList = { tab -> onOpenFollowList(profile.userId, tab) },
+                                    )
                                     Spacer(modifier = Modifier.height(12.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -263,7 +239,7 @@ fun ProfileScreen(
                             labels = ProfileTab.entries.map { it.label },
                             selectedIndex = ProfileTab.entries.indexOf(ui.selectedTab),
                             onSelect = { index -> scope.launch { presenter.selectTab(ProfileTab.entries[index]) } },
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(start = 16.dp, top = 2.dp, end = 16.dp, bottom = 2.dp),
                         )
                     }
 
@@ -296,7 +272,7 @@ fun ProfileScreen(
                             }
                         } else {
                             items(ui.events, key = { "event-${it.eventId}" }) { ev ->
-                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                Box(modifier = Modifier.padding(start = 16.dp, top = 2.dp, end = 16.dp)) {
                                     EventCard(
                                         event = ev,
                                         onClick = { onOpenEventDetail(ev.eventId) },
@@ -440,12 +416,22 @@ internal fun ProfileStatCell(
     label: String,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)?,
+    contentDescription: String? = null,
 ) {
     Column(
         modifier = modifier
+            .fillMaxHeight()
             .heightIn(min = 60.dp)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            // 読み上げは XML の contentDescription(「フォロー 86人の一覧を開く」)。無ければ数とラベルを 1 つに読む
+            .then(
+                if (contentDescription != null) {
+                    Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier.semantics(mergeDescendants = true) {}
+                },
+            )
+            .padding(horizontal = 6.dp, vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -467,4 +453,67 @@ internal fun ProfileStatCell(
             }
         }
     }
+}
+
+/**
+ * 名前の下の 1 行。学生は所属(カレッジ・学科 学年)、教職員はカレッジがあればカレッジだけ
+ * (fragment_profile_other_staff.xml「ITカレッジ · @sasaki_makoto」。@ID は仕様で出さない: アカウントと設定.md)。
+ */
+internal fun profileSubtitle(profile: UserProfileDetail): String? =
+    if (profile.isStaff) profile.college?.takeIf { it.isNotBlank() } else profile.affiliationLabel()
+
+/**
+ * 投稿・フォロー・フォロワーの件数の枠(fragment_profile.xml の GridLayout: bg_r14_clear_line_border・内側 1dp、
+ * 2・3 列目は左に border の線(bg_white_edge_l_2))。フォロー・フォロワーは押すとフォロー一覧(sd19-44〜45・sd22-58〜59)。
+ */
+@Composable
+internal fun ProfileStatsBox(
+    profile: UserProfileDetail,
+    onOpenFollowList: (FollowListTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(shape)
+            .background(KamattaColors.White)
+            .border(1.dp, KamattaColors.Border, shape)
+            .padding(1.dp),
+    ) {
+        ProfileStatCell(
+            count = profile.postCount.toString(),
+            label = "投稿",
+            modifier = Modifier.weight(1f),
+            onClick = null,
+        )
+        ProfileStatDivider()
+        ProfileStatCell(
+            count = profile.followingCount.toString(),
+            label = "フォロー",
+            modifier = Modifier.weight(1f),
+            onClick = { onOpenFollowList(FollowListTab.FOLLOWING) },
+            contentDescription = "フォロー ${profile.followingCount}人の一覧を開く",
+        )
+        ProfileStatDivider()
+        ProfileStatCell(
+            count = profile.followerCount.toString(),
+            label = "フォロワー",
+            modifier = Modifier.weight(1f),
+            onClick = { onOpenFollowList(FollowListTab.FOLLOWERS) },
+            contentDescription = "フォロワー ${profile.followerCount}人の一覧を開く",
+        )
+    }
+}
+
+/** 件数のマスの間の縦線(bg_white_edge_l_2 の左 1dp・border)。 */
+@Composable
+private fun ProfileStatDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .fillMaxHeight()
+            .background(KamattaColors.Border),
+    )
 }

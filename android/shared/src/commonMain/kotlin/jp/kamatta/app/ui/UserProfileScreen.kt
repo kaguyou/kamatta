@@ -1,7 +1,6 @@
 package jp.kamatta.app.ui
 
 // sd22 ユーザープロフィール画面(他の人のプロフィール・フォローする/フォロー中・通知ベル・投稿/イベントタブ・DM・通報・フォロー一覧へ)。
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,8 +10,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +24,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -110,7 +110,8 @@ fun UserProfileScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                     contentPadding = PaddingValues(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    // fragment_profile_other.xml: 帯とタブ・タブと 1 件目の間は 12、投稿カードの間は 10
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -151,15 +152,14 @@ fun UserProfileScreen(
                                                 StatusBadge("教職員", KamattaColors.SaturdayBlue, KamattaColors.White)
                                             }
                                         }
-                                        if (!profile.isStaff) {
-                                            profile.affiliationLabel()?.let {
-                                                Text(
-                                                    text = it,
-                                                    fontSize = KamattaTextSize.T12,
-                                                    color = KamattaColors.TextSecondary,
-                                                    modifier = Modifier.padding(top = 2.dp),
-                                                )
-                                            }
+                                        // 学生は所属、教職員はカレッジ(fragment_profile_other_staff.xml)
+                                        profileSubtitle(profile)?.let {
+                                            Text(
+                                                text = it,
+                                                fontSize = KamattaTextSize.T12,
+                                                color = KamattaColors.TextSecondary,
+                                                modifier = Modifier.padding(top = 2.dp),
+                                            )
                                         }
                                     }
                                     if (!ui.isSelf) {
@@ -187,57 +187,39 @@ fun UserProfileScreen(
                                     )
                                 }
                             }
-                        }
-                    }
-
-                    item {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = KamattaColors.Surface,
-                                border = BorderStroke(1.dp, KamattaColors.Border),
+                            // 件数の枠とボタン(fragment_profile_other.xml: 白の帯・下に border の線・上 12 下 17)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(KamattaColors.Surface)
+                                    .bottomBorder(KamattaColors.Border)
+                                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 17.dp),
                             ) {
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    ProfileStatCell(
-                                        count = profile.postCount.toString(),
-                                        label = "投稿",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = null,
-                                    )
-                                    // sd22-58〜59: フォロー数・フォロワー数を押す
-                                    ProfileStatCell(
-                                        count = profile.followingCount.toString(),
-                                        label = "フォロー",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onOpenFollowList(profile.userId, FollowListTab.FOLLOWING) },
-                                    )
-                                    ProfileStatCell(
-                                        count = profile.followerCount.toString(),
-                                        label = "フォロワー",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onOpenFollowList(profile.userId, FollowListTab.FOLLOWERS) },
-                                    )
-                                }
-                            }
-                            if (!ui.isSelf) {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    // sd22-15〜16・26〜42: フォローする / フォロー中(btn7: primary・角丸 12・高さ 44)
-                                    ProfilePrimaryButton(
-                                        text = if (ui.isFollowing) "フォロー中" else "フォローする",
-                                        onClick = {
-                                            if (!ui.isTogglingFollow) scope.launch { presenter.toggleFollow() }
-                                        },
-                                        style = if (ui.isFollowing) KamattaButtonStyle.Outlined else KamattaButtonStyle.Primary,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    // sd22-54〜55: DM トーク画面(sd18)へ遷移する(btn8: primary_container)
-                                    ProfilePrimaryButton(
-                                        text = "DMを送る",
-                                        onClick = { presenter.openDm(onOpenDm) },
-                                        style = KamattaButtonStyle.Secondary,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                // sd22-58〜59: フォロー数・フォロワー数を押す
+                                ProfileStatsBox(
+                                    profile = profile,
+                                    onOpenFollowList = { tab -> onOpenFollowList(profile.userId, tab) },
+                                )
+                                if (!ui.isSelf) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        // sd22-15〜16・26〜42: フォローする / フォロー中(btn7: primary・角丸 12・高さ 44)
+                                        ProfilePrimaryButton(
+                                            text = if (ui.isFollowing) "フォロー中" else "フォローする",
+                                            onClick = {
+                                                if (!ui.isTogglingFollow) scope.launch { presenter.toggleFollow() }
+                                            },
+                                            style = if (ui.isFollowing) KamattaButtonStyle.Outlined else KamattaButtonStyle.Primary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        // sd22-54〜55: DM トーク画面(sd18)へ遷移する(btn8: primary_container)
+                                        ProfilePrimaryButton(
+                                            text = "DMを送る",
+                                            onClick = { presenter.openDm(onOpenDm) },
+                                            style = KamattaButtonStyle.Secondary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -249,7 +231,7 @@ fun UserProfileScreen(
                             labels = UserProfileTab.entries.map { it.label },
                             selectedIndex = UserProfileTab.entries.indexOf(ui.selectedTab),
                             onSelect = { index -> scope.launch { presenter.selectTab(UserProfileTab.entries[index]) } },
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(start = 16.dp, top = 2.dp, end = 16.dp, bottom = 2.dp),
                         )
                     }
 
@@ -277,7 +259,7 @@ fun UserProfileScreen(
                             }
                         } else {
                             items(ui.events, key = { "event-${it.eventId}" }) { ev ->
-                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                Box(modifier = Modifier.padding(start = 16.dp, top = 2.dp, end = 16.dp)) {
                                     EventCard(
                                         event = ev,
                                         onClick = { onOpenEventDetail(ev.eventId) },
@@ -332,6 +314,8 @@ private fun ProfileNotifyBellButton(
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = Modifier
+            // 見た目は 44dp のまま、押せる範囲は 48dp 以上にする
+            .minimumInteractiveComponentSize()
             .size(44.dp)
             .clip(shape)
             .background(if (enabled) KamattaColors.PrimaryContainer else KamattaColors.White)

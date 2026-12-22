@@ -272,6 +272,23 @@ private class FakeDmApi : DmApi {
 class SearchDmPresentersTest {
 
     @Test
+    fun sd15_話題を読み込んだ時刻を覚え_失敗では変えない() = runTest {
+        val api = FakeSearchApi()
+        var clock = 1_797_819_600L // 2026-12-21T02:20:00Z(11:20 JST)
+        val presenter = SearchPresenter(api, StubPostApi(), SearchDmTokenStorage(), nowEpochSeconds = { clock })
+        assertNull(presenter.state.value.discoverLoadedAtEpochSeconds)
+
+        presenter.loadDiscover()
+        assertEquals(1_797_819_600L, presenter.state.value.discoverLoadedAtEpochSeconds)
+        assertEquals("11:20 更新", trendingUpdatedLabel(presenter.state.value.discoverLoadedAtEpochSeconds))
+
+        clock += 600
+        api.discoverResult = { throw IllegalStateException("network") }
+        presenter.loadDiscover()
+        assertEquals(1_797_819_600L, presenter.state.value.discoverLoadedAtEpochSeconds)
+    }
+
+    @Test
     fun sd15_検索前情報の読み込みと全角空白拒否とタブ切替とresetを確認できる() = runTest {
         val api = FakeSearchApi()
         val tokens = SearchDmTokenStorage()

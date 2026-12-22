@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import jp.kamatta.app.data.DmMessageItem
 import jp.kamatta.app.generated.resources.Res
 import jp.kamatta.app.generated.resources.ic_add_22
 import jp.kamatta.app.generated.resources.ic_camera
@@ -50,14 +51,17 @@ import jp.kamatta.app.generated.resources.ic_close_12
 import jp.kamatta.app.generated.resources.ic_flag
 import jp.kamatta.app.generated.resources.ic_more
 import jp.kamatta.app.generated.resources.ic_shape_18539
-import org.jetbrains.compose.resources.DrawableResource
-import jp.kamatta.app.data.DmMessageItem
-import jp.kamatta.app.util.formatJstMonthDayTime
+import jp.kamatta.app.util.formatJstTime
+import jp.kamatta.app.util.parseIsoToJstDateTime
+import jp.kamatta.app.util.todayJstDate
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.DrawableResource
 
 /**
  * ADR-0100: 過去取得の前に覚える、位置を戻す目印。
@@ -80,6 +84,51 @@ internal fun captureDmScrollAnchor(visibleItems: List<Pair<Any, Int>>): DmScroll
 internal fun dmAnchorRestoreIndex(anchor: DmScrollAnchor, messages: List<DmMessageItem>, headerCount: Int): Int? {
     val idx = messages.indexOfFirst { it.messageId == anchor.messageId }
     return if (idx >= 0) headerCount + idx else null
+}
+
+/**
+ * DM トークの日付の区切りの文字(fragment_dm_chat.xml の「今日」)。日本時間の暦日で、今日なら「今日」、前日なら「昨日」、
+ * それより前は今年なら `M/d (曜)`、違う年なら `yyyy/M/d (曜)`。読めない時刻は null(区切りを出さない)。
+ */
+internal fun dmDayLabel(iso: String, nowEpochSeconds: Long): String? {
+    val date = parseIsoToJstDateTime(iso)?.date ?: return null
+    val today = todayJstDate(nowEpochSeconds)
+    return when (today.toEpochDay() - date.toEpochDay()) {
+        0L -> "今日"
+        1L -> "昨日"
+        else -> if (date.year == today.year) {
+            "${date.month}/${date.day} (${date.dayOfWeekLabel()})"
+        } else {
+            "${date.year}/${date.month}/${date.day} (${date.dayOfWeekLabel()})"
+        }
+    }
+}
+
+/**
+ * [index] のメッセージの下に出す日付の区切り(次のメッセージと日本時間の日が違えば、次の日の文字)。
+ * 区切りを「前の日の最後の行の下」に付けるのは、過去を先頭へ足したときに目印のメッセージの行の高さを変えないため(ADR-0100 の位置保持)。
+ */
+internal fun dmDayBreakBelow(messages: List<DmMessageItem>, index: Int, nowEpochSeconds: Long): String? {
+    val current = messages.getOrNull(index) ?: return null
+    val next = messages.getOrNull(index + 1) ?: return null
+    val currentDate = parseIsoToJstDateTime(current.sentAt)?.date ?: return null
+    val nextDate = parseIsoToJstDateTime(next.sentAt)?.date ?: return null
+    return if (currentDate != nextDate) dmDayLabel(next.sentAt, nowEpochSeconds) else null
+}
+
+/** いちばん上のメッセージの日付(過去がまだあるときは「古いメッセージを読み込む」の行の中、無ければ最初の行の上に出す)。 */
+internal fun dmTopDayLabel(messages: List<DmMessageItem>, nowEpochSeconds: Long): String? =
+    messages.firstOrNull()?.let { dmDayLabel(it.sentAt, nowEpochSeconds) }
+
+@OptIn(ExperimentalTime::class)
+private fun currentEpochSeconds(): Long = Clock.System.now().epochSeconds
+
+/** 日付の区切り(fragment_dm_chat.xml: 12sp・text_secondary・真ん中)。 */
+@Composable
+private fun DmDayLabel(text: String, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Text(text = text, fontSize = KamattaTextSize.T12, color = KamattaColors.TextSecondary)
+    }
 }
 
 @Composable
@@ -319,17 +368,19 @@ fun DmChatScreen(
             } else if (state.messages.isEmpty()) {
                 EmptyStateBox(text = "最初のメッセージを送ってみましょう", modifier = Modifier.padding(16.dp))
             } else {
+                val nowEpochSeconds = currentEpochSeconds()
+                val hasHeader = state.hasMoreOlder || state.isLoadingOlder
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (state.hasMoreOlder || state.isLoadingOlder) {
+                    if (hasHeader) {
                         item(key = "load_older_header") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center,
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 if (state.isLoadingOlder) {
                                     CircularProgressIndicator(
@@ -345,14 +396,28 @@ fun DmChatScreen(
                                         fontSize = KamattaTextSize.T12,
                                     )
                                 }
+                                // いちばん上のメッセージの日付(過去を足すと、この行の中だけが変わる)
+                                dmTopDayLabel(state.messages, nowEpochSeconds)?.let { label ->
+                                    DmDayLabel(label, Modifier.padding(top = 6.dp))
+                                }
                             }
                         }
                     }
-                    items(state.messages, key = { it.messageId }) { msg ->
-                        DmMessageBubble(
-                            message = msg,
-                            onReport = { presenter.reportMessage(msg, onReportMessage) },
-                        )
+                    itemsIndexed(state.messages, key = { _, msg -> msg.messageId }) { index, msg ->
+                        Column {
+                            if (index == 0 && !hasHeader) {
+                                dmTopDayLabel(state.messages, nowEpochSeconds)?.let { label ->
+                                    DmDayLabel(label, Modifier.padding(bottom = 12.dp))
+                                }
+                            }
+                            DmMessageBubble(
+                                message = msg,
+                                onReport = { presenter.reportMessage(msg, onReportMessage) },
+                            )
+                            dmDayBreakBelow(state.messages, index, nowEpochSeconds)?.let { label ->
+                                DmDayLabel(label, Modifier.padding(top = 12.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -482,8 +547,9 @@ private fun DmMessageBubble(
                     color = KamattaColors.TextSecondary,
                 )
             }
+            // 日付は区切りに出すので、時刻だけ(fragment_dm_chat.xml「12:40」)
             Text(
-                text = formatJstMonthDayTime(message.sentAt),
+                text = formatJstTime(message.sentAt),
                 fontSize = KamattaTextSize.T12,
                 color = KamattaColors.TextSecondary,
             )

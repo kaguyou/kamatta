@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,7 +37,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -44,18 +47,21 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import jp.kamatta.app.generated.resources.Res
-import jp.kamatta.app.generated.resources.ic_back
-import jp.kamatta.app.generated.resources.ic_search_18
-import jp.kamatta.app.generated.resources.ic_shape_07fcb
-import jp.kamatta.app.generated.resources.ic_shape_9af28
 import jp.kamatta.app.data.NextScheduleItem
 import jp.kamatta.app.data.PostFilter
 import jp.kamatta.app.data.SearchEventItem
 import jp.kamatta.app.data.SearchFacilityItem
 import jp.kamatta.app.data.SearchTab
 import jp.kamatta.app.data.SearchUserItem
+import jp.kamatta.app.generated.resources.Res
+import jp.kamatta.app.generated.resources.ic_back
+import jp.kamatta.app.generated.resources.ic_calendar_18
+import jp.kamatta.app.generated.resources.ic_search_18
+import jp.kamatta.app.generated.resources.ic_shape_07fcb
+import jp.kamatta.app.generated.resources.ic_shape_9af28
+import jp.kamatta.app.util.formatHourMinute
 import jp.kamatta.app.util.formatJstMonthDayTime
+import jp.kamatta.app.util.nowJstMinuteOfDay
 import jp.kamatta.app.util.resolveMediaUrl
 import kotlinx.coroutines.launch
 
@@ -123,6 +129,24 @@ fun SearchScreen(
                 onOpenFilter = { onOpenFilter(state.filter) },
             )
         }
+        if (!state.isShowingResults && !state.isLoading && state.recentKeywords.isNotEmpty()) {
+            // 最近の検索(sd15-3〜5)。fragment_search_discover.xml btn4〜7: 検索欄のすぐ下(上 10)に、時計つきのチップを横に並べる
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, top = 10.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                state.recentKeywords.forEach { keyword ->
+                    SuggestionChip(
+                        label = keyword,
+                        onClick = { scope.launch { presenter.submitSearch(keyword) } },
+                        icon = Res.drawable.ic_shape_9af28,
+                    )
+                }
+            }
+        }
         if (state.filter.isActive) {
             // 絞り込み中の条件(押すと外す)
             RemovableChip(
@@ -178,57 +202,33 @@ private fun SearchDiscoverContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp),
+        // fragment_search_discover.xml: スクロールの中は 16dp の余白、話題と次の予定の間は 16
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 最近の検索チップ(sd15-3〜5)
-        if (state.recentKeywords.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "最近の検索",
-                        fontSize = KamattaTextSize.T14,
-                        fontWeight = FontWeight.Bold,
-                        color = KamattaColors.TextPrimary,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        // fragment_search_discover.xml btn4: 履歴は時計(ic_shape_9af28)つきのチップ
-                        state.recentKeywords.forEach { keyword ->
-                            SuggestionChip(
-                                label = keyword,
-                                onClick = { onClickKeyword(keyword) },
-                                icon = Res.drawable.ic_shape_9af28,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // いま学内で話題(sd15-6〜8)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         text = "いま学内で話題",
                         fontSize = KamattaTextSize.T14,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
+                        modifier = Modifier.weight(1f),
                     )
-                    KamattaTextButton(
-                        text = "更新",
-                        onClick = onRefresh,
-                        color = KamattaColors.TextSecondary,
+                    // 右の「11:20 更新」(12sp・text_secondary)。押すと読み直す(以前の「更新」ボタンの役目)
+                    Text(
+                        text = trendingUpdatedLabel(state.discoverLoadedAtEpochSeconds),
                         fontSize = KamattaTextSize.T12,
+                        color = KamattaColors.TextSecondary,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(role = Role.Button, onClick = onRefresh)
+                            .semantics { contentDescription = "話題を読み直す(${trendingUpdatedLabel(state.discoverLoadedAtEpochSeconds)})" },
                     )
                 }
                 KamattaCard {
@@ -240,7 +240,7 @@ private fun SearchDiscoverContent(
                             modifier = Modifier.padding(16.dp),
                         )
                     } else {
-                        // btn8〜11: 高さ 48・順位 16dp 幅・間は下線
+                        // btn8〜11: 高さ 48・順位 16dp 幅(on_primary_container 太字)・言葉 14sp・件数 12sp・間は divider の線(bg_white_edge_b_2)
                         state.trending.forEachIndexed { idx, item ->
                             Row(
                                 modifier = Modifier
@@ -273,6 +273,7 @@ private fun SearchDiscoverContent(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                // 「急上昇」の札はデータが無いので出さない(#152)。件数はどの行も出す
                                 Text(
                                     text = "${item.postCount}件",
                                     fontSize = KamattaTextSize.T12,
@@ -286,15 +287,17 @@ private fun SearchDiscoverContent(
             }
         }
 
-        // 次の予定(product-specs/検索.md: 無ければこの欄を出さない)
+        // 次の予定(product-specs/検索.md: 無ければこの欄を出さない。レイアウトの見出しは「次の授業から」だが、
+        // 仕様は授業に限らない次の予定なので「次の予定」のまま。2 行目の「質問 3件・資料の共有 1件」はデータが無い(#152))
         state.nextSchedule?.let { next ->
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column {
                     Text(
                         text = "次の予定",
                         fontSize = KamattaTextSize.T14,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.TextPrimary,
+                        modifier = Modifier.padding(bottom = 8.dp),
                     )
                     KamattaCard {
                         Row(
@@ -319,25 +322,30 @@ private fun SearchDiscoverContent(
                                     color = KamattaColors.TextPrimary,
                                 )
                                 Text(
-                                    text = if (next.allDay) "終日" else formatJstMonthDayTime(next.startsAt),
+                                    text = nextScheduleSubtitle(next),
                                     fontSize = KamattaTextSize.T12,
                                     color = KamattaColors.TextSecondary,
                                 )
-                                next.place?.takeIf { it.isNotBlank() }?.let { place ->
-                                    Text(
-                                        text = place,
-                                        fontSize = KamattaTextSize.T12,
-                                        color = KamattaColors.TextSecondary,
-                                    )
-                                }
                             }
                             Spacer(modifier = Modifier.width(12.dp))
-                            // btn12: 「見る」(bg_r10_primary・高さ 40)
-                            KamattaButton(
-                                text = "見る",
-                                onClick = { onOpenNextSchedule(next) },
-                                size = KamattaButtonSize.Medium,
-                            )
+                            // btn12: 「見る」(bg_r10_primary・高さ 40・左右 14・13sp 太字・c_000000)
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(KamattaColors.Primary)
+                                    .clickable(role = Role.Button) { onOpenNextSchedule(next) }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "見る",
+                                    fontSize = KamattaTextSize.T13,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KamattaColors.C000000,
+                                )
+                            }
                         }
                     }
                 }
@@ -345,6 +353,28 @@ private fun SearchDiscoverContent(
         }
     }
 }
+
+/** 話題の見出しの右(fragment_search_discover.xml「11:20 更新」)。読み込んだ時刻を日本時間の HH:mm で。まだなら「更新」。 */
+internal fun trendingUpdatedLabel(loadedAtEpochSeconds: Long?): String {
+    if (loadedAtEpochSeconds == null) return "更新"
+    val minuteOfDay = nowJstMinuteOfDay(loadedAtEpochSeconds)
+    return "${formatHourMinute(minuteOfDay / 60, minuteOfDay % 60)} 更新"
+}
+
+/** 次の予定の 2 行目(終日なら「終日」、それ以外は日本時間の `M/d HH:mm`。場所があれば「 · 場所」を足す)。 */
+internal fun nextScheduleSubtitle(next: NextScheduleItem): String {
+    val time = if (next.allDay) "終日" else formatJstMonthDayTime(next.startsAt)
+    val place = next.place?.takeIf { it.isNotBlank() }
+    return if (place != null) "$time · $place" else time
+}
+
+/**
+ * 施設の「いまの混雑」の棒で塗る数(fragment_search_results.xml の棒)。混雑度は 3 段(1 空いている〜3 混雑)なので 3 本の棒にし、
+ * 段の数だけ塗る(レイアウトは 5 本: #151)。まだ集計が無ければ 0。
+ */
+internal fun congestionBarFilled(level: Int?): Int = (level ?: 0).coerceIn(0, CONGESTION_BAR_COUNT)
+
+internal const val CONGESTION_BAR_COUNT = 3
 
 @Composable
 private fun SearchResultsContent(
@@ -498,30 +528,37 @@ private fun SearchResultsTopBar(
     }
 }
 
+/**
+ * 施設に一致したときの先頭のカード(fragment_search_results.xml: 名前 18sp 太字・右に場所 12sp、「いまの混雑」と段の文字、
+ * 混雑の棒、今日のイベントの数)。「開館中」の札と「徒歩4分 · 21:00まで」はデータが無いので出さない(#152)。
+ */
 @Composable
 private fun SearchFacilityCard(facility: SearchFacilityItem) {
     KamattaCard {
-        Column(modifier = Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     text = facility.facilityName,
                     fontSize = KamattaTextSize.T18,
                     fontWeight = FontWeight.Bold,
                     color = KamattaColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = facility.locationLabel(),
                     fontSize = KamattaTextSize.T12,
                     color = KamattaColors.TextSecondary,
+                    modifier = Modifier.padding(start = 8.dp),
                 )
             }
             facility.congestion?.let { c ->
-                val label = c.currentLevelLabel ?: "データなし"
-                Row(modifier = Modifier.fillMaxWidth()) {
+                val levelColor = congestionLevelColor(c.currentLevel)
+                Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Text(
                         text = "いまの混雑",
                         fontSize = KamattaTextSize.T13,
@@ -529,22 +566,55 @@ private fun SearchFacilityCard(facility: SearchFacilityItem) {
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "$label (${c.totalVotes}件)",
+                        text = c.currentLevelLabel?.let { "$it (${c.totalVotes}件)" } ?: "データなし",
                         fontSize = KamattaTextSize.T13,
+                        fontWeight = FontWeight.Bold,
+                        color = levelColor,
+                    )
+                }
+                // 棒(高さ 8・角丸 4・間 4。塗るのは段の数、残りは border)
+                val filled = congestionBarFilled(c.currentLevel)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    repeat(CONGESTION_BAR_COUNT) { i ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (i < filled) levelColor else KamattaColors.Border),
+                        )
+                    }
+                }
+            }
+            if (facility.todayEventCount > 0) {
+                // fragment_search_results.xml btn7 は primary_container のボタンだが、押した先が図 sd15 に無いので文字だけにする(#151)
+                Row(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KamattaIcon(Res.drawable.ic_calendar_18, null, 18.dp, KamattaColors.OnPrimaryContainer)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "今日のイベント ${facility.todayEventCount}",
+                        fontSize = KamattaTextSize.T14,
                         fontWeight = FontWeight.Bold,
                         color = KamattaColors.OnPrimaryContainer,
                     )
                 }
             }
-            if (facility.todayEventCount > 0) {
-                Text(
-                    text = "今日のイベント ${facility.todayEventCount}件",
-                    fontSize = KamattaTextSize.T12,
-                    color = KamattaColors.TextSecondary,
-                )
-            }
         }
     }
+}
+
+/** 混雑の段の色(空いている=c_2f9e5b の棒・success の文字に近い緑、やや混雑=c_7a5200、混雑=error_dark。学内マップと同じ並び)。 */
+private fun congestionLevelColor(level: Int?): Color = when (level) {
+    1 -> KamattaColors.C2F9E5B
+    2 -> KamattaColors.C7A5200
+    3 -> KamattaColors.ErrorDark
+    else -> KamattaColors.TextSecondary
 }
 
 @Composable
