@@ -39,11 +39,11 @@ postgresql://postgres.<project-ref>:<password>@aws-0-ap-northeast-1.pooler.supab
   **無いファイルはそのパスだけ `error` が入り `signedURL` が `null` で返る**。backend はその添付だけ外して投稿は返す(ADR-0069。応答の形は本物の Supabase ではまだ確かめていない: #152)
 - **署名付きアップロード URL では、URL ごとに大きさも Content-Type も縛れない**。そのため 2 段で止める(ADR-0069)
   1. バケットの上限: ダッシュボードの Storage → `kamatta-media` → Edit bucket で
-     「Restrict file upload size」を **50 MB**(`file_size_limit = 52428800`、動画の上限。写真の 10 MB は backend が見る)、
+     「Restrict file upload size」を **10 MB**(`file_size_limit = 10485760`、動画の上限。写真の 2 MB は backend が見る)、
      「Allowed MIME types」を **`image/jpeg, image/png, image/webp, image/gif, video/mp4, video/quicktime, video/webm`** にする。
-     SQL エディタなら `update storage.buckets set file_size_limit = 52428800, allowed_mime_types = array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/quicktime','video/webm'] where id = 'kamatta-media';`
+     SQL エディタなら `update storage.buckets set file_size_limit = 10485760, allowed_mime_types = array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/quicktime','video/webm'] where id = 'kamatta-media';`
   2. 投稿のとき: backend が `GET /storage/v1/object/info/{bucket}/{path}` で置かれたファイルの大きさと種類を確かめ、
-     無い・種類ごとの上限(写真 10 MB・動画 50 MB)を超える・形式が違えば 400 にする。無いファイルは版によって 404 か、400 + 本文 `"statusCode":"404"` で返る
+     無い・種類ごとの上限(写真 2 MB・動画 10 MB。product-specs/投稿とDM.md)を超える・形式が違えば 400 にする。無いファイルは版によって 404 か、400 + 本文 `"statusCode":"404"` で返る
 - 手元のディスク実装(`KAMATTA_DEV_AUTH=1` だけ)も、無いファイルの署名と stat は同じく失敗させる。本物が失敗する場合を足したら、代わりにも同じ失敗をさせる
 - service role 鍵は RLS を無視できる。**Android / 管理 Web には絶対に埋め込まない**
 - 論理削除された投稿の実ファイルは、当面は残す(消す方針を決めたら ADR)

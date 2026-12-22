@@ -181,7 +181,7 @@ pub async fn get_event_detail(
     Ok(stored.into_detail(viewer_id, cover_url, now))
 }
 
-/// sd09-29〜31: カバー画像の一時アップロード URL を発行する(写真 1 枚・10 MB 上限: ADR-0069)。
+/// sd09-29〜31: カバー画像の一時アップロード URL を発行する(写真 1 枚・写真と同じ容量の上限: product-specs/投稿とDM.md)。
 pub async fn issue_cover_upload_url(
     deps: &EventsDeps,
     user_id: UserId,

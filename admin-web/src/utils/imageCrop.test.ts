@@ -4,7 +4,7 @@ import {
   computeSquareOutputSize,
   cropImageToSquare,
   MAX_ADMIN_PROFILE_IMAGE_BYTES,
-  MAX_ADMIN_PROFILE_IMAGE_EDGE_PX,
+  ADMIN_PROFILE_IMAGE_CROP_EDGE_PX,
   validateAdminProfileImageFile,
 } from "./imageCrop";
 
@@ -111,7 +111,7 @@ describe("imageCrop & resolveAdminMediaUrl", () => {
   });
 
   it("sd35: 切り抜いた正方形の一辺は 1024 px まで縮め、小さい画像は拡大しない", () => {
-    expect(MAX_ADMIN_PROFILE_IMAGE_EDGE_PX).toBe(1024);
+    expect(ADMIN_PROFILE_IMAGE_CROP_EDGE_PX).toBe(1024);
     expect(computeSquareOutputSize(4000)).toBe(1024);
     expect(computeSquareOutputSize(1024)).toBe(1024);
     expect(computeSquareOutputSize(300)).toBe(300);
