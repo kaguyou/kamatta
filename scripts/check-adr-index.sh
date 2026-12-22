@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# ADR の状態の行と、docs/design-docs/index.md の ADR 一覧が食い違っていないかを見る(ADR-0054)。make lint-repo から呼ばれる。
+# ADR のファイルの頭(題名・状態・日付)が、一覧として読める形になっているかを見る(ADR-0054・ADR-0120)。make lint-repo から呼ばれる。
+# ADR の一覧は docs/design-docs/adr/ のフォルダそのもので、表は make adr-list(scripts/adr-list.sh)がファイルから作る。
 #   1. 状態の行が「採用」「置き換え」「却下」「product-specs に移した」のどれかで始まる
 #      (「提案」は使わない。ADR は採用で書いて PR に出し、人がマージしたら決まり)
-#   2. ADR 1 本につき一覧に 1 行あり、リンク先がそのファイルで、状態の書き出しがファイルと同じ
-#   3. 一覧の行にはファイルがあり、一覧は番号の大きい順(新しいものが上)
+#   2. 1 行目が「# ADR-<ファイル名の番号>: 題名」
+#   3. 「- 日付: YYYY-MM-DD」の行がある
+#   4. 同じ番号のファイルが 2 つない(別々の PR が同じ番号を取ったとき)
+#   5. docs/design-docs/index.md に手書きの ADR の表(「| 0001 |」のような行)を戻していない
 # ADR の状態と一覧への指摘が、12-09〜12-17 の PR 12 本でくり返したので機械化した(AGENTS.md §9 の運用。ADR-0056)。
+# 手書きの表との突き合わせと並び順の検査は、表をやめたので外した(ADR-0120)。
 # テストは scripts/test-adr-index.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -14,56 +18,31 @@ status=0
 fail() { echo "[adr-index] $*" >&2; status=1; }
 
 kinds='採用|置き換え|却下|product-specs に移した'
-# 状態の書き出し(上の 4 つのどれか)。どれでもなければ空
-kind_of() { printf '%s\n' "$1" | grep -oE "^(${kinds})" | head -n 1; }
-# 表の 1 行から n 列目の中身を、前後の空白を落として取り出す
-col() { printf '%s\n' "$1" | awk -F'|' -v n="$2" '{ v = $(n + 1); gsub(/^[ \t]+|[ \t]+$/, "", v); print v }'; }
 
-# 一覧の表(「## ADR 一覧」から次の「## 」まで)のうち、番号で始まる行
-rows=$(awk '/^## ADR 一覧/ { s = 1; next } s && /^## / { exit } s && /^[|] [0-9][0-9][0-9][0-9] [|]/' "$index")
-if [ -z "$rows" ]; then
-  fail "$index に「## ADR 一覧」の表が無い"
-  exit 1
-fi
-
-# ADR のファイル → 状態の行と一覧
 for f in "$adr_dir"/[0-9][0-9][0-9][0-9]-*.md; do
   [ -f "$f" ] || continue
   name=${f##*/}
   n=${name%%-*}
   [ "$n" = "0000" ] && continue  # テンプレート
   st=$(sed -n 's/^- 状態:[[:space:]]*//p' "$f" | head -n 1)
-  k=$(kind_of "$st")
-  [ -n "$k" ] || fail "$f: 状態の行が「採用」「置き換え」「却下」「product-specs に移した」のどれでも始まっていない(今: ${st:-行が無い})。「提案」は使わない。採用で書き、人がマージしたら決まり(ADR-0054)"
-  r=$(printf '%s\n' "$rows" | grep -E "^[|] ${n} [|]" || true)
-  c=$(printf '%s' "$r" | grep -c '^' || true)
-  if [ "$c" -ne 1 ]; then
-    fail "$index: ADR-${n} の行が ${c} 行ある。1 行にする(新しいものは表の上に足す)"
-    continue
-  fi
-  case "$(col "$r" 2)" in
-    *"](adr/${name})"*) ;;
-    *) fail "$index: ADR-${n} の行のリンク先が adr/${name} になっていない" ;;
-  esac
-  ist=$(col "$r" 3)
-  if [ -n "$k" ] && [ "$(kind_of "$ist")" != "$k" ]; then
-    fail "$index: ADR-${n} の状態「${ist}」が、ファイルの状態「${st}」と書き出しで食い違っている"
-  fi
+  printf '%s\n' "$st" | grep -qE "^(${kinds})" \
+    || fail "$f: 状態の行が「採用」「置き換え」「却下」「product-specs に移した」のどれでも始まっていない(今: ${st:-行が無い})。「提案」は使わない。採用で書き、人がマージしたら決まり(ADR-0054)"
+  head -n 1 "$f" | grep -qE "^# ADR-${n}: [^[:space:]]" \
+    || fail "$f: 1 行目が「# ADR-${n}: 題名」になっていない(make adr-list が題名をここから読む)"
+  grep -qE '^- 日付:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}' "$f" \
+    || fail "$f: 「- 日付: YYYY-MM-DD」の行が無い(make adr-list が日付をここから読む)"
 done
 
-# 一覧の行 → ファイルがあるか、新しい順か
-prev=""
-while IFS= read -r line; do
-  n=$(col "$line" 1)
-  set -- "$adr_dir/${n}"-*.md
-  [ -f "$1" ] || fail "$index: ADR-${n} の行があるが、$adr_dir/${n}-*.md が無い"
-  if [ -n "$prev" ] && [ "$((10#$n))" -ge "$((10#$prev))" ]; then
-    fail "$index: ADR 一覧が新しい順(番号の大きい順)になっていない。ADR-${prev} の下に ADR-${n} がある"
-  fi
-  prev=$n
-done <<EOF
-$rows
-EOF
+# 同じ番号のファイル
+dups=$(for f in "$adr_dir"/[0-9][0-9][0-9][0-9]-*.md; do [ -f "$f" ] && n=${f##*/} && echo "${n%%-*}"; done | sort | uniq -d)
+for n in $dups; do
+  fail "ADR-${n} のファイルが 2 つある。後から足した方を次の空いた番号にする: $(printf '%s ' "$adr_dir/${n}"-*.md)"
+done
 
-[ "$status" -eq 0 ] && echo "[adr-index] ADR の状態と一覧: 食い違いなし"
+# 手書きの表を戻していないか(一覧はフォルダと make adr-list。表に行を足すと PR どうしが競合する)
+if [ -f "$index" ] && grep -qE '^[|][[:space:]]*[0-9]{4}[[:space:]]*[|]' "$index"; then
+  fail "$index に ADR の表の行がある。一覧は $adr_dir/ のフォルダで、表は make adr-list で出す。行を足さない(ADR-0120)"
+fi
+
+[ "$status" -eq 0 ] && echo "[adr-index] ADR の題名・状態・日付: 一覧として読める"
 exit "$status"

@@ -1,7 +1,7 @@
 # AGENTS.md §6 と一致させる。完了の判定は `make check` 1 本(ADR-0002)。
 # 3 つのサブプロジェクト(ADR-0004): backend(Rust) / admin-web(TypeScript) / android(Kotlin)
 .PHONY: setup check lint deps test gen-docs gen-seqdiag gen-classdiag run-backend run-admin-web run-android \
-        lint-repo lint-backend lint-admin-web lint-android test-backend test-db test-admin-web test-android \
+        lint-repo lint-backend lint-admin-web lint-android test-backend test-db test-admin-web test-android adr-list \
         db-up db-down db-seed container-socket container-build container-run
 
 # シーケンス図の元 PDF。図を直したら `make gen-seqdiag SEQDIAG_PDF=<新しい PDF>` で写しを作り直す
@@ -33,6 +33,10 @@ deps:
 # --- リポジトリ全体 -------------------------------------------------------------
 lint-repo:
 	@./scripts/lint-repo.sh
+
+# ADR の一覧を表で出す(番号・題名・状態・日付を各ファイルから読む。索引に手書きの表は置かない: ADR-0120)
+adr-list:
+	@./scripts/adr-list.sh
 
 # --- backend (Rust) -------------------------------------------------------------
 lint-backend:

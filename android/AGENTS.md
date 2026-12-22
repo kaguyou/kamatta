@@ -35,7 +35,7 @@
 - 検査: Linux では `make lint-android test-android`(Android SDK が必要。`kotlin.native.ignoreDisabledTargets=true` により iOS ターゲットは無視する)。iOS ビルドは GitHub Actions の macOS ランナー(`.github/workflows/ios.yml`)で検査する(ADR-0057)。PR では自動で動かないので、`android/` を変えた PR はマージ前に `gh workflow run ios.yml --ref <ブランチ名>` で回し、結果を PR に書く(ADR-0093)
 - 平文 HTTP(Android の `usesCleartextTraffic`、iOS の `NSAllowsLocalNetworking`)は開発用。公開前に外す(#152「実装のときにやること」。Android と iOS の両方)
 
-## 過去の失敗(android だけのもの。書き方は AGENTS.md §9)
-- API が UTC(Z)で返す日時を、画面で文字列を切り出して表示し、テストの値は +09:00 で書いていた(2026-12-17 #147)→ 日時は JST に直す共通の関数(`util/JstDate.kt`)を通して表示する。テストの JSON は backend が実際に返す形で作る
-- ログイン中だけ使う Presenter を App 直下で remember し、401・ログアウトの後も状態が残った(2026-12-17 #147、2026-12-17 #148 のタイムライン)→ 画面をまたいで持つ Presenter は、ログイン時・ログアウト時に reset する(機械では見られない。確かめ方: `App.kt` で `remember` している Presenter を並べ、どれもログイン・新規登録・ログアウトで `reset()` を呼んでいるかを見る)
-- 図の手順(sd11-20 縦長の週表示・sd11-38)とレイアウトの画面を作らないまま、product-specs の画面一覧を「実装済み」にした(2026-12-17 カレンダー S5)→ 「実装済み」にする前に、図の「画面 → ユーザー」の手順番号を 1 つずつ「実装した」か「残したこと(→ Issue)」に振り分けて計画に書く(機械では見られない。確かめ方: 図の `pN->>p0` の各行の番号が、コードのコメントか計画の振り分けにあるかを見る)
+## 過去の失敗(android だけのもの。ID は A。書き方は AGENTS.md §9、起きた記録は `docs/failure-log/`)
+- A01 API が UTC(Z)で返す日時を、画面で文字列を切り出して表示し、テストの値は +09:00 で書いていた → 日時は JST に直す共通の関数(`util/JstDate.kt`)を通して表示する。テストの JSON は backend が実際に返す形で作る
+- A02 ログイン中だけ使う Presenter を App 直下で remember し、401・ログアウトの後も状態が残った → 画面をまたいで持つ Presenter は、ログイン時・ログアウト時に reset する(機械では見られない。確かめ方: `App.kt` で `remember` している Presenter を並べ、どれもログイン・新規登録・ログアウトで `reset()` を呼んでいるかを見る)
+- A03 図の手順(sd11-20 縦長の週表示・sd11-38)とレイアウトの画面を作らないまま、product-specs の画面一覧を「実装済み」にした → 「実装済み」にする前に、図の「画面 → ユーザー」の手順番号を 1 つずつ「実装した」か「残したこと(→ Issue)」に振り分けて計画に書く(機械では見られない。確かめ方: 図の `pN->>p0` の各行の番号が、コードのコメントか計画の振り分けにあるかを見る)

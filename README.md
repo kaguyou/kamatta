@@ -42,15 +42,16 @@ AI エージェントも人も [AGENTS.md](AGENTS.md) から。地図は [ARCHIT
 AGENTS.md          目次(どのツールも読む、100 行以内)。置き場所の表は §3
 CLAUDE.md          @AGENTS.md + Claude 専用の指示
 ARCHITECTURE.md    全体の地図と依存の向き
-Makefile           コマンドの入口(check / setup / run-* / db-up / gen-docs / container-build)
+Makefile           コマンドの入口(check / setup / run-* / db-up / gen-docs / container-build / adr-list)
 compose.yaml       ローカルの DB(PostgreSQL 17)。本番は Supabase
 .env.example       必要な環境変数の一覧(値は入れない)
 backend/           Rust API。src/{entry,app,domain,infra} + tests/、migrations/(DB の表)、Dockerfile(本番のコンテナ)
 android/           Kotlin + Compose Multiplatform アプリ。shared/(共通・OS 別)、androidApp/、iosApp/
 admin-web/         TypeScript 管理 Web。src/api/(画面は src/pages/ に置く。まだない)
 docs/
-├── design-docs/   core-beliefs.md、adr/(設計判断。索引は index.md)、classdiag/(クラス図の PlantUML)、
+├── design-docs/   core-beliefs.md、adr/(設計判断。一覧はフォルダで、表は make adr-list)、classdiag/(クラス図の PlantUML)、
 │                  er-diagram.md(ER 図)、reviews/(日付つきのレビュー)
+├── failure-log/   AGENTS.md §9「過去の失敗」の ID ごとの、起きた記録(1 回 = 1 ファイル。書き方は README.md)
 ├── exec-plans/    active/、completed/(計画のテンプレは README.md)。tech-debt-tracker.md はやめた案内だけ(ADR-0055)
 ├── product-specs/ 画面一覧(図 42 枚)と状態、領域ごとの「今の仕様」(通知・イベント・予定・アカウントと設定・通報)
 ├── references/    外から写した資料: 要件定義書、seqdiag/(図の写し、機械生成)、android-layout/(デザインから届いたレイアウト XML)
@@ -58,7 +59,8 @@ docs/
 ├── generated/     db-schema.md、table-layout/*.md、classdiag/*.svg(手で触らない、make gen-docs)
 └── QUALITY_SCORE.md、SECURITY.md、RELIABILITY.md
 scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査をまとめて呼ぶ)、check-svg-text.py(SVG の文字つぶれ)、
-                   check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-adr-index.sh(ADR の状態と一覧の食い違い)、
+                   check-adr-immutable.sh(既存 ADR の本文の書き換え)、check-adr-index.sh(ADR の題名・状態・日付の行と番号の重なり)、
+                   adr-list.sh(ADR の一覧を表で出す。make adr-list)、check-failure-log.sh(「過去の失敗」の ID と docs/failure-log/ の一致)、
                    check-structure.sh(この「構成」と AGENTS.md §3 と実物の一致)、
                    check-issue-refs.sh(番号の無い Issue・PR への先送りと、Issue にまだ足していない「#N に足す項目」)、check-doc-paths.sh(計画・ADR に書いた場所があるか、差分のファイルが「変わるファイル」にあるか)、
                    check-behavior-change.sh(計画の「既存挙動の変更」を product-specs・ADR にも書いたか)、
@@ -66,7 +68,7 @@ scripts/           check-deps.sh(依存の向き)、lint-repo.sh(下の検査を
                    test-on-stop.sh(停止時フックのふるまいのテスト)、test-adr-index.sh(check-adr-index.sh のテスト)、
                    test-issue-refs.sh(check-issue-refs.sh のテスト)、test-deps.sh(check-deps.sh のテスト)、
                    test-doc-paths.sh(check-doc-paths.sh のテスト)、test-behavior-change.sh(check-behavior-change.sh のテスト)、
-                   test-client-limits.sh(check-client-limits.sh のテスト)、
+                   test-client-limits.sh(check-client-limits.sh のテスト)、test-failure-log.sh(check-failure-log.sh のテスト)、
                    test-migrations.sh(マイグレーションと制約のテスト)、
                    gen-db-schema.sh(db-schema.md の中身)、gen-table-layout.py(テーブル一覧・レイアウト。ER 図から作る)、
                    find-python.sh(動く Python を探す)、seqdiag/(PDF → markdown)

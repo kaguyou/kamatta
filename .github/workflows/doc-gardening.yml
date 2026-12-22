@@ -51,9 +51,11 @@ jobs:
             2. docs/exec-plans/active/ に、実は終わっている計画がないか(終わっていれば completed/ へ移す)
             3. 開いている Issue(gh issue list)の項目のうち、もう ADR・product-specs・コードで済んでいるものがないか
                (あれば PR の本文に Issue 番号と根拠を書く。Issue は閉じない。ADR-0055)
-            4. AGENTS.md §9「過去の失敗」(ADR-0056): 日付が 2 つ以上あるのに検査になっていない行があれば(「機械では見られない」と書いた行は除く)、機械にする案を PR の本文に書く。
+            4. AGENTS.md §9「過去の失敗」(ADR-0056・ADR-0120): 記録が 2 つ以上ある ID(docs/failure-log/<ID>/ の これまで.md の箇条と
+               <YYYY-MM-DD>-*.md の数の合計)なのに、検査になっていない行があれば(「機械では見られない」と書いた行は除く)、機械にする案を PR の本文に書く。
                この 1 週間にマージされた PR(gh pr list --state merged)の自動レビューのまとめ(gh pr view --comments)に
-               【失敗ログ】の指摘があり、§9 に無ければ足す(同じ型の行があれば、その行に日付と PR を足す)
+               【失敗ログ】の指摘があり、記録が無ければ足す(同じ型の行があれば、行は直さず docs/failure-log/<ID>/<YYYY-MM-DD>-<PR か名前>.md を新しく作る。
+               無ければ新しい ID で §9 に 1 行とフォルダを足す。書き方は docs/failure-log/README.md)
             5. docs/QUALITY_SCORE.md の「文書の鮮度」の行を更新する
 
             docs/generated/ は手で触らない。コードの挙動は変えない。
