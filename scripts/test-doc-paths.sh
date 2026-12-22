@@ -10,8 +10,9 @@ work=$(mktemp -d) || exit 1
 # shellcheck disable=SC2329  # trap から呼ぶ
 cleanup() {
   rm -f "${work:?}/scripts/check-doc-paths.sh" "${work:?}/backend/a.rs" "${work:?}/docs/exec-plans/active/p.md" \
-    "${work:?}/docs/exec-plans/completed/old.md" "${work:?}/docs/design-docs/adr/0001-x.md" \
-    "${work:?}/backend/b.rs" "${work:?}/AGENTS.md"
+    "${work:?}/docs/exec-plans/completed/old.md" "${work:?}/docs/exec-plans/completed/p2.md" "${work:?}/docs/design-docs/adr/0001-x.md" \
+    "${work:?}/backend/b.rs" "${work:?}/AGENTS.md" \
+    "${work:?}/docs/design-docs/adr/0002-old.md"
   rmdir "$work/scripts" "$work/backend" "$work/docs/exec-plans/active" "$work/docs/exec-plans/completed" \
     "$work/docs/exec-plans" "$work/docs/design-docs/adr" "$work/docs/design-docs" "$work/docs" 2>/dev/null
   rm -rf "${work:?}/.git"; rmdir "$work"
@@ -24,6 +25,8 @@ g init -q -b main || exit 1
 echo 'fn main() {}' > "$work/backend/a.rs"
 # 基準に入っている完了した計画は、古い場所を書いていても見ない
 printf -- '- `backend/gone.rs`\n' > "$work/docs/exec-plans/completed/old.md"
+# 基準に入っている ADR(古い場所を書いている)。状態の行だけ変えたときは見ず、本文を変えたら見る
+printf -- '# x\n\n- 状態: 採用\n- `backend/gone.rs`\n' > "$work/docs/design-docs/adr/0002-old.md"
 g add -A && g commit -qm base || exit 1
 g checkout -qb topic || exit 1
 
@@ -55,6 +58,18 @@ expect '足した ADR の無い場所' docs/design-docs/adr/0001-x.md '`docs/run
 expect 'ある場所(行番号つき)' docs/exec-plans/active/p.md '`backend/a.rs:1` を直した' pass
 expect '型の説明' docs/exec-plans/active/p.md '`docs/design-docs/adr/NNNN-題名.md` と `backend/*.rs`' pass
 expect 'パスでないもの' docs/exec-plans/active/p.md '`cargo test` と `make check`' pass
+# 基準に入っている ADR で、状態の行だけを変えたものは見ない。本文も変えたら見る
+count=$((count + 1))
+printf -- '# x\n\n- 状態: 採用(product-specs に移した)\n- `backend/gone.rs`\n' > "$work/docs/design-docs/adr/0002-old.md"
+if ! out=$(DOC_PATHS_BASE=main "$work/scripts/check-doc-paths.sh" 2>&1); then
+  echo "[test-doc-paths] 状態の行だけ変えた ADR: 通るはずが落ちた: $out" >&2; status=1
+fi
+count=$((count + 1))
+printf -- '# x\n\n- 状態: 採用\n- `backend/gone.rs` を見る\n' > "$work/docs/design-docs/adr/0002-old.md"
+if DOC_PATHS_BASE=main "$work/scripts/check-doc-paths.sh" >/dev/null 2>&1; then
+  echo "[test-doc-paths] 本文を変えた ADR: 落ちるはずが通った" >&2; status=1
+fi
+g checkout -q -- docs/design-docs/adr/0002-old.md
 # 基準に入っている完了した計画(old.md)の古い場所は、上のどの場面でも見ていない(見ていれば pass が落ちる)
 
 # ---- 差分にあるのに「変わるファイル」に無いもの ----
@@ -87,6 +102,10 @@ expect_listed '比べる相手が無い' docs/design-docs/adr/0001-x.md "$adr_li
 expect_listed '計画の一覧の親フォルダ' docs/exec-plans/active/p.md '# 計画\n\n## 変わるファイル\n- `backend/`: 足す\n\n## 手順\n' backend/b.rs pass
 # 通る例: 一覧を持つ計画・ADR が差分に無い(小さな直しの PR)
 expect_listed '一覧が無い' docs/exec-plans/active/p.md '# 計画\n\n## 手順\n- `backend/a.rs` を直す\n' backend/b.rs pass
+# 落ちる例: テンプレどおり(## 完了条件 がある)の計画を足したのに「## 変わるファイル」が無い(2026-12-21 #174)
+expect_listed 'テンプレの計画に一覧が無い' docs/exec-plans/completed/p2.md '# 計画\n\n## 完了条件\n- [x] 直す\n' backend/b.rs fail '足した計画に「## 変わるファイル」が無い'
+# 通る例: テンプレどおりの計画に一覧がある
+expect_listed 'テンプレの計画に一覧がある' docs/exec-plans/completed/p2.md '# 計画\n\n## 完了条件\n- [x] 直す\n\n## 変わるファイル\n- `backend/b.rs`\n' backend/b.rs pass
 # 通る例: 目次(AGENTS.md)は一覧に無くてよい
 expect_listed '目次は除く' docs/design-docs/adr/0001-x.md "$adr_list" AGENTS.md pass
 

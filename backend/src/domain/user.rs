@@ -45,9 +45,8 @@ impl TryFrom<i32> for UserType {
 
 /// sd02-7(ADR-0017・ADR-0026): メールアドレスのローカル部から区分と学籍番号を判定する。
 ///
-/// 学籍番号の形(暫定定義):
-/// - ASCII 英数字のみで構成され、長さ 6〜20 文字(`users.student_number VARCHAR(20)`)
-/// - 先頭が ASCII 英字で、数字を 4 桁以上含む(例: `a024c0001`・`k024c0001`・`c0123456`)
+/// 学籍番号の形: 英字 1 文字・数字 3 文字・英字 1 文字・数字 4 文字(例: `a024c0001`)。
+/// 大文字は小文字にしてから見る。DB の `ck_users_student_number` と同じ形(product-specs/アカウントと設定.md)。
 ///
 /// 上記に一致すれば学生(小文字に正規化した学籍番号つき)、それ以外は教職員(学籍番号なし)。
 pub fn classify_email(email: &str) -> (UserType, Option<String>) {
@@ -60,18 +59,12 @@ pub fn classify_email(email: &str) -> (UserType, Option<String>) {
 }
 
 fn is_student_number_shape(local: &str) -> bool {
-    let bytes = local.as_bytes();
-    if !(6..=20).contains(&bytes.len()) {
-        return false;
-    }
-    if !bytes[0].is_ascii_lowercase() {
-        return false;
-    }
-    if !bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
-        return false;
-    }
-    let digit_count = bytes.iter().filter(|b| b.is_ascii_digit()).count();
-    digit_count >= 4
+    let b = local.as_bytes();
+    b.len() == 9
+        && b[0].is_ascii_lowercase()
+        && b[1..4].iter().all(u8::is_ascii_digit)
+        && b[4].is_ascii_lowercase()
+        && b[5..9].iter().all(u8::is_ascii_digit)
 }
 
 /// ユーザーの利用状態(図の「利用中・利用停止中・削除済み」)。
@@ -221,16 +214,22 @@ mod tests {
             classify_email("A024C0099@g.neec.ac.jp"),
             (UserType::Student, Some("a024c0099".into()))
         );
-        assert_eq!(
-            classify_email("c0123456@g.neec.ac.jp"),
-            (UserType::Student, Some("c0123456".into()))
-        );
 
         assert_eq!(classify_email("tanakataro@g.neec.ac.jp"), (UserType::Staff, None));
         assert_eq!(classify_email("dev-admin@g.neec.ac.jp"), (UserType::Staff, None));
         assert_eq!(classify_email("taro.tanaka@g.neec.ac.jp"), (UserType::Staff, None));
         assert_eq!(classify_email("u1@g.neec.ac.jp"), (UserType::Staff, None));
         assert_eq!(classify_email("staff1@g.neec.ac.jp"), (UserType::Staff, None));
+        // 英小文字と数字で数字が 4 つ以上でも、学籍番号の形でなければ教職員(前の判定では学生になっていた)
+        assert_eq!(classify_email("c0123456@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("tanaka2024@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("kyomu1234@g.neec.ac.jp"), (UserType::Staff, None));
+        // 1 文字多い・少ない、英字と数字の位置が違う
+        assert_eq!(classify_email("a024c00010@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("a024c001@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("a0240c001@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("1024c0001@g.neec.ac.jp"), (UserType::Staff, None));
+        assert_eq!(classify_email("a024c000a@g.neec.ac.jp"), (UserType::Staff, None));
     }
 
     #[test]
