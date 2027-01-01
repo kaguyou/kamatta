@@ -27,7 +27,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # 自動ログイントークンの SHA-256 ハッシュ(ADR-0042)
 sha2 = "0.10"
 # 自動ログイントークンの 32 バイト乱数生成(CSPRNG、ADR-0042)
-getrandom = "0.3"
+getrandom = "0.4"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
